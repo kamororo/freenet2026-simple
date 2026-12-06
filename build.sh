@@ -1,0 +1,127 @@
+#!/bin/bash
+# FreeNet2026(simple) — v1.26, code 27. Minimal Gradle-free build.
+# v1.26: paths adapted to the /workspace sandbox (no $HOME/workspace),
+# staged (the sandbox kills a command after ~120 s):
+#   bash build.sh res ; bash build.sh kotlin ; bash build.sh dex ; bash build.sh pack
+#   (no argument = all stages in order)
+# Output: $OUT/FreeNet2026-simple-<ver>-unsigned-aligned.apk (to re-sign with
+# the release key later) and $OUT/FreeNet2026-simple-<ver>-debug.apk (signed
+# with the generated debug keystore). Every input is checked up front and the
+# build fails loudly when one is missing.
+set -e
+set -o pipefail
+TOOLS=${TOOLS:-/workspace/tools}
+FB=${FB:-/workspace/work/freenet-build}
+SRC=${SRC:-$(cd "$(dirname "$0")" && pwd)}
+W=${W:-/workspace/work/freenet-126/build}       # scratch, outside the tree
+FINAL=${FINAL:-/workspace/work/freenet-126/out}
+DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-126/debug.keystore}
+VER=1.26
+JDK=$TOOLS/jdk
+BT=$TOOLS/sdk/build-tools/34.0.0
+ANDROID_JAR=$TOOLS/sdk/platforms/android-34/android.jar
+KOTLINC=$TOOLS/kotlin/kotlinc
+XRAY=$FB/deps/xray/aar
+XRAY_JAR=$XRAY/classes.jar
+# v1.26: the sandbox has no wg-tunnel-stripped.jar; the full upstream
+# wg-tunnel 1.0.20230706 jar is used in its place (superset of the classes).
+WG_JAR=$FB/deps/lib/wg-tunnel-1.0.20230706.jar
+AWG_JAR=$FB/deps/lib/awg-tunnel.jar
+REL=$FB/release/x                      # prebuilt wg/awg/aether .so source
+PSIPHON_JAR=$SRC/libs/psiphon-classes.jar
+OUT=$W/out
+export JAVA_HOME=$JDK
+export PATH=$JDK/bin:$PATH
+
+need(){ for f in "$@"; do [ -e "$f" ] || { echo "BUILD FAIL: missing input $f"; exit 1; }; done; }
+need $BT/aapt2 $BT/zipalign $BT/apksigner $BT/lib/d8.jar $ANDROID_JAR $KOTLINC/bin/kotlinc $KOTLINC/lib/kotlin-stdlib.jar \
+  $XRAY_JAR $WG_JAR $AWG_JAR $PSIPHON_JAR $SRC/AndroidManifest.xml \
+  $SRC/assets/THIRD_PARTY_NOTICES.txt $SRC/assets/agpl-3.0.txt $SRC/assets/server_entries.txt $SRC/assets/fonts/Vazirmatn-Medium.ttf \
+  $XRAY/assets/geoip.dat $XRAY/assets/geosite.dat $XRAY/jni/arm64-v8a/libgojni.so \
+  $REL/lib/arm64-v8a/libwg-go.so $REL/lib/arm64-v8a/libawg-go.so $REL/lib/arm64-v8a/libaether_v24.so \
+  $SRC/jniLibs/arm64-v8a/libtun2proxy.so $SRC/jniLibs/arm64-v8a/libmhrv_rs.so $SRC/jniLibs/arm64-v8a/libpgjni.so
+
+STAGES=${*:-all}
+want(){ [ "$STAGES" = all ] || [[ " $STAGES " == *" $1 "* ]]; }
+t0=$(date +%s)
+
+if want res; then
+echo "== aapt2 (app res) =="
+rm -rf $W && mkdir -p $OUT/apk $OUT/dex $W/res
+cp -r $SRC/res/. $W/res/
+mkdir -p $W/res/values
+cat > $W/res/values/strings.xml <<'EOF'
+<?xml version="1.0" encoding="utf-8"?>
+<resources><string name="app_name">FreeNet2026(simple)</string></resources>
+EOF
+$BT/aapt2 compile --dir $W/res -o $OUT/res.zip
+$BT/aapt2 link -o $OUT/unsigned.apk.res -I $ANDROID_JAR --manifest $SRC/AndroidManifest.xml -R $OUT/res.zip --auto-add-overlay --java $OUT/gen
+echo "== R.java mirror (manifest package -> com.renamer.R) =="
+mkdir -p $OUT/gen/com/renamer
+sed 's/^package com\.renamer\.simplevpn;/package com.renamer;/' $OUT/gen/com/renamer/simplevpn/R.java > $OUT/gen/com/renamer/R.java
+fi
+
+if want kotlin; then
+echo "== kotlinc =="
+need $OUT/gen/com/renamer/R.java
+rm -f $OUT/classes.jar
+$KOTLINC/bin/kotlinc -J-Xmx3g -J-XX:+UseParallelGC -nowarn -cp $ANDROID_JAR:$XRAY_JAR:$WG_JAR:$AWG_JAR:$PSIPHON_JAR -d $OUT/classes.jar \
+  $SRC/src/com/renamer/*.kt $OUT/gen/com/renamer/simplevpn/R.java $OUT/gen/com/renamer/R.java 2>&1 | tee $OUT/kotlinc.log
+[ -s $OUT/classes.jar ] || { echo "BUILD FAIL: kotlinc produced no classes.jar"; exit 1; }
+fi
+
+if want dex; then
+echo "== d8 =="
+need $OUT/classes.jar
+rm -rf $OUT/dex && mkdir -p $OUT/dex
+java -Xmx3g -cp $BT/lib/d8.jar com.android.tools.r8.D8 --release --min-api 26 --lib $ANDROID_JAR --output $OUT/dex \
+  $OUT/classes.jar $KOTLINC/lib/kotlin-stdlib.jar $XRAY_JAR $WG_JAR $AWG_JAR $PSIPHON_JAR 2>&1 | tee $OUT/d8.log
+ls $OUT/dex/classes*.dex >/dev/null || { echo "BUILD FAIL: d8 produced no dex"; exit 1; }
+fi
+
+if want pack; then
+echo "== pack =="
+need $OUT/unsigned.apk.res
+rm -rf $OUT/apk && mkdir -p $OUT/apk/assets/fonts $OUT/apk/lib/arm64-v8a
+cp $OUT/unsigned.apk.res $OUT/unsigned.apk
+cp $OUT/dex/classes*.dex $OUT/apk/
+cp $SRC/assets/THIRD_PARTY_NOTICES.txt $SRC/assets/agpl-3.0.txt $SRC/assets/server_entries.txt $OUT/apk/assets/
+cp $SRC/assets/fonts/Vazirmatn-Medium.ttf $OUT/apk/assets/fonts/
+cp $XRAY/assets/geoip.dat $XRAY/assets/geosite.dat $OUT/apk/assets/
+cp $XRAY/jni/arm64-v8a/libgojni.so $OUT/apk/lib/arm64-v8a/
+cp $REL/lib/arm64-v8a/libwg-go.so $REL/lib/arm64-v8a/libawg-go.so $REL/lib/arm64-v8a/libaether_v24.so $OUT/apk/lib/arm64-v8a/
+cp $SRC/jniLibs/arm64-v8a/libtun2proxy.so $SRC/jniLibs/arm64-v8a/libmhrv_rs.so $SRC/jniLibs/arm64-v8a/libpgjni.so $OUT/apk/lib/arm64-v8a/
+(cd $OUT/apk && zip -9 -q -r $OUT/unsigned.apk classes*.dex assets lib)
+mkdir -p $FINAL
+UA=$FINAL/FreeNet2026-simple-$VER-unsigned-aligned.apk
+DBG=$FINAL/FreeNet2026-simple-$VER-debug.apk
+$BT/zipalign -f 4 $OUT/unsigned.apk $UA
+if [ ! -f "$DEBUG_KS" ]; then
+  keytool -genkeypair -keystore "$DEBUG_KS" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+    -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+fi
+need $DEBUG_KS
+$BT/apksigner sign --ks "$DEBUG_KS" --ks-pass pass:android --key-pass pass:android --out $DBG $UA
+$BT/apksigner verify $DBG
+ls -l $UA $DBG
+$BT/aapt2 dump badging $DBG | grep -E "^package:|application-label:|launchable-activity:|native-code"
+# v1.26: RELEASE signing with the NEW FreeNet Simple key (user choice
+# 2026-12-06; the old release.keystore is unavailable). The password is
+# read by apksigner from a file (file:) — never echoed, never stored here.
+# Required unless SKIP_RELEASE=1.
+REL_KS=${REL_KS:-/workspace/work/keys/simple-release.keystore}
+REL_PASS=${REL_PASS:-/workspace/work/keys/simple-release.pass}
+REL_ALIAS=${REL_ALIAS:-freenet-simple}
+if [ "${SKIP_RELEASE:-0}" != "1" ]; then
+  need $REL_KS $REL_PASS
+  REL_APK=$FINAL/FreeNet2026-simple-$VER.apk
+  # --key-pass is NOT given: apksigner reads lines sequentially when the
+  # SAME file is named for both (the key password would be read from line
+  # 2 -> "end of file reached"); without it the key password defaults to
+  # the keystore password (PKCS12 keys share it).
+  $BT/apksigner sign --ks "$REL_KS" --ks-key-alias "$REL_ALIAS" --ks-pass file:"$REL_PASS" --out $REL_APK $UA
+  $BT/apksigner verify --print-certs $REL_APK | grep -E "Signer #1 certificate (DN|SHA-256)"
+  ls -l $REL_APK
+fi
+fi
+echo "stage(s) [$STAGES] took $(( $(date +%s) - t0 ))s"

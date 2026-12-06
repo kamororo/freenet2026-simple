@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- فری‌نت ساده (FreeNet2026(simple)) — v1.26, code 27.
+     A separate app from FreeNet2026: its own
+     package, its own label and icon, no shared authorities.
+     v1.26: an in-app updater that READS this app's own GitHub
+     releases (UpdateCheckPure.UPDATE_REPO) and installs the
+     downloaded APK through its own ApkProvider. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.renamer.simplevpn"
+    android:versionCode="27"
+    android:versionName="1.26">
+
+    <!-- v1.19 (audit BUG-26): package visibility — targetSdk 36
+         hides other apps without a <queries> declaration. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- v1.17 item 8(b): the LAN sharing row shows the device's LAN
+         IP (WifiManager.connectionInfo) — a normal permission, no
+         runtime prompt. Without it the row can only show ":port". -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v1.26 (item 1): the in-app updater installs the downloaded APK. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <application android:label="FreeNet2026(simple)" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <activity android:name="com.renamer.SimpleHomeActivity" android:exported="true" android:screenOrientation="portrait">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name="com.renamer.SimpleSettingsActivity" android:exported="false" android:screenOrientation="portrait" />
+        <activity android:name="com.renamer.SplitTunnelActivity" android:exported="false" android:screenOrientation="portrait" />
+        <!-- The Xray TUN service: WARP (all rungs)
+             connects through it. -->
+        <service android:name="com.renamer.VpnClientService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+        <!-- tun2proxy runs in its own OS process: the
+             native bridge can exit(255) on teardown, and that must
+             kill only this process, never the app. -->
+        <service android:name="com.renamer.Tun2proxyHostService"
+            android:process=":tun"
+            android:exported="false" />
+        <!-- WireGuard Go backend's own VpnService. GoBackend starts
+             this service itself and builds the TUN through it. -->
+        <service
+            android:name="com.wireguard.android.backend.GoBackend$VpnService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false" />
+        <!-- AmneziaWG Go backend's own VpnService (same shape as
+             WireGuard's). The WARP wireguard-udp rung connects
+             through this backend. -->
+        <service
+            android:name="org.amnezia.awg.backend.GoBackend$VpnService"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false" />
+        <!-- Psiphon in its own OS process (UAC/Freeport pattern):
+             the library is GPLv3 and this app is closed, so the
+             psiphontunnel classes are touched only from here.
+             The repackaged AAR (pg.* / libpgjni.so) keeps it from
+             colliding with Xray's go.* / libgojni.so. -->
+        <service android:name="com.renamer.PsiphonVpnService"
+            android:process=":psiphon"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
+        <receiver android:name="com.renamer.VpnActionReceiver" android:exported="false" />
+        <!-- v1.26 (item 1): serves ONLY filesDir/update/*.apk to the
+             package installer (per-intent read grant). -->
+        <provider android:name="com.renamer.ApkProvider"
+            android:authorities="com.renamer.simplevpn.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+</manifest>

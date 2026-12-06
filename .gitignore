@@ -1,0 +1,5 @@
+*.keystore
+*.jks
+*.pass
+out/
+log-*.txt

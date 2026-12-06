@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- v1.26 (item 4): FreeNet2026's launcher background (#011C53,
+         res/values/colors.xml of the main app) around the new
+         circular artwork. -->
+    <color name="ic_launcher_background">#011C53</color>
+</resources>

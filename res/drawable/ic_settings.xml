@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- فری‌نت ساده — gear icon, outline style (v1.3). Drawn, not a
+     text glyph: v1.1 used the Unicode "⚙" character. v1.2 drew a
+     ring with eight SEPARATE teeth floating 2.9 units away from
+     it, so at phone size it read as a SUN with rays. v1.3 is ONE
+     continuous toothed outline — 8 trapezoid teeth ATTACHED to
+     the root circle (tips r=9.2, roots r=6.5), with a centre
+     hole (r=3.2): a proper gear, matching the photos' outlined
+     gear. Tinted in code (nav active / inactive colour). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M18.32,10.48 L21.09,10.56 L21.09,13.44 L18.32,13.52 L17.54,15.4 L19.44,17.41 L17.41,19.44 L15.4,17.54 L13.52,18.32 L13.44,21.09 L10.56,21.09 L10.48,18.32 L8.6,17.54 L6.59,19.44 L4.56,17.41 L6.46,15.4 L5.68,13.52 L2.91,13.44 L2.91,10.56 L5.68,10.48 L6.46,8.6 L4.56,6.59 L6.59,4.56 L8.6,6.46 L10.48,5.68 L10.56,2.91 L13.44,2.91 L13.52,5.68 L15.4,6.46 L17.41,4.56 L19.44,6.59 L17.54,8.6 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#000000"
+        android:strokeWidth="2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M15.2,12 a3.2,3.2 0 1,1 -6.4,0 a3.2,3.2 0 1,1 6.4,0" />
+</vector>
