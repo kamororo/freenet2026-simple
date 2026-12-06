@@ -202,7 +202,10 @@ object TestV115Model {
             // UPDATED for v1.27 (item 6): + providerOverride (the
             // CDN auto ladder's tier); the method override threading
             // is unchanged.
-            read("src/com/renamer/PsiphonConfig.kt").contains("fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = \"\", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null)") &&
+            // UPDATED for v1.28 (item 14): + egressOverride (the dial's
+            // exit after the no-server fallback); the method override
+            // threading is unchanged.
+            read("src/com/renamer/PsiphonConfig.kt").contains("fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = \"\", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null, egressOverride: String? = null)") &&
                 connect.contains("putExtra(\"method_override\", methodOverride)") &&
                 read("src/com/renamer/PsiphonVpnService.kt").contains("intent.getStringExtra(\"method_override\")") &&
                 read("src/com/renamer/PsiphonVpnService.kt").contains("val method = methodOverride ?: PsiphonOptions.psiphonMethod(this)"))

@@ -67,9 +67,14 @@ object TestV120Home {
         val stateAt = home.indexOf("private fun currentState()")
         val stateSrc = if (stateAt >= 0) home.substring(stateAt, home.indexOf("private fun stateKey()", stateAt)) else ""
         check("(b) currentState: disconnecting wins, then busy = CONNECTING, then a live engine = CONNECTED",
-            stateSrc.contains("disconnecting -> State.DISCONNECTING") &&
-                stateSrc.contains("busy -> State.CONNECTING") &&
-                stateSrc.contains("SimpleConnect.isConnected(this) -> State.CONNECTED"))
+            // UPDATED for v1.28 (item 9): the order moved into the pure
+            // DisconnectUiPure.state (+ the background-teardown flag,
+            // which reads DISCONNECTED) — same precedence, run for real.
+            stateSrc.contains("DisconnectUiPure.UiState.DISCONNECTING -> State.DISCONNECTING") &&
+                stateSrc.contains("SimpleConnect.isConnected(this)") &&
+                DisconnectUiPure.state(true, false, true, true) == DisconnectUiPure.UiState.DISCONNECTING &&
+                DisconnectUiPure.state(false, false, true, true) == DisconnectUiPure.UiState.CONNECTING &&
+                DisconnectUiPure.state(false, false, false, true) == DisconnectUiPure.UiState.CONNECTED)
         check("(b) refreshState repaints the button from the live engine (green reads reality, not a stored row)",
             home.contains("private fun refreshState()") &&
                 home.substringAfter("private fun refreshState()").substringBefore("private fun refreshBox()")
@@ -77,18 +82,19 @@ object TestV120Home {
         check("(b) the 2 s box tick repaints a dead tunnel at once (no stale green)",
             home.contains("private fun startBoxTick()") &&
                 home.substringAfter("private fun startBoxTick()").substringBefore("private fun stopBoxTick()")
-                    .contains("val connectedNow = SimpleConnect.isConnected"))
+                    // UPDATED for v1.28 (item 9): gated by the teardown flag.
+                    .contains("val connectedNow = !teardownInBackground && SimpleConnect.isConnected"))
 
         // ---------- (c). version stamps ----------
         // UPDATED for v1.25 (not a failure — the stamps move
         // with the release; TestV125Home pins 1.25/26 too).
-        check("(c) manifest stamps 1.27 / versionCode 28 (v1.27)",
-            manifest.contains("android:versionCode=\"28\"") &&
-                manifest.contains("android:versionName=\"1.27\""))
-        check("(c) build.sh comment stamps v1.27, code 28",
-            buildSh.contains("v1.27, code 28"))
-        check("(c) About fallback is \"1.27\" (the package version is the source; the fallback only matters if PackageManager fails)",
-            home.contains("?: \"1.27\"") &&
+        check("(c) manifest stamps 1.28 / versionCode 29 (UPDATED for v1.28)",
+            manifest.contains("android:versionCode=\"29\"") &&
+                manifest.contains("android:versionName=\"1.28\""))
+        check("(c) build.sh comment stamps v1.28, code 29",
+            buildSh.contains("v1.28, code 29"))
+        check("(c) About fallback is \"1.28\" (UPDATED for v1.28) (the package version is the source; the fallback only matters if PackageManager fails)",
+            home.contains("?: \"1.28\"") &&
                 !home.substringAfter("private fun showAbout()").substringBefore("private fun showLogPopup")
                     .contains("نسخه ۱٫۲۰"))
         check("(c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)",

@@ -1,5 +1,5 @@
 #!/bin/bash
-# فری‌نت ساده — v1.27 JVM suite (jvmSimple). v1.27: + CdnFastPathPure + TestV127Model; ONLY_COMPILE=1 / ONLY_RUN=1 split the two steps (120 s sandbox limit).
+# فری‌نت ساده — v1.28 JVM suite (jvmSimple). v1.28: + V128Pure + TestV128Model. v1.27: + CdnFastPathPure + TestV127Model; ONLY_COMPILE=1 / ONLY_RUN=1 split the two steps (120 s sandbox limit).
 # Compiles AetherRungPlan + AetherCli (+ AshaCarrier, its only
 # sibling) + FreeSpeedPure + FreeportPure +
 # SplitTunnelPure + SimpleHomeGeometry + SimpleHalo +
@@ -38,7 +38,7 @@ export PATH=/workspace/tools/jdk/bin:$PATH
 # once TestV122* joined) — same heap raise as build.sh.
 export JAVA_OPTS="-Xmx3072m"
 
-JAR=${JAR:-/tmp/testSimple127.jar}
+JAR=${JAR:-/tmp/testSimple128.jar}
 echo "== compile (AetherRungPlan + AetherCli + AshaCarrier + FreeSpeedPure + FreeportPure + SplitTunnelPure + SimpleHomeGeometry + SimpleHalo + SimpleHomeBackground + SpeedMath + LogFormatPure + ConnectTracePure + PsiphonConfigPure + PsiphonRegions + PsiphonMethodsPure + PsiphonOptionsPure + AppLogMirror + SessionGatePure + CdnPools + PsiphonAutoScannerPure + PsiphonTunLifecyclePure + TestMainSimple + v1.17 pures (HomeMethodLabelPure + ExitStampPure + WarpGatewayScanPure + WarpFetchRetryPure + PsiphonLanLabelPure) + v1.18 pure (PsiphonLivePure) + v1.20 pures (WarpJudgePure + WarpTlsRefusalPure) + v1.25 pures (MeekDemotionPure + AutoPrepPure)) =="
 if [ "${ONLY_RUN:-0}" != "1" ]; then
 "$KOTLIN" -cp "$ANDROID_JAR" \
@@ -86,6 +86,7 @@ if [ "${ONLY_RUN:-0}" != "1" ]; then
   "$S/TunStopHandshakePure.kt" \
   "$S/UpdateCheckPure.kt" \
   "$S/CdnFastPathPure.kt" \
+  "$S/V128Pure.kt" \
   "$T/TestMainSimple.kt" \
   "$T/TestV114Home.kt" \
   "$T/TestV114Model.kt" \
@@ -113,6 +114,7 @@ if [ "${ONLY_RUN:-0}" != "1" ]; then
   "$T/TestV125Model.kt" \
   "$T/TestV126Model.kt" \
   "$T/TestV127Model.kt" \
+  "$T/TestV128Model.kt" \
   -include-runtime -d "$JAR" 2>&1 | tee "$LOGDIR/jvmSimple-compile.log"
 COMPILE_EXIT=${PIPESTATUS[0]}
 echo "compile exit: $COMPILE_EXIT"

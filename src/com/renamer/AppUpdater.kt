@@ -1,7 +1,12 @@
 package com.renamer
 
+import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Environment
+import android.provider.MediaStore
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -75,6 +80,15 @@ object AppUpdater {
      *  lands while the check is in flight). Taken once. */
     @Volatile var pendingLaunchOffer: UpdateCheckPure.Release? = null
     @Volatile private var cancelRequested = false
+    /** v1.28 (item 3): where an install blocked by a signing-key
+     *  mismatch is reported when the caller passed no callback
+     *  (the resume-after-grant path) — set by the home activity. */
+    @Volatile var blockedSink: ((String) -> Unit)? = null
+    /** v1.28 (items 1+2): process-wide dialog memory — the user
+     *  closed the progress dialog with its own button; a download
+     *  finished in THIS process (only that re-attaches as DONE). */
+    @Volatile var dialogUserClosed = false
+    @Volatile var finishedThisProcess = false
     @Volatile private var pendingInstallVersion: String = ""
 
     fun addListener(l: Listener) { listeners += l }
@@ -285,6 +299,10 @@ object AppUpdater {
         currentSha = release.sha256
         currentShaVersion = release.version
         publish(State(Phase.DOWNLOADING, release.version, 0L, asset.size))
+        // v1.28 (item 2): the foreground keeper — the download
+        // continues while the app is minimized (see
+        // AppUpdateService for the root cause).
+        AppUpdateService.start(app)
         io.execute { runDownload(app, release.version, asset, release.sha256) }
     }
 
@@ -343,6 +361,10 @@ object AppUpdater {
                 }
                 try { AppLog.append(ctx, "simple", "بروزرسانی $version دانلود و تأیید شد (${finalFile.length()} بایت).",
                     "Update $version downloaded and verified (${finalFile.length()} B).") } catch (_: Exception) {}
+                // v1.28 (item 4): the verified file is also saved to
+                // the phone's public Downloads (visible in Files).
+                try { publishToDownloads(ctx, finalFile, version) } catch (_: Throwable) {}
+                finishedThisProcess = true
                 publish(State(Phase.DONE, version, finalFile.length(), finalFile.length()))
                 return
             } catch (e: CancelledException) {
@@ -459,7 +481,7 @@ object AppUpdater {
      *  settings page instead and remembers the version — call
      *  [resumePendingInstall] from onResume to continue. Returns
      *  false when there is no file to install. */
-    fun install(ctx: Context, version: String): Boolean {
+    fun install(ctx: Context, version: String, onBlocked: ((String) -> Unit)? = null): Boolean {
         if (version.isBlank()) return false
         val app = ctx.applicationContext
         if (!canInstall(app)) {
@@ -488,7 +510,29 @@ object AppUpdater {
                 publish(State(Phase.FAILED, version, 0L, 0L, "downloaded file is corrupt — deleted, download again"))
                 return@execute
             }
-            val uri = ApkProvider.uriFor(app, f)
+            // v1.28 (item 3): the signing certificate of the
+            // downloaded APK must be the installed app's — a
+            // mismatch is the Android "package conflicts" error
+            // (the user's 1.26-DEBUG install vs the 1.27 release
+            // key). Say it plainly instead of launching an
+            // installer that can only fail.
+            val verdict = try { signatureVerdict(app, f) } catch (_: Throwable) { UpdateSignPure.Verdict.UNKNOWN }
+            try { AppLog.append(app, "simple",
+                "بروزرسانی $version: مقایسهٔ امضا — $verdict",
+                "Update $version: signing-certificate compare — $verdict") } catch (_: Exception) {}
+            if (verdict == UpdateSignPure.Verdict.MISMATCH) {
+                val cb = onBlocked ?: blockedSink
+                main.post { try { cb?.invoke(UpdateSignPure.ERROR_SIGNATURE_MISMATCH) } catch (_: Exception) {} }
+                return@execute
+            }
+            // v1.28 (item 4): install from the public Downloads copy
+            // (content URI) when it is byte-identical to the verified
+            // file; the private copy (ApkProvider) is the fallback.
+            val publicUri = try { verifiedPublicUri(app, f, version) } catch (_: Throwable) { null }
+            try { AppLog.append(app, "simple",
+                "بروزرسانی $version: نصب از ${if (publicUri != null) "پوشهٔ Download (${PublicDownloadPure.visiblePath(version)})" else "حافظهٔ داخلی برنامه"}",
+                "Update $version: installing from ${if (publicUri != null) "the Download folder (${PublicDownloadPure.visiblePath(version)})" else "the app's private copy"}") } catch (_: Exception) {}
+            val uri = publicUri ?: ApkProvider.uriFor(app, f)
             main.post {
                 if (uri == null) return@post
                 val intent = Intent(Intent.ACTION_VIEW).apply {
@@ -507,6 +551,149 @@ object AppUpdater {
             }
         }
         return true
+    }
+
+    // ---------- v1.28: signature compare (item 3) ----------
+
+    @Suppress("DEPRECATION")
+    private fun certHashesOf(sigs: Array<android.content.pm.Signature>?): List<String> =
+        sigs?.map { sig ->
+            UpdateSignPure.hex(java.security.MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()))
+        } ?: emptyList()
+
+    @Suppress("DEPRECATION")
+    fun archiveCertHashes(ctx: Context, f: File): List<String> {
+        val pm = ctx.packageManager
+        return if (Build.VERSION.SDK_INT >= 28) {
+            val info = pm.getPackageArchiveInfo(f.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)
+            val si = info?.signingInfo ?: return emptyList()
+            certHashesOf(if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory)
+        } else {
+            certHashesOf(pm.getPackageArchiveInfo(f.absolutePath, PackageManager.GET_SIGNATURES)?.signatures)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun installedCertHashes(ctx: Context): List<String> {
+        val pm = ctx.packageManager
+        return if (Build.VERSION.SDK_INT >= 28) {
+            val si = pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+                ?: return emptyList()
+            val out = ArrayList<String>()
+            out += certHashesOf(si.apkContentsSigners)
+            if (!si.hasMultipleSigners()) out += certHashesOf(si.signingCertificateHistory)
+            out
+        } else {
+            certHashesOf(pm.getPackageInfo(ctx.packageName, PackageManager.GET_SIGNATURES).signatures)
+        }
+    }
+
+    fun signatureVerdict(ctx: Context, f: File): UpdateSignPure.Verdict {
+        val a = archiveCertHashes(ctx, f)
+        val i = installedCertHashes(ctx)
+        val v = UpdateSignPure.verdict(a, i)
+        if (v == UpdateSignPure.Verdict.MISMATCH) {
+            try { AppLog.append(ctx, "simple",
+                "بروزرسانی: امضای فایل (${a.joinToString { UpdateSignPure.shortCert(it) }}…) با امضای برنامهٔ نصب‌شده (${i.joinToString { UpdateSignPure.shortCert(it) }}…) فرق دارد — نصب ممکن نیست.",
+                "Update: the file's signer (${a.joinToString { UpdateSignPure.shortCert(it) }}…) differs from the installed app's (${i.joinToString { UpdateSignPure.shortCert(it) }}…) — cannot install over it.") } catch (_: Exception) {}
+        }
+        return v
+    }
+
+    // ---------- v1.28: the public Downloads copy (item 4) ----------
+
+    private const val PREF_FILE = "renamer_updater"
+    private const val PREF_PUBLIC_URI = "public_uri"
+    private const val PREF_PUBLIC_VER = "public_ver"
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREF_FILE, Context.MODE_PRIVATE)
+
+    /** Copy the verified APK to Download/FreeNet2026-simple-<ver>.apk
+     *  (MediaStore.Downloads on API 29+, no permission; the legacy
+     *  public directory below, which needs the storage grant).
+     *  Returns the content URI (29+) or file URI string, or null. */
+    fun publishToDownloads(ctx: Context, f: File, version: String): String? {
+        val name = PublicDownloadPure.displayName(version)
+        val result: String? = if (PublicDownloadPure.useMediaStore(Build.VERSION.SDK_INT)) {
+            val resolver = ctx.contentResolver
+            val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            // Our own older copies with the same name (re-download).
+            try {
+                resolver.query(collection, arrayOf(MediaStore.Downloads._ID),
+                    MediaStore.Downloads.DISPLAY_NAME + "=?", arrayOf(name), null)?.use { c ->
+                    while (c.moveToNext()) {
+                        try { resolver.delete(ContentUris.withAppendedId(collection, c.getLong(0)), null, null) } catch (_: Throwable) {}
+                    }
+                }
+            } catch (_: Throwable) {}
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, PublicDownloadPure.MIME)
+                put(MediaStore.Downloads.RELATIVE_PATH, PublicDownloadPure.RELATIVE_PATH)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(collection, values) ?: throw IOException("MediaStore insert returned null")
+            try {
+                (resolver.openOutputStream(uri, "w") ?: throw IOException("no output stream")).use { out ->
+                    f.inputStream().use { it.copyTo(out, 64 * 1024) }
+                }
+                values.clear()
+                values.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            } catch (t: Throwable) {
+                try { resolver.delete(uri, null, null) } catch (_: Throwable) {}
+                throw t
+            }
+            uri.toString()
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            dir.mkdirs()
+            val out = File(dir, name)
+            f.inputStream().use { input -> FileOutputStream(out, false).use { input.copyTo(it, 64 * 1024) } }
+            Uri.fromFile(out).toString()
+        }
+        prefs(ctx).edit().putString(PREF_PUBLIC_URI, result).putString(PREF_PUBLIC_VER, version).apply()
+        try { AppLog.append(ctx, "simple",
+            "بروزرسانی $version در پوشهٔ دانلود گوشی ذخیره شد: ${PublicDownloadPure.visiblePath(version)}",
+            "Update $version saved to the phone's Download folder: ${PublicDownloadPure.visiblePath(version)}") } catch (_: Exception) {}
+        return result
+    }
+
+    private fun sha256OfStream(input: java.io.InputStream): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            md.update(buf, 0, n)
+        }
+        return UpdateSignPure.hex(md.digest())
+    }
+
+    /** The public copy's content URI — only when its bytes hash to
+     *  exactly the verified private file (re-published once when
+     *  missing or different). API 29+ only: a legacy file:// URI
+     *  cannot be handed to the installer, so below 29 the private
+     *  copy installs (the public copy is still saved for the user). */
+    private fun verifiedPublicUri(ctx: Context, f: File, version: String): Uri? {
+        if (!PublicDownloadPure.useMediaStore(Build.VERSION.SDK_INT)) return null
+        val want = f.inputStream().use { sha256OfStream(it) }
+        for (attempt in 0..1) {
+            val p = prefs(ctx)
+            val raw = if (p.getString(PREF_PUBLIC_VER, "") == version) p.getString(PREF_PUBLIC_URI, null) else null
+            val uri = raw?.let { Uri.parse(it) }
+            if (uri != null) {
+                val got = try {
+                    ctx.contentResolver.openInputStream(uri)?.use { sha256OfStream(it) }
+                } catch (_: Throwable) { null }
+                if (got != null && got.equals(want, ignoreCase = true)) return uri
+            }
+            if (attempt == 0) {
+                try { publishToDownloads(ctx, f, version) } catch (_: Throwable) { return null }
+            }
+        }
+        return null
     }
 
     /** onResume: the user came back from the "install unknown apps"

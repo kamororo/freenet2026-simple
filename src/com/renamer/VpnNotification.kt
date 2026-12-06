@@ -327,14 +327,26 @@ object VpnNotification {
         } catch (_: Throwable) {}
     }
 
-    private fun actionIntent(ctx: Context, action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(ctx, VpnActionReceiver::class.java).apply {
-            this.action = action
-        }
-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or
-            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M)
-                PendingIntent.FLAG_IMMUTABLE else 0)
-        return PendingIntent.getBroadcast(ctx, requestCode, intent, flags)
+    /** v1.28 (item 15): the buttons start VpnActionService (a
+     *  foreground service in the main process) instead of a bare
+     *  broadcast — «قطع» and «اتصال مجدد» work with the app closed. */
+    fun actionIntent(ctx: Context, action: String, requestCode: Int): PendingIntent = when (action) {
+        ACTION_DISCONNECT -> VpnActionService.pendingIntent(ctx, VpnActionService.ACTION_DISCONNECT, requestCode)
+        ACTION_RESTART -> VpnActionService.pendingIntent(ctx, VpnActionService.ACTION_RECONNECT, requestCode)
+        else -> VpnActionService.pendingIntent(ctx, VpnActionService.ACTION_CONNECT, requestCode)
+    }
+
+    /** v1.28 (item 15): the last non-negative speed pair, held for
+     *  10 s so a quiet / stolen sample window does not flash "—". */
+    @Volatile private var heldDown = -1L
+    @Volatile private var heldUp = -1L
+    @Volatile private var heldAtMs = 0L
+
+    fun heldSpeeds(ctx: Context): Pair<Long, Long> {
+        val (d, u) = try { currentSpeedsKbps(ctx) } catch (_: Throwable) { Pair(-1L, -1L) }
+        val now = System.currentTimeMillis()
+        if (d >= 0 && u >= 0) { heldDown = d; heldUp = u; heldAtMs = now; return Pair(d, u) }
+        return if (now - heldAtMs <= 10_000L) Pair(heldDown, heldUp) else Pair(-1L, -1L)
     }
 
     /** Builds (but does not post) the connected
@@ -355,10 +367,17 @@ object VpnNotification {
         if (cached == null) ensureLookup(ctx, host)
         val country = cached?.second ?: "—"
         val city = cached?.third ?: ""
-        // v1.19 (audit BUG-55): the speed here reads the ONE
-        // prefs baseline (currentSpeedsKbps), not the old
-        // second in-memory baseline.
-        val text = statusLine(ctx, currentSpeedsKbps(ctx).let { (d, u) -> if (d < 0 || u < 0) -1 else d + u }, country, city, label)
+        // v1.28 (item 15): title = connected location (the session's
+        // exit stamp first — the tunnel's real exit), text = live
+        // down / up speed + ping (NotifTextPure).
+        val fa = !AppLanguage.isEnglish(ctx)
+        val open = try { SessionHistory.open(ctx) } catch (_: Throwable) { null }
+        val exitName = open?.exitCountry?.takeIf { it.isNotBlank() } ?: country.takeIf { it != "—" } ?: ""
+        val flag = open?.exitCc?.takeIf { it.isNotBlank() }?.let { try { GeoFlag.flagEmoji(it) } catch (_: Throwable) { "" } } ?: ""
+        val (down, up) = heldSpeeds(ctx)
+        val ping = try { QuickConnect.lastPingMs(ctx) } catch (_: Throwable) { -1L }
+        val text = NotifTextPure.body(down, up, ping, fa)
+        val liveTitle = NotifTextPure.title(flag, exitName, label, fa)
         val openApp = Intent(ctx, SimpleHomeActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
@@ -372,16 +391,18 @@ object VpnNotification {
             Notification.Builder(ctx)
         }
         return builder
-            .setContentTitle(title)
+            .setContentTitle(liveTitle)
             .setContentText(text)
+            .setSubText(title)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentIntent(content)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             // v1.19 (audit BUG-55): no Connect action on an
             // already-connected notification — it was pointless.
-            .addAction(0, AppLanguage.v2rayT(ctx, "قطع", "Disconnect"),
+            .addAction(0, AppLanguage.v2rayT(ctx, NotifTextPure.ACTION_DISCONNECT_FA, "Disconnect"),
                 actionIntent(ctx, ACTION_DISCONNECT, 1))
-            .addAction(0, AppLanguage.v2rayT(ctx, "ری‌استارت", "Restart"),
+            .addAction(0, AppLanguage.v2rayT(ctx, NotifTextPure.ACTION_RECONNECT_FA, "Reconnect"),
                 actionIntent(ctx, ACTION_RESTART, 3))
             .build()
     }

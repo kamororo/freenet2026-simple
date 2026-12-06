@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- فری‌نت ساده (FreeNet2026(simple)) — v1.27, code 28.
+<!-- فری‌نت ساده (FreeNet2026(simple)) — v1.28, code 29.
      A separate app from FreeNet2026: its own
      package, its own label and icon, no shared authorities.
      v1.26: an in-app updater that READS this app's own GitHub
@@ -7,8 +7,8 @@
      downloaded APK through its own ApkProvider. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.renamer.simplevpn"
-    android:versionCode="28"
-    android:versionName="1.27">
+    android:versionCode="29"
+    android:versionName="1.28">
 
     <!-- v1.19 (audit BUG-26): package visibility — targetSdk 36
          hides other apps without a <queries> declaration. -->
@@ -32,6 +32,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- v1.26 (item 1): the in-app updater installs the downloaded APK. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- v1.28 (item 4): the public Download copy below Android 10
+         (API 29+ uses MediaStore.Downloads, no permission). -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <application android:label="FreeNet2026(simple)" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round" android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name="com.renamer.SimpleHomeActivity" android:exported="true" android:screenOrientation="portrait">
             <intent-filter>
@@ -85,6 +88,23 @@
             </intent-filter>
         </service>
         <receiver android:name="com.renamer.VpnActionReceiver" android:exported="false" />
+        <!-- v1.28 (item 2): keeps the update download alive while
+             the app is minimized (ongoing progress notification). -->
+        <service android:name="com.renamer.AppUpdateService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="app_update_download" />
+        </service>
+        <!-- v1.28 (item 15): the connection notification's «قطع» /
+             «اتصال مجدد» buttons run here (main process, foreground
+             while the action runs) — no app window needed. -->
+        <service android:name="com.renamer.VpnActionService"
+            android:foregroundServiceType="specialUse"
+            android:exported="false">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn_notification_action" />
+        </service>
         <!-- v1.26 (item 1): serves ONLY filesDir/update/*.apk to the
              package installer (per-intent read grant). -->
         <provider android:name="com.renamer.ApkProvider"

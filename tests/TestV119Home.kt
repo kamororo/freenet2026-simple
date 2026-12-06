@@ -59,8 +59,12 @@ object TestV119Home {
             tap.contains("if (disconnecting) return"))
         check("onPowerTap: the tap branch names the ignored-disconnecting branch in the log",
             tap.contains("ignored-disconnecting"))
-        check("onPowerTap: the disconnect branch sets the disconnecting flag (distinct from busy)",
-            tap.contains("disconnecting = true"))
+        // UPDATED for v1.28 (item 9): the disconnect tap is INSTANT —
+        // it sets teardownInBackground (UI shows «متصل نیست» at once,
+        // the proven stop runs on the worker) instead of a visible
+        // "disconnecting" phase; a re-tap is a queued connect.
+        check("onPowerTap: the disconnect branch sets the background-teardown flag (distinct from busy) (UPDATED for v1.28)",
+            tap.contains("teardownInBackground = true"))
         check("onPowerTap: the cancel branch still exists for a tap while CONNECTING (busy, not disconnecting)",
             tap.contains("if (busy) {"))
 
@@ -76,9 +80,13 @@ object TestV119Home {
         // ---------- (c). DISCONNECTING is its own state ----------
         check("State enum has DISCONNECTING (neutral, not amber CONNECTING)",
             home.contains("DISCONNECTED, CONNECTING, CONNECTED, DISCONNECTING"))
-        check("currentState: disconnecting wins over busy",
+        // UPDATED for v1.28 (item 9): the order lives in
+        // DisconnectUiPure.state (disconnecting first, then busy) —
+        // pinned for real in TestV128Model.
+        check("currentState: disconnecting wins over busy (UPDATED for v1.28: via DisconnectUiPure)",
             home.substringAfter("private fun currentState()").substringBefore("private fun stateKey()")
-                .contains("disconnecting -> State.DISCONNECTING"))
+                .contains("DisconnectUiPure.UiState.DISCONNECTING -> State.DISCONNECTING") &&
+                DisconnectUiPure.state(true, false, true, true) == DisconnectUiPure.UiState.DISCONNECTING)
         check("stateKey: disconnecting has its own key",
             home.contains("State.DISCONNECTING -> \"disconnecting\""))
 
@@ -187,7 +195,9 @@ object TestV119Home {
         val tick = home.substringAfter("private fun startBoxTick()")
             .substringBefore("private fun stopBoxTick()")
         check("box tick: ONE liveness read per iteration (BUG-54)",
-            tick.contains("val connectedNow = SimpleConnect.isConnected") &&
+            // UPDATED for v1.28 (item 9): still ONE read, gated by the
+            // background-teardown flag.
+            tick.contains("val connectedNow = !teardownInBackground && SimpleConnect.isConnected") &&
                 !tick.contains("SimpleConnect.isConnected(this@SimpleHomeActivity)) {\n                        refreshBox()"))
         check("power tap: the tap log leaves the UI thread (daemon thread, BUG-54)",
             tap.contains("simple-tap-log"))

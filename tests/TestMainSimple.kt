@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 28 (v1.27)", manifest.contains("android:versionCode=\"28\""))
-        check("manifest versionName 1.27", manifest.contains("android:versionName=\"1.27\""))
+        check("manifest versionCode 29 (UPDATED for v1.28)", manifest.contains("android:versionCode=\"29\""))
+        check("manifest versionName 1.28 (UPDATED for v1.28)", manifest.contains("android:versionName=\"1.28\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -883,8 +883,13 @@ object TestMainSimple {
                 activities.contains("com.renamer.SplitTunnelActivity"))
         val services = Regex("<service\\s[^>]*android:name=\"([^\"]+)\"")
             .findAll(manifest).map { it.groupValues[1] }.toList()
-        check("manifest declares exactly 5 services",
-            services.size == 5 &&
+        // UPDATED for v1.28: + AppUpdateService (items 1+2, the
+        // update download keeper) + VpnActionService (item 15, the
+        // notification buttons) = 7.
+        check("manifest declares exactly 7 services (UPDATED for v1.28)",
+            services.size == 7 &&
+                services.contains("com.renamer.AppUpdateService") &&
+                services.contains("com.renamer.VpnActionService") &&
                 services.contains("com.renamer.VpnClientService") &&
                 services.contains("com.renamer.Tun2proxyHostService") &&
                 services.contains("com.renamer.PsiphonVpnService") &&
@@ -1676,8 +1681,8 @@ object TestMainSimple {
             buildSh.contains("psiphon-classes.jar") &&
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
-        check("build.sh header is v1.27 / code 28",
-            buildSh.contains("v1.27, code 28"))
+        check("build.sh header is v1.28 / code 29 (UPDATED for v1.28)",
+            buildSh.contains("v1.28, code 29"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2718,6 +2723,13 @@ object TestMainSimple {
         // path, every cdn pick isolated, the auto provider ladder,
         // 1.27/28).
         TestV127Model.main(arrayOf())
+
+        // ---------- v1.28 suite ----------
+        // TestV128Model (updater dialog/background/signature/public
+        // Downloads, in-tap retry, edge strict, instant disconnect,
+        // auto last-winner, exit list + live switch, notification,
+        // 1.28/29).
+        TestV128Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

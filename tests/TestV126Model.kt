@@ -75,7 +75,10 @@ object TestV126Model {
             PsiphonConfigPure.restrictToMappedProviders(listOf(akamai, fastly), emptySet()).isEmpty())
         check("(0) connect path scopes the edge pairs + restricts candidates + fails visibly",
             connect.contains("PsiphonConfigPure.edgeScopedPairs(verifiedPairsAll, edgeIps)") &&
-                connect.contains("PsiphonConfigPure.restrictToMappedProviders(cdnCandidates, keys)") &&
+                // UPDATED for v1.28 (item 8): the restriction is now the
+                // stricter EdgeStrictPure.edgeDialEntries (no Akamai/
+                // Fastly/Bunny front) — still map-key gated.
+                connect.contains("dialCandidates = EdgeStrictPure.edgeDialEntries(cdnCandidates, keys)") &&
                 connect.contains("dialEntries = dialCandidates,") &&
                 connect.contains("if (runMethod == PsiphonMethodsPure.METHOD_CDN) dialCandidates else entries"))
         check("(0) :psiphon applies the SAME restriction (run + exit switch) from the Intent config",
@@ -152,8 +155,8 @@ object TestV126Model {
                 build.contains("<string name=\"app_name\">FreeNet2026(simple)</string>") &&
                 !manifest.contains("freenet2026(2)"))
         check("(3) package name unchanged", manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("(5) versionCode 28 / versionName 1.27 (v1.27)",
-            manifest.contains("android:versionCode=\"28\"") && manifest.contains("android:versionName=\"1.27\""))
+        check("(5) versionCode 29 / versionName 1.28 (UPDATED for v1.28)",
+            manifest.contains("android:versionCode=\"29\"") && manifest.contains("android:versionName=\"1.28\""))
 
         println("== TestV126Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

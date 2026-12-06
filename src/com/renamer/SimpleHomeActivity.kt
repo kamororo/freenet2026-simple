@@ -195,6 +195,12 @@ class SimpleHomeActivity : Activity() {
      *  disconnect). Cleared only when the stop is PROVEN (or
      *  proven-failed); the button goes off only then. */
     @Volatile private var disconnecting = false
+    /** v1.28 (item 9): the user tapped disconnect — the UI already
+     *  shows «متصل نیست» while the proven stop finishes on a worker
+     *  (DisconnectUiPure.state). A connect tap meanwhile is queued
+     *  and starts the moment the teardown ends. */
+    @Volatile private var teardownInBackground = false
+    private var connectQueuedAfterTeardown = false
     /** v1.19 (audit BUG-27): true between the VPN-permission
      *  intent and its result — a second tap / a stale result
      *  can never start a connect over a live one. */
@@ -371,8 +377,13 @@ class SimpleHomeActivity : Activity() {
         // show a launch offer that arrived across a recreate.
         try {
             AppUpdater.addListener(updateListener)
+            AppUpdater.blockedSink = { code -> onInstallBlocked(code) }
             refreshUpdateRows()
             bindUpdateProgress(AppUpdater.state)
+            // v1.28 (item 2): back from the background — the
+            // progress dialog re-attaches to a running download
+            // (or to a finished one the user has not seen yet).
+            reattachUpdateDialog()
             AppUpdater.resumePendingInstall(this)
             showPendingLaunchOffer()
         } catch (_: Exception) {}
@@ -382,6 +393,7 @@ class SimpleHomeActivity : Activity() {
         super.onPause()
         stopBoxTick()
         try { AppUpdater.removeListener(updateListener) } catch (_: Exception) {}
+        try { AppUpdater.blockedSink = null } catch (_: Exception) {}
     }
 
     // ---------- UI (built in code) ----------
@@ -804,7 +816,11 @@ class SimpleHomeActivity : Activity() {
                     val live = QuickConnect.liveMethod(ctx)
                     when (live) {
                         QuickConnect.M_PSIPHON -> {
-                            val storedMethod = try { PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT }
+                            // v1.28 (item 12): the LIVE run's method — a
+                            // «وارپ» + exit chain is direct even when the
+                            // stored Psiphon pick is cdn (the screenshot
+                            // showed «سایفون» for a WARP chain).
+                            val storedMethod = try { PsiphonConnect.liveRunMethod(ctx) ?: PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT }
                             val pickedProvider = try { PsiphonOptions.cdnProvider(ctx) } catch (_: Exception) { PsiphonMethodsPure.CDN_AUTO }
                             val livePart = try { PsiphonConnect.status(ctx).split("|").getOrNull(3) ?: "" } catch (_: Exception) { "" }
                             HomeMethodLabelPure.livePsiphonLabel(storedMethod, livePart, pickedProvider)
@@ -858,7 +874,21 @@ class SimpleHomeActivity : Activity() {
         val ctx: Context = this
         val method = homeMethod(ctx)
         val live = try { PsiphonOptions.liveRegions(ctx) } catch (_: Exception) { emptySet() }
-        val codes = PsiphonRegions.options(live)
+        // v1.28 (items 12 + 14): the list shows only countries that
+        // can connect for the method the pick will ACTUALLY dial
+        // (the live session's method when connected; «وارپ» + exit =
+        // the direct chain). FI (log biRp 01:52:29) was offered
+        // although neither Psiphon's live list nor the bundled list
+        // had a server for it.
+        val connectedForPick = try { SimpleConnect.isConnected(ctx) } catch (_: Exception) { false }
+        val pickMethod = if (connectedForPick) {
+            try { PsiphonConnect.liveRunMethod(ctx) } catch (_: Exception) { null }
+                ?: ExitPickPure.effectiveMethod(method, try { PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT })
+        } else {
+            ExitPickPure.effectiveMethod(method, try { PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT })
+        }
+        val pickDialable = bundledDialableFor(ctx, pickMethod, connectedForPick)
+        val codes = ExitPickPure.pickable(PsiphonRegions.options(live), pickMethod, live, pickDialable)
         val items = ArrayList<String>()
         val keys = ArrayList<String>()
         if (method == SimpleConnect.METHOD_WARP) {
@@ -890,7 +920,16 @@ class SimpleHomeActivity : Activity() {
                 try { SimpleConnect.isConnectStarting() } catch (_: Exception) { false }
             val open = try { SessionHistory.open(ctx) } catch (_: Exception) { null }
             val liveExit = open?.exitCc ?: ""
-            val dialable = try { PsiphonConfigPure.dialableRegions(PsiphonConfig.serverEntries(ctx), PsiphonOptions.psiphonMethod(ctx)) } catch (_: Exception) { emptySet() }
+            // v1.28 (item 12): ROOT CAUSE of the screenshot error
+            // «این کشور برای روش فعلی سرور ندارد» — v1.19–1.27 built
+            // this set from the STORED Psiphon method (cdn → only the
+            // few fronted regions: DE yes, most others no) while the
+            // live session was the WARP chain (direct). Now: the live
+            // run's method, plus Psiphon's live egress list for direct.
+            val liveMethodForSwitch = try { PsiphonConnect.liveRunMethod(ctx) } catch (_: Exception) { null } ?: pickMethod
+            val dialable = try {
+                ExitPickPure.switchDialable(liveMethodForSwitch, live, bundledDialableFor(ctx, liveMethodForSwitch, true))
+            } catch (_: Exception) { emptySet() }
             when (PsiphonSwitchPure.decidePick(picked, liveExit, connected, connecting, dialable)) {
                 PsiphonSwitchPure.PickAction.NOOP_SAME_COUNTRY -> { /* same country — nothing to do */ }
                 PsiphonSwitchPure.PickAction.SAVE_ONLY -> {
@@ -907,6 +946,23 @@ class SimpleHomeActivity : Activity() {
             }
         }
     }
+
+    /** v1.28 (items 12 + 14): the bundled list's dialable regions
+     *  for [method] (cdn: the live / stored provider's fronted
+     *  entries; auto: direct ∪ cdn). */
+    private fun bundledDialableFor(ctx: Context, method: String, live: Boolean): Set<String> = try {
+        val entries = PsiphonConfig.serverEntries(ctx)
+        when (method) {
+            PsiphonMethodsPure.METHOD_CDN -> {
+                val provider = (if (live) PsiphonConnect.activeCdnProvider else null)
+                    ?: PsiphonOptions.cdnProvider(ctx)
+                PsiphonConfigPure.dialableRegions(entries, PsiphonMethodsPure.METHOD_CDN, provider)
+            }
+            PsiphonMethodsPure.METHOD_DIRECT -> PsiphonConfigPure.dialableRegions(entries, PsiphonMethodsPure.METHOD_DIRECT)
+            else -> PsiphonConfigPure.dialableRegions(entries, PsiphonMethodsPure.METHOD_DIRECT) +
+                PsiphonConfigPure.dialableRegions(entries, PsiphonMethodsPure.METHOD_CDN)
+        }
+    } catch (_: Exception) { emptySet() }
 
     /** v1.19 (user item 6): the live exit switch. The button
      *  stays green throughout — the "switching" line is written
@@ -2469,8 +2525,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.27"
-            } catch (_: Exception) { "1.27" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.28"
+            } catch (_: Exception) { "1.28" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(
@@ -2545,6 +2601,7 @@ class SimpleHomeActivity : Activity() {
             .setMessage(L("می‌توانید با کلیک روی گزینه دانلود، نسخه جدید را دریافت کنید",
                 "Tap Download to get the new version"))
             .setPositiveButton(L("دانلود", "Download")) { _, _ ->
+                updateDialogUserClosed = false
                 AppUpdater.startDownload(ctx, release)
                 showUpdateProgressDialog(release)
             }
@@ -2618,7 +2675,7 @@ class SimpleHomeActivity : Activity() {
             Toast.makeText(ctx, L("اجازهٔ «نصب برنامه‌های ناشناس» را برای این برنامه روشن کنید، سپس برگردید",
                 "Allow \"Install unknown apps\" for this app, then come back"), Toast.LENGTH_LONG).show()
         }
-        if (!AppUpdater.install(ctx, version)) {
+        if (!AppUpdater.install(ctx, version) { code -> onInstallBlocked(code) }) {
             Toast.makeText(ctx, L("فایل نصب پیدا نشد — دوباره دانلود کنید", "Installer file not found — download again"), Toast.LENGTH_LONG).show()
         }
     }
@@ -2669,6 +2726,7 @@ class SimpleHomeActivity : Activity() {
         }.apply { visibility = View.GONE }
         val retry = updateActionButton(ctx, L("ادامهٔ دانلود", "Resume download")) {
             val rel = release ?: AppUpdater.lastAvailable
+            updateDialogUserClosed = false
             if (rel != null) AppUpdater.startDownload(ctx, rel) else manualUpdateCheck()
         }.apply { visibility = View.GONE }
         body.addView(percent)
@@ -2677,12 +2735,25 @@ class SimpleHomeActivity : Activity() {
         body.addView(status)
         body.addView(retry)
         val version = release?.version ?: AppUpdater.state.version
+        // v1.28 (item 1): the dialog is NOT dismissable by back or an
+        // outside tap (UpdateDialogPure.DIALOG_CANCELABLE = false) —
+        // while downloading its only button is «لغو دانلود» (an
+        // explicit abort that keeps the installed version); «بستن»
+        // appears only once the download is finished or failed.
         val dialog = themedDialog(ctx)
             .setTitle(L("دانلود نسخه $version", "Downloading version $version"))
             .setView(body)
-            .setNegativeButton(L("بستن", "Close"), null)
-            .setNeutralButton(L("لغو دانلود", "Cancel download")) { _, _ -> AppUpdater.cancelDownload() }
+            .setCancelable(UpdateDialogPure.DIALOG_CANCELABLE)
+            .setNegativeButton(L("بستن", "Close")) { _, _ -> updateDialogUserClosed = true }
+            .setNeutralButton(L("لغو دانلود", "Cancel download")) { _, _ ->
+                updateDialogUserClosed = true
+                AppUpdater.cancelDownload()
+                Toast.makeText(ctx, L("دانلود لغو شد — نسخهٔ فعلی برنامه بدون تغییر می‌ماند",
+                    "Download cancelled — the installed version stays as it is"), Toast.LENGTH_LONG).show()
+            }
             .create()
+        dialog.setCancelable(UpdateDialogPure.DIALOG_CANCELABLE)
+        dialog.setCanceledOnTouchOutside(false)
         dialog.setOnDismissListener {
             if (updateProgressDialog === dialog) {
                 updateProgressDialog = null
@@ -2701,6 +2772,51 @@ class SimpleHomeActivity : Activity() {
         bindUpdateProgress(AppUpdater.state)
     }
 
+    /** v1.28 (item 1): the user closed the progress dialog with
+     *  one of its own buttons (never by back / outside tap). */
+    private var updateDialogUserClosed: Boolean
+        get() = AppUpdater.dialogUserClosed
+        set(v) { AppUpdater.dialogUserClosed = v }
+
+    /** v1.28 (item 2): re-attach the progress dialog on return. */
+    private fun reattachUpdateDialog() {
+        val s = AppUpdater.state
+        val showing = updateProgressDialog?.isShowing == true
+        // A DONE adopted from disk at launch never pops the dialog —
+        // only a download that finished in this process does.
+        val closed = updateDialogUserClosed || (s.phase == AppUpdater.Phase.DONE && !AppUpdater.finishedThisProcess)
+        if (UpdateDialogPure.shouldReattach(s.phase.name, showing, closed)) {
+            showUpdateProgressDialog(AppUpdater.lastAvailable)
+        }
+    }
+
+    /** v1.28 (item 3): the downloaded APK is signed with another key
+     *  than the installed app — Android would only say "package
+     *  conflicts". Say what to do instead. */
+    private fun onInstallBlocked(code: String) {
+        if (isFinishing || isDestroyed) return
+        if (code != UpdateSignPure.ERROR_SIGNATURE_MISMATCH) return
+        val ctx: Context = this
+        val version = AppUpdater.state.version
+        val msg = L(UpdateSignPure.MISMATCH_FA, UpdateSignPure.MISMATCH_EN) + "\n\n" +
+            L("فایل نسخهٔ جدید در پوشهٔ دانلود گوشی ذخیره شده است (${PublicDownloadPure.visiblePath(version)}). " +
+                "برنامهٔ فعلی را حذف کنید و سپس همان فایل را از برنامهٔ Files نصب کنید.",
+                "The new version is saved in the phone's Download folder (${PublicDownloadPure.visiblePath(version)}). " +
+                "Uninstall the current app, then install that file from the Files app.")
+        val dialog = themedDialog(ctx)
+            .setTitle(L("امضای نسخهٔ جدید متفاوت است", "Different signing key"))
+            .setMessage(msg)
+            .setPositiveButton(L("حذف برنامهٔ فعلی", "Uninstall current app")) { _, _ ->
+                try {
+                    startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName")))
+                } catch (_: Exception) {}
+            }
+            .setNegativeButton(L("بستن", "Close"), null)
+            .create()
+        dialog.show()
+        widenDialog(dialog)
+    }
+
     private fun bindUpdateProgress(s: AppUpdater.State) {
         val dialog = updateProgressDialog ?: return
         if (!dialog.isShowing) return
@@ -2708,9 +2824,13 @@ class SimpleHomeActivity : Activity() {
         updateProgressBar?.progress = s.percent
         updateProgressInstall?.visibility = if (s.phase == AppUpdater.Phase.DONE) View.VISIBLE else View.GONE
         updateProgressRetry?.visibility = if (s.phase == AppUpdater.Phase.FAILED) View.VISIBLE else View.GONE
+        // v1.28 (item 1): the buttons per phase (UpdateDialogPure).
+        val btns = UpdateDialogPure.buttons(s.phase.name)
         try {
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.visibility =
-                if (s.phase == AppUpdater.Phase.DOWNLOADING) View.VISIBLE else View.GONE
+                if (UpdateDialogPure.Btn.CANCEL_DOWNLOAD in btns) View.VISIBLE else View.GONE
+            dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.visibility =
+                if (UpdateDialogPure.Btn.CLOSE in btns) View.VISIBLE else View.GONE
         } catch (_: Exception) {}
         val sizes = if (s.total > 0) "${mb(s.done)} / ${mb(s.total)} MB" else "${mb(s.done)} MB"
         updateProgressStatus?.text = when (s.phase) {
@@ -3319,11 +3439,13 @@ class SimpleHomeActivity : Activity() {
      *  look like it is connecting while it is stopping). */
     private enum class State { DISCONNECTED, CONNECTING, CONNECTED, DISCONNECTING }
 
-    private fun currentState(): State = when {
-        disconnecting -> State.DISCONNECTING
-        busy -> State.CONNECTING
-        SimpleConnect.isConnected(this) -> State.CONNECTED
-        else -> State.DISCONNECTED
+    private fun currentState(): State = when (DisconnectUiPure.state(
+        disconnecting, teardownInBackground, busy,
+        !teardownInBackground && SimpleConnect.isConnected(this))) {
+        DisconnectUiPure.UiState.DISCONNECTING -> State.DISCONNECTING
+        DisconnectUiPure.UiState.CONNECTING -> State.CONNECTING
+        DisconnectUiPure.UiState.CONNECTED -> State.CONNECTED
+        DisconnectUiPure.UiState.DISCONNECTED -> State.DISCONNECTED
     }
 
     /** "disconnected" / "connecting" / "connected" /
@@ -3368,6 +3490,13 @@ class SimpleHomeActivity : Activity() {
         // read busy=true and took the CANCEL branch 1.7 s after
         // the disconnect tap, issuing a second disconnect request.
         if (disconnecting) return
+        // v1.28 (item 9): a tap while the background teardown still
+        // runs is a CONNECT — queued, started when the stop lands.
+        if (teardownInBackground && !busy) {
+            connectQueuedAfterTeardown = true
+            setStatus(L("در حال اتصال…", "Connecting…"))
+            return
+        }
         if (busy) {
             // INSTANT CANCEL (v1.3): the UI resets to
             // disconnected AT ONCE — the user must see
@@ -3405,16 +3534,30 @@ class SimpleHomeActivity : Activity() {
             // the proof). On an UNPROVEN stop the green comes
             // BACK — the old code painted "disconnected" on an
             // unproven stop while the TUN was still up.
-            disconnecting = true
-            busy = true
-            setStatus(L("در حال قطع…", "Disconnecting…"))
+            // v1.28 (item 9): INSTANT disconnect — the UI shows
+            // «متصل نیست» at once; the proven stop (VPN + engines)
+            // runs on the worker below. Only an UNPROVEN stop
+            // brings the green back (v1.19 BUG-04 rule kept).
+            teardownInBackground = true
+            connectQueuedAfterTeardown = false
+            stopFirstRunPoll()
+            try { boxCard.visibility = View.GONE } catch (_: Exception) {}
+            setStatus(L("متصل نیست", "Not connected"))
             refreshButton()
             Thread({
                 val proven = try { SimpleConnect.disconnectNow(this) } catch (_: Exception) { false }
                 runOnUiThread {
                     busy = false
                     disconnecting = false
+                    teardownInBackground = false
                     stopFirstRunPoll()
+                    val queued = connectQueuedAfterTeardown
+                    connectQueuedAfterTeardown = false
+                    if (proven && queued && !SimpleConnect.isConnected(this)) {
+                        refreshState()
+                        onPowerTap()
+                        return@runOnUiThread
+                    }
                     if (!proven) {
                         try {
                             AppLog.append(this, "simple",
@@ -3530,6 +3673,13 @@ class SimpleHomeActivity : Activity() {
                     is SimpleConnect.AutoResult.Connected -> {
                         setStatus(L("متصل شد", "Connected"))
                         refreshState()
+                        // v1.28 (item 14): the picked exit had no server —
+                        // say so (the dial fell back to the best country).
+                        val notice = try { PsiphonConnect.lastNoticeUserText } catch (_: Exception) { "" }
+                        if (notice.isNotBlank()) {
+                            PsiphonConnect.lastNoticeUserText = ""
+                            Toast.makeText(this, notice, Toast.LENGTH_LONG).show()
+                        }
                     }
                     is SimpleConnect.AutoResult.AlreadyConnected -> {
                         setStatus(L("متصل شد", "Connected"))
@@ -3613,7 +3763,9 @@ class SimpleHomeActivity : Activity() {
         // v1.14 — the home boxes follow the method, not the
         // connection state.
         try { refreshHomeBoxes() } catch (_: Exception) {}
-        val live = try { SimpleConnect.liveEngine(this) } catch (_: Exception) { null }
+        // v1.28 (item 9): during the background teardown the
+        // session is already "gone" for the UI.
+        val live = if (teardownInBackground) null else try { SimpleConnect.liveEngine(this) } catch (_: Exception) { null }
         if (live == null) {
             boxCard.visibility = View.GONE
             // v1.19 (user item 6): never overwrite the
@@ -3753,7 +3905,7 @@ class SimpleHomeActivity : Activity() {
                     // per tick — the old code called isConnected()
                     // twice per iteration (each reads the status
                     // file + the heartbeat).
-                    val connectedNow = SimpleConnect.isConnected(this@SimpleHomeActivity)
+                    val connectedNow = !teardownInBackground && SimpleConnect.isConnected(this@SimpleHomeActivity)
                     if (!busy && boxCard.visibility == View.VISIBLE && !connectedNow) {
                         refreshState()
                     } else if (connectedNow) {

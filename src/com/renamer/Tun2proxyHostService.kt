@@ -105,7 +105,16 @@ class Tun2proxyHostService : Service() {
                 // worker is dead, so the client can PROVE the
                 // :tun worker is gone (or learn it from the
                 // process dying) instead of assuming it.
-                stopTun2proxy()
+                // v1.28 (item 9): a user stop is FAST — tun2proxy is
+                // signalled at once (no 6 s natural-exit grace: with
+                // the TUN still open the worker never exits on its
+                // own, so the grace was pure delay — log biRp:
+                // disconnect 01:50:28.50 → proven 01:50:34.84 and
+                // 01:52:22.48 → 01:52:28.82, 6.3 s each). The join
+                // is bounded by DisconnectUiPure.TUN_FAST_STOP_JOIN_MS,
+                // then this process ends itself (the VPN side
+                // already treats that as the stop proof).
+                stopTun2proxy(fast = true)
                 try { msg.replyTo?.send(Message.obtain(null, MSG_STOPPED)) } catch (_: Exception) {}
                 stopSelf()
                 true
@@ -227,10 +236,10 @@ class Tun2proxyHostService : Service() {
                     Log.w(TAG, "Tun2proxy.stop threw: ${t.message}")
                 }
             }, "tun2proxy-host-stop").apply { start() }
-            try { stopper.join(2_000) } catch (_: InterruptedException) {}
+            try { stopper.join(if (fast) 1_000L else 2_000L) } catch (_: InterruptedException) {}
         }
 
-        try { w.join(4_000) } catch (_: InterruptedException) {}
+        try { w.join(if (fast) DisconnectUiPure.TUN_FAST_STOP_JOIN_MS else 4_000L) } catch (_: InterruptedException) {}
         if (w.isAlive) {
             // Closing the TUN under a tun2proxy that is still reading it ended in fdsan's
             // close, and a next start here would be ignored while it runs. This process exists

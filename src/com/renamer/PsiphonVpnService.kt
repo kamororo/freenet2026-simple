@@ -263,6 +263,11 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
     /** v1.19 (user item 7): the last onBytesTransferred write
      *  (throttled — the callback fires constantly). */
     @Volatile private var lastBytesWriteMs: Long = 0L
+    /** v1.28 (item 15): the latest byte totals for the live
+     *  notification (set on EVERY callback, not throttled). */
+    @Volatile private var totalSent: Long = -1L
+    @Volatile private var totalReceived: Long = -1L
+    @Volatile private var notifTicker: Thread? = null
     /** v1.12 (CxkM item 4): network-dial failures in the current
      *  method (fail-fast) + in the whole run (the final reason). */
     private val methodFailures = PsiphonMethodsPure.RungFailureCounter()
@@ -616,24 +621,102 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             val homePending = android.app.PendingIntent.getActivity(
                 this, 0, homeIntent,
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-            val disconnectIntent = android.content.Intent(this, VpnActionReceiver::class.java).apply {
-                action = VpnNotification.ACTION_DISCONNECT
-            }
-            val disconnectPending = android.app.PendingIntent.getBroadcast(
-                this, 0, disconnectIntent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+            // v1.28 (item 15): the buttons run in VpnActionService
+            // (main process, foreground) — they work with the app closed.
+            val disconnectPending = VpnActionService.pendingIntent(this, VpnActionService.ACTION_DISCONNECT, 11)
             val notif = Notification.Builder(this, NOTIF_CHANNEL)
-                .setContentTitle("Psiphon")
-                .setContentText("Psiphon is connecting…")
+                .setContentTitle(AppLanguage.v2rayT(this, "سایفون", "Psiphon"))
+                .setContentText(AppLanguage.v2rayT(this, "در حال اتصال…", "Connecting…"))
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentIntent(homePending)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Disconnect", disconnectPending)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                    AppLanguage.v2rayT(this, NotifTextPure.ACTION_DISCONNECT_FA, "Disconnect"), disconnectPending)
                 .setOngoing(true)
                 .build()
             startForeground(NOTIF_ID, notif)
         } catch (t: Throwable) {
             Log.w(TAG, "startForeground refused: ${t.message}")
         }
+    }
+
+    /** v1.28 (item 15) — the persistent connection notification:
+     *  title = the connected exit country (flag + name) and the
+     *  method (وارپ + سایفون / سایفون + akamai …), text = live
+     *  ↓ / ↑ speed (from this service's own byte totals) and the
+     *  ping (a generate_204 round trip through the live SOCKS,
+     *  every 10 s); buttons «قطع» and «اتصال مجدد». Updated every
+     *  2 s while the session is live; ends with the teardown. */
+    private fun startNotifTicker() {
+        if (notifTicker?.isAlive == true) return
+        val t = Thread({
+            var prevSent = -1L
+            var prevRecv = -1L
+            var prevAt = 0L
+            var down = -1L
+            var up = -1L
+            var ping = -1L
+            var lastPingAt = 0L
+            while (!stopped && !destroyed && trafficVerified) {
+                val now = System.currentTimeMillis()
+                val s = totalSent
+                val r = totalReceived
+                if (prevAt > 0) {
+                    val d = NotifTextPure.rateKbps(prevRecv, r, now - prevAt)
+                    val u = NotifTextPure.rateKbps(prevSent, s, now - prevAt)
+                    if (d >= 0) down = d
+                    if (u >= 0) up = u
+                }
+                prevSent = s; prevRecv = r; prevAt = now
+                if (now - lastPingAt >= NotifTextPure.PING_EVERY_MS) {
+                    lastPingAt = now
+                    val t0 = android.os.SystemClock.elapsedRealtime()
+                    val ok = try { quickProbe() } catch (_: Throwable) { false }
+                    if (ok) ping = android.os.SystemClock.elapsedRealtime() - t0
+                }
+                try {
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    if (!stopped && trafficVerified) nm.notify(NOTIF_ID, buildLiveNotification(down, up, ping))
+                } catch (_: Throwable) {}
+                try { Thread.sleep(NotifTextPure.TICK_MS) } catch (_: InterruptedException) { break }
+            }
+        }, "psiphon-notif")
+        t.isDaemon = true
+        notifTicker = t
+        t.start()
+    }
+
+    private fun buildLiveNotification(downKbps: Long, upKbps: Long, pingMs: Long): Notification {
+        val fa = !AppLanguage.isEnglish(this)
+        val code = connectedRegionCode
+        val flag = if (code.isNotBlank()) try { GeoFlag.flagEmoji(code) } catch (_: Throwable) { "" } else ""
+        val name = connectedRegionName.ifBlank { code }
+        val part = try { ConnectTracePure.frontingPartName(connectedFrontingId, connectedMeekSni) } catch (_: Throwable) { "" }
+        val method = if (fa) {
+            HomeMethodLabelPure.livePsiphonLabel(currentMethod, part, cdnProviderOverride ?: PsiphonMethodsPure.CDN_AUTO)
+        } else when (currentMethod) {
+            PsiphonMethodsPure.METHOD_DIRECT -> "WARP + Psiphon"
+            PsiphonMethodsPure.METHOD_CDN -> if (part.isNotBlank()) "Psiphon + $part" else "Psiphon CDN"
+            else -> "Psiphon"
+        }
+        val homeIntent = android.content.Intent(this, SimpleHomeActivity::class.java).apply {
+            flags = android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP or android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val homePending = android.app.PendingIntent.getActivity(this, 0, homeIntent,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, NOTIF_CHANNEL)
+            .setContentTitle(NotifTextPure.title(flag, name, method, fa))
+            .setContentText(NotifTextPure.body(downKbps, upKbps, pingMs, fa))
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentIntent(homePending)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel,
+                if (fa) NotifTextPure.ACTION_DISCONNECT_FA else "Disconnect",
+                VpnActionService.pendingIntent(this, VpnActionService.ACTION_DISCONNECT, 11))
+            .addAction(android.R.drawable.ic_popup_sync,
+                if (fa) NotifTextPure.ACTION_RECONNECT_FA else "Reconnect",
+                VpnActionService.pendingIntent(this, VpnActionService.ACTION_RECONNECT, 13))
+            .build()
     }
 
     /**
@@ -825,7 +908,9 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // DNS — the silent fall to Akamai fronting).
             if (PsiphonMethodsPure.sanitizeCdnProvider(provider) == PsiphonMethodsPure.CDN_EDGE &&
                 fallbackConfigJson.isNotBlank()) {
-                PsiphonConfigPure.restrictToMappedProviders(ordered,
+                // v1.28 (item 8): the SAME strict edge rule as the main
+                // process (EdgeStrictPure — no Akamai/Fastly/Bunny front).
+                EdgeStrictPure.edgeDialEntries(ordered,
                     PsiphonConfigPure.preresolvedProviderKeys(fallbackConfigJson))
             } else ordered
         } else entries
@@ -1374,6 +1459,8 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             log("Psiphon traffic verified — real user traffic flows through the tunnel " +
                 "(exit ${name.ifBlank { "?" }}${if (code.isNotBlank()) " ($code)" else ""})")
             armHeartbeat()
+            // v1.28 (item 15): the live connection notification.
+            startNotifTicker()
         }, "psiphon-verify").apply { isDaemon = true; start() }
     }
 
@@ -1573,6 +1660,8 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      *  Throttled to one write per 2 s; totals, so the reader
      *  takes deltas. */
     override fun onBytesTransferred(sent: Long, received: Long) {
+        totalSent = sent
+        totalReceived = received
         val now = System.currentTimeMillis()
         if (now - lastBytesWriteMs < 2_000L) return
         lastBytesWriteMs = now
@@ -2161,6 +2250,11 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             false
         }
         switchingExit = false
+        // v1.28 (item 13): the verdict for the main process's wait.
+        try {
+            java.io.File(filesDir, PsiphonConnect.SWITCH_RESULT_FILE)
+                .writeText(if (ok) "ok|$switchId" else "fail|$switchId")
+        } catch (_: Exception) {}
         if (ok) {
             log("Psiphon switch done — now exiting via ${newExit.ifBlank { "auto" }} (method $oldMethod kept)")
         } else {
@@ -2241,7 +2335,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // v1.26 (CDN-edge bug): same edge restriction as runMethod.
             if (PsiphonMethodsPure.sanitizeCdnProvider(switchProvider) == PsiphonMethodsPure.CDN_EDGE &&
                 configJson.isNotBlank()) {
-                PsiphonConfigPure.restrictToMappedProviders(ordered,
+                EdgeStrictPure.edgeDialEntries(ordered,
                     PsiphonConfigPure.preresolvedProviderKeys(configJson))
             } else ordered
         } else entries

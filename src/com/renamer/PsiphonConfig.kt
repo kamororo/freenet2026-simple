@@ -176,7 +176,7 @@ object PsiphonConfig {
      * An "auto" override is sanitised to direct — the auto test
      * resolves to a concrete method before it gets here.
      */
-    fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = "", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null): String {
+    fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = "", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null, egressOverride: String? = null): String {
         val opts = ctx
         val method = methodOverride?.let { PsiphonMethodsPure.sanitizeMethod(it) }
             ?: PsiphonOptions.psiphonMethod(opts)
@@ -196,7 +196,14 @@ object PsiphonConfig {
         // tunnel-core 2.0.39, so the values never reached the library.
         // The SNI settings still drive the scanner's TLS verification
         // (PsiphonAutoScanner reads them from prefs directly).
-        val egress = PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(opts)) ?: ""
+        // v1.28 (item 14): the DIAL's exit wins over the stored pref —
+        // ROOT CAUSE of log biRp 01:52:29–01:53:25: FI had no server,
+        // PsiphonConnect fell back to auto (exitForDial = ""), but this
+        // builder re-read the stored "FI" and the config still said
+        // EgressRegion=FI ("EgressRegion=FI (wanted auto)") —
+        // CandidateServers count 0 for 53 s, then failure.
+        val egress = egressOverride?.let { PsiphonMethodsPure.egressForRung(it) }
+            ?: PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(opts)) ?: ""
         // Clean IPs + CDN edge IPs ride as preresolved CIDRs
         // — v1.11 CORRECTED shape (MLM PsiphonCleanIps.configCidrs):
         // keyed by the CDN's PROVIDER ID (Akamai BACEC04E64813F2B /

@@ -321,9 +321,10 @@ object TestV127Model {
                 connect.contains("providerOverride = switchProvider)"))
 
         // ---------- (7) version ----------
-        check("(7) versionCode 28 / versionName 1.27; About fallback 1.27; build.sh 1.27 + cert pin",
-            manifest.contains("android:versionCode=\"28\"") && manifest.contains("android:versionName=\"1.27\"") &&
-                home.contains("versionName ?: \"1.27\"") && build.contains("VER=1.27") &&
+        // UPDATED for v1.28: the stamps move with the release (1.28 / 29).
+        check("(7) versionCode 29 / versionName 1.28; About fallback 1.28; build.sh 1.28 + cert pin (UPDATED for v1.28)",
+            manifest.contains("android:versionCode=\"29\"") && manifest.contains("android:versionName=\"1.28\"") &&
+                home.contains("versionName ?: \"1.28\"") && build.contains("VER=1.28") &&
                 build.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5") &&
                 !build.contains("--key-pass file:"))
 
