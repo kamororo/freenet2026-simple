@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 27 (v1.26)", manifest.contains("android:versionCode=\"27\""))
-        check("manifest versionName 1.26", manifest.contains("android:versionName=\"1.26\""))
+        check("manifest versionCode 28 (v1.27)", manifest.contains("android:versionCode=\"28\""))
+        check("manifest versionName 1.27", manifest.contains("android:versionName=\"1.27\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1676,8 +1676,8 @@ object TestMainSimple {
             buildSh.contains("psiphon-classes.jar") &&
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
-        check("build.sh header is v1.26 / code 27",
-            buildSh.contains("v1.26, code 27"))
+        check("build.sh header is v1.27 / code 28",
+            buildSh.contains("v1.27, code 28"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -1733,9 +1733,12 @@ object TestMainSimple {
                 !SessionGatePure.mayStartSession("psiphon", "psiphon"))
         // --- launch sites: the gate is enforced, not just decided ---
         check("v1.12 connectSingle is the guarded funnel (claim + live check, body behind it)",
-            simple.contains("fun connectSingle(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}): Boolean") &&
-                simple.contains("private fun connectSingleBody(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}): Boolean") &&
-                simple.contains("return connectSingleBody(ctx, engine, onStatus)"))
+            // UPDATED for v1.27 (item 2): connectSingle/Body gained the
+            // optional psiphonMethodOverride (the «وارپ» + exit chain
+            // forces direct); the guarded-funnel shape is unchanged.
+            simple.contains("fun connectSingle(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}, psiphonMethodOverride: String? = null): Boolean") &&
+                simple.contains("private fun connectSingleBody(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}, psiphonMethodOverride: String? = null): Boolean") &&
+                simple.contains("return connectSingleBody(ctx, engine, onStatus, psiphonMethodOverride)"))
         check("v1.12 probeEngine is the guarded race launcher (claim + live check, body behind it)",
             simple.contains("fun probeEngine(ctx: Context, engine: Engine, budgetMs: Long, keepSession: Boolean = false): ProbeResult") &&
                 simple.contains("private fun probeEngineBody(ctx: Context, engine: Engine, budgetMs: Long, keepSession: Boolean = false): ProbeResult") &&
@@ -2708,6 +2711,13 @@ object TestMainSimple {
         // TestV126Model (CDN-edge fix, GitHub updater, method
         // dialog icons, label FreeNet2026(simple), 1.26/27).
         TestV126Model.main(arrayOf())
+
+        // ---------- v1.27 suite ----------
+        // TestV127Model (updater SHA-256/CRC integrity, method
+        // dialog row layout, WARP+exit chain, dial speed, CDN fast
+        // path, every cdn pick isolated, the auto provider ladder,
+        // 1.27/28).
+        TestV127Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

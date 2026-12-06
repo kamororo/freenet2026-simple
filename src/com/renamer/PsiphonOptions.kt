@@ -167,6 +167,22 @@ object PsiphonOptions {
     fun setVerifiedSniPairs(ctx: Context, v: String) =
         prefs(ctx).edit().putString(PsiphonOptionsPure.PREF_VERIFIED_SNI_PAIRS, v).apply()
 
+    // ---------- v1.27 (item 4): measured pair latencies + last-good pair ----------
+    /** "ip|sni|ms|atMs" per line ([CdnFastPathPure.encodeLatencies]) —
+     *  the TLS latency each verified pair measured; the dial ranks
+     *  its preresolved map by it. Main process only. */
+    fun pairLatencies(ctx: Context): String =
+        prefs(ctx).getString("psiphon_pair_latency_v127", "") ?: ""
+    fun setPairLatencies(ctx: Context, v: String) =
+        prefs(ctx).edit().putString("psiphon_pair_latency_v127", v).apply()
+    /** The (IP, SNI) pair that last carried a traffic-verified
+     *  fronted tunnel ([CdnFastPathPure.encodeLastGood]); the next
+     *  dial ranks it first. Main process only. */
+    fun lastGoodPair(ctx: Context): String =
+        prefs(ctx).getString("psiphon_last_good_pair_v127", "") ?: ""
+    fun setLastGoodPair(ctx: Context, v: String) =
+        prefs(ctx).edit().putString("psiphon_last_good_pair_v127", v).apply()
+
     // ---------- UAC toggles ----------
     fun optimizedMode(ctx: Context): Boolean =
         prefs(ctx).getBoolean(PsiphonOptionsPure.PREF_OPTIMIZED_MODE, false)

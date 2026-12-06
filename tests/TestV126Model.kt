@@ -48,8 +48,10 @@ object TestV126Model {
         // ---------- (0) CDN edge ----------
         check("(0) cdnedge gets its own isolated datastore (cdn_edge)",
             PsiphonConfigPure.isolatedDataRootSuffix("cdn", "cdnedge") == "cdn_edge")
-        check("(0) auto / direct stay on the shared datastore",
-            PsiphonConfigPure.isolatedDataRootSuffix("cdn", "auto") == null &&
+        // UPDATED for v1.27 (item 5): auto is isolated too (cdn_auto);
+        // direct still shares psiphon_data.
+        check("(0) auto -> cdn_auto (v1.27); direct stays on the shared datastore",
+            PsiphonConfigPure.isolatedDataRootSuffix("cdn", "auto") == "cdn_auto" &&
                 PsiphonConfigPure.isolatedDataRootSuffix("direct", "cdnedge") == null)
         val pairs = listOf(
             PsiphonConfigPure.VerifiedSniPair("23.53.41.240", "a600.b.akamai.net"),
@@ -79,8 +81,11 @@ object TestV126Model {
         check("(0) :psiphon applies the SAME restriction (run + exit switch) from the Intent config",
             service.contains("PsiphonConfigPure.preresolvedProviderKeys(fallbackConfigJson)") &&
                 service.contains("PsiphonConfigPure.preresolvedProviderKeys(configJson)"))
+        // UPDATED for v1.27 (item 5): EVERY cdn pick (edge included)
+        // is fronted-meek only, in both config builders.
         check("(0) edge pick is fronted-meek only in both config builders",
-            Regex("PsiphonConfigPure.PROTOCOLS_FRONTED else limits.limitProtocols").findAll(config).count() == 2)
+            Regex("PsiphonConfigPure.cdnLimitProtocols\\(method\\) \\?: limits.limitProtocols").findAll(config).count() == 2 &&
+                PsiphonConfigPure.cdnLimitProtocols("cdn") == PsiphonConfigPure.PROTOCOLS_FRONTED)
         check("(0) the pre-resolve no longer writes DNS answers into the merged CDN Edge IPs store",
             !scanner.contains("edge IPs written to CDN Edge IPs") &&
                 scanner.contains("NOT written to CDN Edge IPs"))
@@ -147,8 +152,8 @@ object TestV126Model {
                 build.contains("<string name=\"app_name\">FreeNet2026(simple)</string>") &&
                 !manifest.contains("freenet2026(2)"))
         check("(3) package name unchanged", manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("(5) versionCode 27 / versionName 1.26",
-            manifest.contains("android:versionCode=\"27\"") && manifest.contains("android:versionName=\"1.26\""))
+        check("(5) versionCode 28 / versionName 1.27 (v1.27)",
+            manifest.contains("android:versionCode=\"28\"") && manifest.contains("android:versionName=\"1.27\""))
 
         println("== TestV126Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

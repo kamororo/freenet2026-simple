@@ -182,9 +182,12 @@ object AutoPrep {
                         try {
                             val entries = try { PsiphonConfig.serverEntries(appCtx) } catch (_: Exception) { emptyList() }
                             if (entries.isNotEmpty()) {
-                                PsiphonAutoScanner.verifyDialPairs(appCtx, entries) { line ->
+                                // v1.27: the background prep keeps the full
+                                // 15 s budget and no early stop (more measured
+                                // pairs = a better latency ranking for the dial).
+                                PsiphonAutoScanner.verifyDialPairs(appCtx, entries, log = { line ->
                                     try { AppLog.append(appCtx, "psiphon", line, line) } catch (_: Exception) {}
-                                }
+                                }, budgetMs = PsiphonAutoScanner.PRE_RESOLVE_BUDGET_MS, earlyStop = false)
                             }
                         } catch (_: Exception) {}
                     } else {

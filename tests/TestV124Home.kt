@@ -59,14 +59,14 @@ object TestV124Home {
         val root = File(src())
 
         // ---------- (a). version stamps ----------
-        check("(a) manifest stamps 1.26 / versionCode 27",
-            manifest.contains("android:versionCode=\"27\"") &&
-                manifest.contains("android:versionName=\"1.26\""))
-        check("(a) build.sh comment stamps v1.26, code 27",
-            buildSh.contains("v1.26, code 27"))
-        check("(a) About fallback is \"1.26\" (both sites)",
-            home.contains("?: \"1.26\"") &&
-                home.contains("} catch (_: Exception) { \"1.26\" }"))
+        check("(a) manifest stamps 1.27 / versionCode 28 (v1.27)",
+            manifest.contains("android:versionCode=\"28\"") &&
+                manifest.contains("android:versionName=\"1.27\""))
+        check("(a) build.sh comment stamps v1.27, code 28",
+            buildSh.contains("v1.27, code 28"))
+        check("(a) About fallback is \"1.27\" (both sites)",
+            home.contains("?: \"1.27\"") &&
+                home.contains("} catch (_: Exception) { \"1.27\" }"))
 
         // ---------- (b). zero Lantern ----------
         val lanternHits = (

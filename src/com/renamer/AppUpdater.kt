@@ -158,10 +158,19 @@ object AppUpdater {
                 assets += UpdateCheckPure.Asset(
                     a.optString("name", ""), a.optString("browser_download_url", ""), a.optLong("size", 0L))
             }
+            val apk = UpdateCheckPure.pickApk(assets)
+            // v1.27 (item 0): the expected SHA-256 — the release
+            // body line "SHA-256: <hex>" first, else the
+            // "<apk>.sha256" asset (a few bytes). None = the full
+            // ZIP CRC check is the integrity gate.
+            val sha = UpdateCheckPure.sha256FromReleaseBody(json.optString("body", ""), apk?.name)
+                ?: UpdateCheckPure.pickSha256Asset(assets, apk?.name)?.let { a ->
+                    try { UpdateCheckPure.sha256FromChecksumFile(fetchSmallText(a.url)) } catch (_: Exception) { null }
+                }
             val release = UpdateCheckPure.Release(
                 tag, json.optString("name", tag),
                 json.optString("html_url", "").ifBlank { UpdateCheckPure.releasesPageUrl() },
-                UpdateCheckPure.pickApk(assets))
+                apk, sha)
             return if (UpdateCheckPure.shouldOffer(installedVersion(ctx), release))
                 CheckResult.Available(release) else CheckResult.Latest(tag)
         } finally {
@@ -169,13 +178,61 @@ object AppUpdater {
         }
     }
 
+    /** v1.27: a small text asset (the ".sha256" file), redirects
+     *  followed, capped at 4 KiB. */
+    private fun fetchSmallText(url: String): String {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = UpdateCheckPure.CHECK_TIMEOUT_MS
+            readTimeout = UpdateCheckPure.CHECK_TIMEOUT_MS
+            setRequestProperty("User-Agent", UpdateCheckPure.USER_AGENT)
+            instanceFollowRedirects = true
+        }
+        try {
+            if (conn.responseCode != 200) return ""
+            return conn.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(1024)
+                while (out.size() < 4096) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
+                out.toString("UTF-8")
+            }
+        } finally {
+            try { conn.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    /** v1.27 (item 0): the integrity gate for a file on disk —
+     *  SHA-256 when the release published one, else the full ZIP
+     *  CRC check; logged either way. IO thread only. */
+    private fun integrityOk(ctx: Context, f: File, version: String, sha: String?): Boolean {
+        val v = try { UpdateCheckPure.verifyIntegrity(f, sha) } catch (_: Exception) { UpdateCheckPure.Integrity.BAD_ZIP }
+        val ok = UpdateCheckPure.integrityOk(v)
+        try {
+            AppLog.append(ctx, "simple",
+                "بروزرسانی $version: بررسی سلامت فایل — ${if (ok) "سالم" else "خراب"} ($v)",
+                "Update $version: integrity check — ${if (ok) "OK" else "CORRUPT"} ($v)")
+        } catch (_: Exception) {}
+        return ok
+    }
+
+    /** The expected hash for [version] from the last check (null = none). */
+    private fun expectedShaFor(version: String): String? =
+        lastAvailable?.takeIf { it.version == version }?.sha256 ?: currentSha.takeIf { currentShaVersion == version }
+
+    @Volatile private var currentSha: String? = null
+    @Volatile private var currentShaVersion: String = ""
+
     /** IO thread: delete other versions' files; when the complete
      *  verified APK for [release] is already on disk, mark DONE. */
     private fun adoptExistingFile(ctx: Context, release: UpdateCheckPure.Release) {
         cleanStale(ctx, release.version)
         val f = apkFile(ctx, release.version)
         val size = release.apk?.size ?: 0L
-        if (f.isFile && UpdateCheckPure.sizeVerified(f.length(), size) && apkParses(ctx, f)) {
+        if (f.isFile && UpdateCheckPure.sizeVerified(f.length(), size) &&
+            integrityOk(ctx, f, release.version, release.sha256) && apkParses(ctx, f)) {
             if (state.phase != Phase.DOWNLOADING) publish(State(Phase.DONE, release.version, f.length(), f.length()))
         } else if (f.isFile) {
             f.delete()
@@ -225,21 +282,26 @@ object AppUpdater {
         }
         val app = ctx.applicationContext
         cancelRequested = false
+        currentSha = release.sha256
+        currentShaVersion = release.version
         publish(State(Phase.DOWNLOADING, release.version, 0L, asset.size))
-        io.execute { runDownload(app, release.version, asset) }
+        io.execute { runDownload(app, release.version, asset, release.sha256) }
     }
 
     fun cancelDownload() { cancelRequested = true }
 
-    private fun runDownload(ctx: Context, version: String, asset: UpdateCheckPure.Asset) {
+    private fun runDownload(ctx: Context, version: String, asset: UpdateCheckPure.Asset, sha: String?) {
         val dir = updateDir(ctx)
         dir.mkdirs()
         cleanStale(ctx, version)
         val finalFile = apkFile(ctx, version)
         val part = File(dir, finalFile.name + UpdateCheckPure.PART_SUFFIX)
-        if (finalFile.isFile && UpdateCheckPure.sizeVerified(finalFile.length(), asset.size) && apkParses(ctx, finalFile)) {
+        if (finalFile.isFile && UpdateCheckPure.sizeVerified(finalFile.length(), asset.size) &&
+            integrityOk(ctx, finalFile, version, sha) && apkParses(ctx, finalFile)) {
             publish(State(Phase.DONE, version, finalFile.length(), finalFile.length())); return
         }
+        if (finalFile.isFile) finalFile.delete()
+        var corruptRedownloads = 0
         var attempt = 0
         var lastError = ""
         while (attempt <= UpdateCheckPure.MAX_AUTO_RESUMES) {
@@ -251,6 +313,25 @@ object AppUpdater {
                     lastError = "size mismatch (${part.length()} != ${asset.size})"
                     part.delete()
                     attempt++
+                    continue
+                }
+                // v1.27 (item 0): INTEGRITY before the rename — the
+                // same-size zero-filled file of the user's report is
+                // caught here, deleted, and downloaded again from
+                // scratch (never resumed onto, never offered).
+                if (!integrityOk(ctx, part, version, sha)) {
+                    part.delete()
+                    corruptRedownloads++
+                    if (corruptRedownloads > UpdateCheckPure.MAX_CORRUPT_REDOWNLOADS) {
+                        publish(State(Phase.FAILED, version, 0L, asset.size,
+                            "downloaded file was corrupt ${corruptRedownloads} times (SHA-256/CRC mismatch) — deleted"))
+                        return
+                    }
+                    lastError = "corrupt download (SHA-256/CRC mismatch) — downloading again"
+                    try { AppLog.append(ctx, "simple",
+                        "بروزرسانی $version: فایل دانلودشده خراب بود — پاک شد و دوباره دانلود می‌شود ($corruptRedownloads/${UpdateCheckPure.MAX_CORRUPT_REDOWNLOADS}).",
+                        "Update $version: downloaded file was corrupt — deleted, downloading again ($corruptRedownloads/${UpdateCheckPure.MAX_CORRUPT_REDOWNLOADS}).") } catch (_: Exception) {}
+                    publish(State(Phase.DOWNLOADING, version, 0L, asset.size, "corrupt — re-downloading"))
                     continue
                 }
                 if (finalFile.exists()) finalFile.delete()
@@ -398,6 +479,13 @@ object AppUpdater {
             val f = apkFile(app, version)
             if (!f.isFile) {
                 publish(State(Phase.FAILED, version, 0L, 0L, "downloaded file is missing — download again"))
+                return@execute
+            }
+            // v1.27 (item 0): never hand a corrupt file to the
+            // installer — re-verify right before the install.
+            if (!integrityOk(app, f, version, expectedShaFor(version))) {
+                try { f.delete() } catch (_: Exception) {}
+                publish(State(Phase.FAILED, version, 0L, 0L, "downloaded file is corrupt — deleted, download again"))
                 return@execute
             }
             val uri = ApkProvider.uriFor(app, f)

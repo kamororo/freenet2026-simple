@@ -416,6 +416,12 @@ object PsiphonAutoScanner {
         ctx: Context,
         entries: List<String>,
         log: (String) -> Unit,
+        // v1.27 (item 4): the connect-time verify is SHORT (8 s,
+        // was 15 s) and stops EARLY once every dial SNI has
+        // CdnFastPathPure.EARLY_STOP_PAIRS_PER_SNI verified pairs;
+        // the IPs that were fast before are verified first.
+        budgetMs: Long = DIAL_VERIFY_BUDGET_MS,
+        earlyStop: Boolean = true,
     ): List<PsiphonConfigPure.VerifiedSniPair> {
         val appCtx = ctx.applicationContext
         if (entries.isEmpty()) return emptyList()
@@ -544,16 +550,35 @@ object PsiphonAutoScanner {
             }
             candidates.filter { c -> c.ip in (kept[c.sni] ?: emptySet()) }
         } catch (_: Exception) { candidates }
+        // v1.27 (item 4): known-fast IPs first + early stop.
+        val latencyNow = try {
+            CdnFastPathPure.latencyIndex(
+                CdnFastPathPure.parseLatencies(PsiphonOptions.pairLatencies(appCtx)), System.currentTimeMillis())
+        } catch (_: Exception) { emptyMap() }
+        val orderedCandidates = try {
+            CdnFastPathPure.orderByKnownLatency(dialCandidates, { CdnFastPathPure.key(it.ip, it.sni) }, latencyNow)
+        } catch (_: Exception) { dialCandidates }
+        val wantedSnis = snisByProvider.values.flatten().map { it.trim().lowercase() }.toSet()
+        val t0 = System.currentTimeMillis()
         val verified = try {
             PsiphonAutoScannerPure.verifyCandidates(
-                dialCandidates,
+                orderedCandidates,
                 { c -> PsiphonAutoScannerPure.tlsVerify(c.ip, c.sni, c.certTokens) },
-                budgetMs = PRE_RESOLVE_BUDGET_MS,
+                budgetMs = budgetMs,
                 isCancelled = { SimpleConnect.cancelled },
+                stopWhen = { found ->
+                    earlyStop && CdnFastPathPure.enoughPerSni(found.map { it.sni }, wantedSnis)
+                },
             )
         } catch (_: Exception) {
             emptyList()
         }
+        try { recordPairLatencies(appCtx, verified) } catch (_: Exception) {}
+        try {
+            log("Psiphon pair verify: ${verified.size} pairs verified in ${System.currentTimeMillis() - t0} ms " +
+                "(budget ${budgetMs / 1000}s${if (earlyStop) ", early stop at ${CdnFastPathPure.EARLY_STOP_PAIRS_PER_SNI}/SNI" else ""}; " +
+                "fastest ${verified.firstOrNull()?.let { "${it.ip} ${it.latencyMs} ms" } ?: "—"})")
+        } catch (_: Exception) {}
         val pairs = PsiphonAutoScannerPure.pairsFromVerified(verified)
         // v1.24 (Bug 2): the pair-store read-merge-write is
         // serialised on storeLock (a scan's merge and this
@@ -600,7 +625,7 @@ object PsiphonAutoScanner {
                 if (verifyFirst) {
                     invalidatePreresolve(appCtx)
                     try {
-                        verifyDialPairs(appCtx, entries, log)
+                        verifyDialPairs(appCtx, entries, log, PRE_RESOLVE_BUDGET_MS, earlyStop = false)
                     } catch (t: Throwable) {
                         try { log("Psiphon refresh after failure: pair re-verify threw: ${t.javaClass.simpleName}") } catch (_: Exception) {}
                     }
@@ -1001,6 +1026,7 @@ object PsiphonAutoScanner {
                             val mergedPairs = PsiphonConfigPure.mergeVerifiedSniPairs(
                                 storedPairs, PsiphonAutoScannerPure.pairsFromVerified(listOf(v)))
                             PsiphonOptions.setVerifiedSniPairs(appCtx, PsiphonConfigPure.encodeVerifiedSniPairs(mergedPairs))
+                            recordPairLatencies(appCtx, listOf(v))
                         }
                     } catch (_: Exception) {}
                     accumulated += v
@@ -1139,6 +1165,8 @@ object PsiphonAutoScanner {
                     stored, PsiphonAutoScannerPure.pairsFromVerified(verified))
                 PsiphonOptions.setVerifiedSniPairs(appCtx, PsiphonConfigPure.encodeVerifiedSniPairs(merged))
             }
+            // v1.27 (item 4): the scan's measured latencies rank the dial map.
+            recordPairLatencies(appCtx, verified)
         } catch (_: Exception) {}
         try {
             // v1.23 — the Bunny scan verifies SNI HOSTS only,
@@ -1293,6 +1321,8 @@ object PsiphonAutoScanner {
                     stored, PsiphonAutoScannerPure.pairsFromVerified(verified))
                 PsiphonOptions.setVerifiedSniPairs(appCtx, PsiphonConfigPure.encodeVerifiedSniPairs(merged))
             }
+            // v1.27 (item 4): the scan's measured latencies rank the dial map.
+            recordPairLatencies(appCtx, verified)
         } catch (_: Exception) {}
 
         // SNI discovery: a hostname counts only when TLS to a verified
@@ -1450,4 +1480,29 @@ object PsiphonAutoScanner {
 
     /** Pre-resolve budget on the connect path (DNS is fast when it works). */
     const val PRE_RESOLVE_BUDGET_MS = 15_000L
+
+    /** v1.27 (item 4): the connect-time pair verify's budget
+     *  (was PRE_RESOLVE_BUDGET_MS, 15 s — paid before every
+     *  non-fresh CDN dial). With the early stop the verify
+     *  usually ends in 1–3 s. */
+    const val DIAL_VERIFY_BUDGET_MS = 8_000L
+
+    private val latencyLock = Any()
+
+    /** v1.27 (item 4): store the measured TLS latency of every
+     *  verified pair (fresh replaces old). Main process only;
+     *  never throws. */
+    fun recordPairLatencies(ctx: Context, verified: List<PsiphonAutoScannerPure.VerifiedIp>) {
+        val fresh = verified.filter { it.sni.isNotBlank() }.map {
+            CdnFastPathPure.PairLatency(it.ip, it.sni, it.latencyMs, System.currentTimeMillis())
+        }
+        if (fresh.isEmpty()) return
+        try {
+            synchronized(latencyLock) {
+                val stored = CdnFastPathPure.parseLatencies(PsiphonOptions.pairLatencies(ctx))
+                PsiphonOptions.setPairLatencies(ctx,
+                    CdnFastPathPure.encodeLatencies(CdnFastPathPure.mergeLatencies(stored, fresh)))
+            }
+        } catch (_: Exception) {}
+    }
 }

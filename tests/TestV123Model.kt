@@ -249,7 +249,9 @@ object TestV123Model {
         check("(3) the wait is absolute-deadline based (waitForMethodUntil) and the switch dial uses the same parallel shape with stored pairs",
             service.contains("private fun waitForMethodUntil(deadlineMs: Long, myGen: Int): Int") &&
                 service.contains("waitForMethodUntil(switchDeadlineMs, myGen)") &&
-                connect.contains("verifiedPairs = switchPairs") &&
+                // UPDATED for v1.27 (item 4): the switch files the
+                // RANKED top pairs of the same stored set.
+                connect.contains("CdnFastPathPure.selectDialPairs(switchPairs,") &&
                 connect.contains("dialEntries = switchCandidates"))
         check("(3) the parallel dial keeps the provider filter REAL (only the picked provider's entries are handed to the library)",
             service.contains("PsiphonConfigPure.filterEntriesForDial(") &&
@@ -331,7 +333,11 @@ object TestV123Model {
                 scanner.contains("PsiphonConfigPure.meekFrontingHostOfEntryJson(json)") &&
                 scanner.contains("PsiphonConfigPure.meekFrontingDisableSniOfEntryJson(json)") &&
                 scanner.contains("PsiphonAutoScannerPure.verifyCandidates(") &&
-                scanner.contains("budgetMs = PRE_RESOLVE_BUDGET_MS") &&
+                // UPDATED for v1.27 (item 4): the connect-time verify
+                // has its own short budget (DIAL_VERIFY_BUDGET_MS, 8 s)
+                // + early stop; background callers pass the 15 s one.
+                scanner.contains("budgetMs: Long = DIAL_VERIFY_BUDGET_MS") &&
+                scanner.contains("budgetMs = budgetMs") &&
                 scanner.contains("PsiphonOptions.cdnEdgeIpsForProvider(appCtx, provider)"))
         check("(6) verifyDialPairs merges the fresh pairs into the store, stamps the preresolve, and logs that ONLY these pairs feed the map",
             scanner.contains("PsiphonConfigPure.mergeVerifiedSniPairs(stored, pairs)") &&
@@ -345,7 +351,9 @@ object TestV123Model {
                 connect.contains("pairResult[0] = storedPairs"))
         check("(6) an empty pair set is logged LOUDLY (never a silent fake map) and the config is built with the pairs + the candidates",
             connect.contains("NO verified (IP, SNI) pairs for this dial — the preresolved map is EMPTY") &&
-                connect.contains("verifiedPairs = verifiedPairs") &&
+                // UPDATED for v1.27 (item 4): the config gets the
+                // RANKED pairs (top per SNI, last-good first).
+                connect.contains("verifiedPairs = rankedPairs") &&
                 connect.contains("dialEntries = dialCandidates") &&
                 config.contains("verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList()") &&
                 config.contains("dialEntries: List<String> = emptyList()"))

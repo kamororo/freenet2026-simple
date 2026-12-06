@@ -344,7 +344,17 @@ object SimpleConnect {
             HomePlanKind.PLAIN_WARP -> connectSingle(ctx, Engine.WARP, onStatus)
             HomePlanKind.CHAIN -> {
                 try { PsiphonOptions.setEgressRegion(ctx, plan.exit) } catch (_: Exception) {}
-                connectSingle(ctx, Engine.PSIPHON, onStatus)
+                // v1.27 (item 2): «وارپ» + an exit country IS the
+                // WARP → Psiphon chain: WARP leg first (the same
+                // fast standalone path, 4–7 s), then Psiphon over it
+                // for the picked region. v1.26 dialled the STORED
+                // Psiphon method here — with a stored cdn pick the
+                // "chain" was a CDN dial with no WARP leg at all
+                // (and with «خودکار» CDN the PD3y shared-datastore
+                // dial that never connects). The سایفون home pick
+                // keeps the stored Psiphon method (unchanged).
+                val psiphonMethod = chainMethodOverride(homeMethod(ctx))
+                connectSingle(ctx, Engine.PSIPHON, onStatus, psiphonMethod)
             }
             HomePlanKind.AUTO -> {
                 try { PsiphonOptions.setEgressRegion(ctx, plan.exit) } catch (_: Exception) {}
@@ -2002,13 +2012,23 @@ object SimpleConnect {
      *  writes every Psiphon line into the "psiphon" section of
      *  AppLog (English technical lines, fa == en, like the
      *  engine lines the SBSt log shows). */
-    fun connectPsiphon(ctx: Context, budgetMs: Long = PSIPHON_SLICE_MS): Boolean {
+    fun connectPsiphon(
+        ctx: Context,
+        budgetMs: Long = PSIPHON_SLICE_MS,
+        onStatus: ((String) -> Unit)? = null,
+        methodOverride: String? = null,
+    ): Boolean {
         val log: (String) -> Unit = { line ->
             try { AppLog.append(ctx, "psiphon", line, line) } catch (_: Exception) {}
         }
+        // v1.27 (item 6): the CDN auto ladder reports its current
+        // tier («سایفون: امتحان Akamai (1/4)…») to the home status.
+        PsiphonConnect.statusSink = onStatus
         return try {
-            PsiphonConnect.connect(ctx, log, budgetMs)
-        } catch (_: Exception) { false }
+            PsiphonConnect.connect(ctx, log, budgetMs, methodOverride = methodOverride)
+        } catch (_: Exception) { false } finally {
+            PsiphonConnect.statusSink = null
+        }
     }
 
     /** Best of 3 timed generate_204 probes through [port] (5 s
@@ -2263,7 +2283,14 @@ object SimpleConnect {
      *  Used for the manual «روش اتصال» choice. Worker thread.
      *  A cancel at entry, or after the engine returns, stops
      *  the session at once instead of applying the result. */
-    fun connectSingle(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}): Boolean {
+    /** v1.27 (item 2): the Psiphon method a CHAIN home plan dials —
+     *  «وارپ» + exit forces the direct method (= the WARP leg +
+     *  Psiphon over it); any other home pick keeps the stored
+     *  Psiphon method (null). Pure decision, pinned in TestV127Model. */
+    fun chainMethodOverride(homeMethod: String): String? =
+        if (homeMethod == METHOD_WARP) PsiphonMethodsPure.METHOD_DIRECT else null
+
+    fun connectSingle(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}, psiphonMethodOverride: String? = null): Boolean {
         if (cancelled) return false
         // v1.10 (fix c): the manual launch funnel
         // (Home, notification, auto winner-reconnect) — one
@@ -2282,14 +2309,14 @@ object SimpleConnect {
                 logLaunchRefused(ctx, engine, "یک جلسهٔ ${live.faLabel()} در حال اجراست.", "a ${live.key} session is already live.")
                 return false
             }
-            return connectSingleBody(ctx, engine, onStatus)
+            return connectSingleBody(ctx, engine, onStatus, psiphonMethodOverride)
         } finally { releaseLaunch(engine) }
     }
 
     /** The single-engine connect itself — the body behind
      *  [connectSingle]'s gate (full contract: the KDoc on
      *  [connectSingle]). */
-    private fun connectSingleBody(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}): Boolean {
+    private fun connectSingleBody(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}, psiphonMethodOverride: String? = null): Boolean {
         if (cancelled) return false
         // v1.12 (C item 1): belt-and-braces — connectSingle's gate
         // already refuses over a live session, but liveEngine can
@@ -2310,7 +2337,7 @@ object SimpleConnect {
             // Psiphon run chains (hop 1 WARP, hop 2 Psiphon);
             // cdn / conduit dial direct, no leg.
             val psiphonChained = engine == Engine.PSIPHON &&
-                PsiphonRunMethodPure.resolve(PsiphonOptions.psiphonMethod(ctx), null) ==
+                PsiphonRunMethodPure.resolve(PsiphonOptions.psiphonMethod(ctx), psiphonMethodOverride) ==
                     PsiphonMethodsPure.METHOD_DIRECT
             val chain = ConnectTracePure.Chain(
                 chained = psiphonChained,
@@ -2359,7 +2386,7 @@ object SimpleConnect {
                     try { watchdog.interrupt() } catch (_: Exception) {}
                 }
             }
-            Engine.PSIPHON -> connectPsiphon(ctx)
+            Engine.PSIPHON -> connectPsiphon(ctx, PSIPHON_SLICE_MS, onStatus, psiphonMethodOverride)
         }
         if (cancelled) {
             try { disconnectNow(ctx) } catch (_: Exception) {}

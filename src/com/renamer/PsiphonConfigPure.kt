@@ -876,7 +876,8 @@ object PsiphonConfigPure {
      * dial by the main process ([PsiphonConfig.
      * prepareIsolatedDataRoot]). The passed entries ARE that
      * provider's full filtered set, so nothing is lost.
-     * Auto / edge / direct / conduit share the datastore —
+     * v1.27: EVERY cdn pick (auto too) is isolated; direct /
+     * conduit share the datastore —
      * a mixed set is CORRECT there. Null = shared.
      * The data root is a pure function of (method, provider)
      * — main process and service derive the SAME dir from
@@ -898,8 +899,60 @@ object PsiphonConfigPure {
             // now gets its own isolated datastore holding only the
             // passed fronted-meek entries (and the fetchers OFF).
             PsiphonMethodsPure.CDN_EDGE -> "cdn_edge"
-            else -> null
+            // v1.27 (item 5, log PD3y 00:01:29 + 00:22:31): the
+            // «خودکار» (auto) pick was the LAST cdn pick on the
+            // shared psiphon_data — the iterator loaded all 476
+            // datastore entries ("ServerEntryIterator.reset:
+            // entries 476", limitTunnelProtocols []) and dialled
+            // OSSH / SSH / QUIC / TLS on ports 22 / 53 / 554 …
+            // instead of the 12 fronted entries we passed; every
+            // dial failed (60 s timeout) or "connected" on a
+            // direct protocol that carried no traffic. Auto now
+            // gets its own isolated datastore too, so EVERY cdn
+            // pick is isolated (and its RSL/DSL fetchers off).
+            PsiphonMethodsPure.CDN_AUTO -> "cdn_auto"
+            else -> "cdn_auto"
         }
+    }
+
+    /** v1.27 (item 5) — the protocol limit a dial sends: EVERY
+     *  cdn pick (auto, Akamai, Fastly, Bunny, edge) is
+     *  fronted-meek ONLY. The fronted entries ALSO carry
+     *  OSSH / SSH / QUIC capabilities; without this limit the
+     *  library dials their direct IPs (blocked here — PD3y). The
+     *  v1.26 rule applied it to the edge pick only. Tactics are
+     *  disabled for cdn, so nothing overrides the limit.
+     *  Non-cdn methods: null = keep the method's own limit. */
+    fun cdnLimitProtocols(method: String): List<String>? =
+        if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN) PROTOCOLS_FRONTED else null
+
+    /** v1.27 (items 2–4) — the dial-speed knobs a method's config
+     *  carries (all real 2.0.39 Config fields — .v117-go-src
+     *  config.go:214/262/267/1334). Defaults made every dial slow:
+     *  TunnelConnectTimeout 20 s × a RANDOM NetworkLatencyMultiplier
+     *  in [1, 3] (parameters.go:630-641) = up to 60 s per dead
+     *  candidate (PD3y: candidates sat 21–27 s before "context
+     *  deadline exceeded"); a 2 s pause between establish rounds;
+     *  a 1–3 s head start for the affinity server while the other
+     *  workers wait. Conduit keeps the library defaults (in-proxy
+     *  broker rounds are slow by design). */
+    data class DialSpeed(
+        val tunnelConnectTimeoutSeconds: Int?,
+        val networkLatencyMultiplier: Double?,
+        val establishPausePeriodSeconds: Int?,
+        val affinityGracePeriodMs: Int?,
+    )
+
+    const val FAST_TUNNEL_CONNECT_TIMEOUT_SECONDS = 15
+    const val FAST_NETWORK_LATENCY_MULTIPLIER = 1.0
+    const val FAST_ESTABLISH_PAUSE_SECONDS = 1
+    const val FAST_AFFINITY_GRACE_MS = 300
+
+    fun dialSpeedForMethod(method: String): DialSpeed = when (PsiphonMethodsPure.sanitizeMethod(method)) {
+        PsiphonMethodsPure.METHOD_CDN, PsiphonMethodsPure.METHOD_DIRECT -> DialSpeed(
+            FAST_TUNNEL_CONNECT_TIMEOUT_SECONDS, FAST_NETWORK_LATENCY_MULTIPLIER,
+            FAST_ESTABLISH_PAUSE_SECONDS, FAST_AFFINITY_GRACE_MS)
+        else -> DialSpeed(null, null, null, null)
     }
 
     /** v1.26 — the CDN-edge pick dials ONLY the user's own
@@ -1040,6 +1093,7 @@ object PsiphonConfigPure {
         targetServerEntry: String = "",
         disableRemoteServerListFetcher: Boolean = false,
         disableDslFetcher: Boolean = false,
+        dialSpeed: DialSpeed? = null,
     ): String {
         val sb = StringBuilder()
         sb.append('{')
@@ -1114,6 +1168,14 @@ object PsiphonConfigPure {
         // when true; the shared config omits both.
         if (disableRemoteServerListFetcher) bool("DisableRemoteServerListFetcher", true)
         if (disableDslFetcher) bool("DisableDSLFetcher", true)
+        // v1.27 (items 2–4): the dial-speed knobs — emitted only
+        // when set (see dialSpeedForMethod); null = library default.
+        if (dialSpeed != null) {
+            dialSpeed.tunnelConnectTimeoutSeconds?.let { num("TunnelConnectTimeoutSeconds", it) }
+            dialSpeed.networkLatencyMultiplier?.let { num("NetworkLatencyMultiplier", it) }
+            dialSpeed.establishPausePeriodSeconds?.let { num("EstablishTunnelPausePeriodSeconds", it) }
+            dialSpeed.affinityGracePeriodMs?.let { num("EstablishTunnelServerAffinityGracePeriodMilliseconds", it) }
+        }
         if (initialLimitProtocols != null && initialLimitProtocols.isNotEmpty() && initialLimitCandidateCount > 0) {
             sb.append("\"InitialLimitTunnelProtocols\":[")
             sb.append(initialLimitProtocols.joinToString(",") { "\"$it\"" })

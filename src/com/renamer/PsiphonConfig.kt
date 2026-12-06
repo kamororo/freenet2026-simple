@@ -176,7 +176,7 @@ object PsiphonConfig {
      * An "auto" override is sanitised to direct — the auto test
      * resolves to a concrete method before it gets here.
      */
-    fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = "", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList()): String {
+    fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = "", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null): String {
         val opts = ctx
         val method = methodOverride?.let { PsiphonMethodsPure.sanitizeMethod(it) }
             ?: PsiphonOptions.psiphonMethod(opts)
@@ -213,8 +213,11 @@ object PsiphonConfig {
         // shared merged list — see PsiphonOptions.cdnEdgeIpsFor.
         val clean = PsiphonOptions.cleanIps(opts).split(',', '\n')
             .map { it.trim() }.filter { PsiphonOptionsPure.isValidIpOrCidr(it) }
+        // v1.27 (item 6): [providerOverride] = the auto ladder's
+        // current tier (Akamai / Fastly / Bunny / edge / all
+        // fronted) — the stored «خودکار» pick is never rewritten.
         val cdnProvider = if (method == PsiphonMethodsPure.METHOD_CDN) {
-            PsiphonOptions.cdnProvider(opts)
+            providerOverride?.let { PsiphonMethodsPure.sanitizeCdnProvider(it) } ?: PsiphonOptions.cdnProvider(opts)
         } else {
             PsiphonMethodsPure.CDN_AUTO
         }
@@ -256,9 +259,10 @@ object PsiphonConfig {
             // ONLY (an OSSH/QUIC dial of a fronted entry never
             // touches an edge IP). Tactics are disabled for cdn,
             // so nothing overrides this limit. Other picks unchanged.
-            limitProtocols = if (method == PsiphonMethodsPure.METHOD_CDN &&
-                PsiphonMethodsPure.sanitizeCdnProvider(cdnProvider) == PsiphonMethodsPure.CDN_EDGE)
-                PsiphonConfigPure.PROTOCOLS_FRONTED else limits.limitProtocols,
+            // v1.27 (item 5): EVERY cdn pick is fronted-meek only
+            // (v1.26 limited the edge pick alone; auto dialled
+            // OSSH/SSH/QUIC on the fronted entries' direct IPs).
+            limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method) ?: limits.limitProtocols,
             // v1.22 CORRECTION: cdn carries
             // EstablishTunnelTimeoutSeconds=0 (MahsaNG — never
             // times out internally; our bounds are the per-entry
@@ -287,6 +291,8 @@ object PsiphonConfig {
             // neither flag (byte-identical to v1.23).
             disableRemoteServerListFetcher = isolated,
             disableDslFetcher = isolated,
+            // v1.27 (items 2–4): tight per-candidate timeouts.
+            dialSpeed = PsiphonConfigPure.dialSpeedForMethod(method),
         ).let { json ->
             // v1.17 item 8(a): pool size via the pure function —
             // the JVM suite proves optimized=true yields 16.
@@ -332,6 +338,7 @@ object PsiphonConfig {
         targetServerEntry: String = "",
         verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(),
         dialEntries: List<String> = emptyList(),
+        providerOverride: String? = null,
     ): String {
         require(upstreamProxyUrl.isBlank() || PsiphonConfigPure.isChainedUpstream(upstreamProxyUrl)) {
             "Psiphon config upstream must be blank (direct dial) or the WARP leg (socks5://127.0.0.1:<port>), got '$upstreamProxyUrl'"
@@ -347,8 +354,11 @@ object PsiphonConfig {
         // see buildConfigJson above).
         val clean = PsiphonOptions.cleanIps(opts).split(',', '\n')
             .map { it.trim() }.filter { PsiphonOptionsPure.isValidIpOrCidr(it) }
+        // v1.27 (item 6): [providerOverride] = the auto ladder's
+        // current tier (Akamai / Fastly / Bunny / edge / all
+        // fronted) — the stored «خودکار» pick is never rewritten.
         val cdnProvider = if (method == PsiphonMethodsPure.METHOD_CDN) {
-            PsiphonOptions.cdnProvider(opts)
+            providerOverride?.let { PsiphonMethodsPure.sanitizeCdnProvider(it) } ?: PsiphonOptions.cdnProvider(opts)
         } else {
             PsiphonMethodsPure.CDN_AUTO
         }
@@ -377,9 +387,10 @@ object PsiphonConfig {
             // ONLY (an OSSH/QUIC dial of a fronted entry never
             // touches an edge IP). Tactics are disabled for cdn,
             // so nothing overrides this limit. Other picks unchanged.
-            limitProtocols = if (method == PsiphonMethodsPure.METHOD_CDN &&
-                PsiphonMethodsPure.sanitizeCdnProvider(cdnProvider) == PsiphonMethodsPure.CDN_EDGE)
-                PsiphonConfigPure.PROTOCOLS_FRONTED else limits.limitProtocols,
+            // v1.27 (item 5): EVERY cdn pick is fronted-meek only
+            // (v1.26 limited the edge pick alone; auto dialled
+            // OSSH/SSH/QUIC on the fronted entries' direct IPs).
+            limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method) ?: limits.limitProtocols,
             // v1.22 CORRECTION: cdn carries
             // EstablishTunnelTimeoutSeconds=0 (MahsaNG); other
             // methods keep the caller's budget (the method
@@ -401,6 +412,8 @@ object PsiphonConfig {
             // same-provider; the shared config omits both.
             disableRemoteServerListFetcher = isolated,
             disableDslFetcher = isolated,
+            // v1.27 (items 2–4): tight per-candidate timeouts.
+            dialSpeed = PsiphonConfigPure.dialSpeedForMethod(method),
         )
         // v1.17 item 8(a): pool size via the pure function.
         val sized = PsiphonConfigPure.applyPoolSize(json, poolSize)

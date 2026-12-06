@@ -734,6 +734,10 @@ object PsiphonAutoScannerPure {
         budgetMs: Long = 60_000,
         isCancelled: () -> Boolean = { false },
         onVerified: (VerifiedIp) -> Unit = {},
+        // v1.27 (item 4): early stop — the await loop ends as
+        // soon as this returns true for the verified set so far
+        // (default never: every existing caller is unchanged).
+        stopWhen: (List<VerifiedIp>) -> Boolean = { false },
     ): List<VerifiedIp> {
         if (candidates.isEmpty()) return emptyList()
         val deadline = System.currentTimeMillis() + budgetMs
@@ -763,8 +767,10 @@ object PsiphonAutoScannerPure {
             while (!isCancelled()) {
                 val left = deadline - System.currentTimeMillis()
                 if (left <= 0) break
+                val enough = try { stopWhen(synchronized(found) { found.toList() }) } catch (_: Exception) { false }
+                if (enough) break
                 try {
-                    if (pool.awaitTermination(minOf(1_000L, left), TimeUnit.MILLISECONDS)) break
+                    if (pool.awaitTermination(minOf(200L, left), TimeUnit.MILLISECONDS)) break
                 } catch (_: Exception) {
                     break
                 }
@@ -772,7 +778,7 @@ object PsiphonAutoScannerPure {
         } finally {
             pool.shutdownNow()
         }
-        return found.sortedBy { it.latencyMs }.distinctBy { it.ip to it.sni }
+        return synchronized(found) { found.toList() }.sortedBy { it.latencyMs }.distinctBy { it.ip to it.sni }
     }
 
     /** v1.23 — the verified (ip, SNI) pairs from a verified

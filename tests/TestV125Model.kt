@@ -165,7 +165,9 @@ object TestV125Model {
                 scanner.contains("NetworkProfile.currentKey(ctx)") &&
                 scanner.contains("fun preresolveNetworkMatches(ctx: Context): Boolean"))
         check("(5a) the skip path requires the network key to match (CDN + conduit branches)",
-            connect.split("PsiphonAutoScanner.preresolveNetworkMatches(ctx)").size - 1 == 2)
+            // UPDATED for v1.27: + the CDN auto ladder's one-shot
+            // verify (the same network-key rule) = 3 sites.
+            connect.split("PsiphonAutoScanner.preresolveNetworkMatches(ctx)").size - 1 == 3)
         check("(5a) a dial failure with the cached set invalidates the stamp (FAILURE (i))",
             scanner.contains("fun invalidatePreresolve(ctx: Context)") &&
                 connect.contains("usedCachedPairs = true") &&
@@ -248,7 +250,9 @@ object TestV125Model {
         check("(5i) the read-path filter lives in the scanner (filterDemotedPairs) and the dial filters where pairs ENTER it (connect skip + fallback re-read + switch + the (ii) coverage check)",
             scanner.contains("fun filterDemotedPairs(") &&
                 scanner.contains("MeekDemotionPure.keptIpsBySni(groups, failures, System.currentTimeMillis())") &&
-                connect.split("PsiphonAutoScanner.filterDemotedPairs(ctx,").size - 1 == 4)
+                // UPDATED for v1.27: + the CDN auto ladder's two
+                // reads (before / after its one verify) = 6 sites.
+                connect.split("PsiphonAutoScanner.filterDemotedPairs(ctx,").size - 1 == 6)
         check("(5i) preresolvedForDial stays EXACTLY as v1.23 pinned it (the old V122 pin guards the pair-only gate verbatim)",
             !config.contains("filterDemotedPairs") &&
                 config.contains("PsiphonConfigPure.verifiedPreresolvedCidrs(verifiedPairs, dialEntries)"))
@@ -266,8 +270,10 @@ object TestV125Model {
                 prep.contains("SimpleConnect.loadWarpIdentities(appCtx)"))
         check("(5k) the Psiphon lane scans THEN verifies pairs (the scan alone never stamps preresolve)",
             prep.contains("PsiphonAutoScanner.scanAndFillSync(appCtx)") &&
-                prep.contains("PsiphonAutoScanner.verifyDialPairs(appCtx, entries)") &&
-                prep.indexOf("scanAndFillSync(appCtx)") < prep.indexOf("verifyDialPairs(appCtx, entries)"))
+                // UPDATED for v1.27: named log + full 15 s budget,
+                // no early stop (background prep).
+                prep.contains("PsiphonAutoScanner.verifyDialPairs(appCtx, entries, log = ") &&
+                prep.indexOf("scanAndFillSync(appCtx)") < prep.indexOf("verifyDialPairs(appCtx, entries"))
         check("(5k) prep NEVER runs the full fetch, NEVER sets first_run_setup_done, NEVER stops a warm session",
             !prep.contains("runFetch") &&
                 !prep.contains("setFirstRunSetupDone") &&

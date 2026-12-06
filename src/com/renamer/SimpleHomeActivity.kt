@@ -1473,21 +1473,37 @@ class SimpleHomeActivity : Activity() {
                     dialog.dismiss()
                 }
             }
-            row.addView(SimpleTheme.textView(ctx, 15f,
+            // v1.27 (item 1): the app has no android:supportsRtl, so
+            // a layoutDirection of RTL is IGNORED and every row lays
+            // out physically LTR (the v1.26 screenshot: the icon sat
+            // right next to «وارپ» / «سایفون», and the rows were not
+            // right-aligned). Rows are now laid out PHYSICALLY:
+            // Persian — [icon]  ……  [text][✓]: the text at the
+            // row's RIGHT edge exactly like «خودکار», the icon at
+            // the far LEFT with padding from the card edge;
+            // English mirrors it — [✓][text]  ……  [icon].
+            val rtl = !AppLanguage.isLtr(ctx)
+            row.layoutDirection = View.LAYOUT_DIRECTION_LTR
+            val label = SimpleTheme.textView(ctx, 15f,
                 if (selected) SimpleTheme.accent(ctx) else SimpleTheme.text(ctx), selected).apply {
                 text = item
-                gravity = Gravity.START
+                gravity = (if (rtl) Gravity.RIGHT else Gravity.LEFT) or Gravity.CENTER_VERTICAL
+                textAlignment = if (rtl) View.TEXT_ALIGNMENT_VIEW_END else View.TEXT_ALIGNMENT_VIEW_START
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            if (selected) {
-                row.addView(SimpleTheme.textView(ctx, 16f, SimpleTheme.accent(ctx), true).apply {
-                    text = "✓"
-                    gravity = Gravity.CENTER
-                })
             }
-            accessory?.invoke(index, dialog)?.let { icon ->
-                // RTL: the row's end IS the left side; LTR: its start.
-                if (AppLanguage.isLtr(ctx)) row.addView(icon, 0) else row.addView(icon)
+            val check = if (selected) SimpleTheme.textView(ctx, 16f, SimpleTheme.accent(ctx), true).apply {
+                text = "✓"
+                gravity = Gravity.CENTER
+            } else null
+            val icon = accessory?.invoke(index, dialog)
+            if (rtl) {
+                icon?.let { row.addView(it) }
+                row.addView(label)
+                check?.let { row.addView(it) }
+            } else {
+                check?.let { row.addView(it) }
+                row.addView(label)
+                icon?.let { row.addView(it) }
             }
             body.addView(row)
         }
@@ -1547,9 +1563,14 @@ class SimpleHomeActivity : Activity() {
             val pad = SimpleTheme.dp(ctx, 6)
             setPadding(pad, pad, pad, pad)
             background = SimpleTheme.rounded(SimpleTheme.accentSoft(ctx), 10, ctx)
-            layoutParams = LinearLayout.LayoutParams(SimpleTheme.dp(ctx, 32), SimpleTheme.dp(ctx, 32)).apply {
-                marginStart = SimpleTheme.dp(ctx, 8)
-                marginEnd = SimpleTheme.dp(ctx, 8)
+            // v1.27 (item 1): physical margins (the app is not
+            // RTL-aware, start/end resolve as LTR): a comfortable
+            // gap from the card's edge on the outer side and from
+            // the label on the inner side.
+            val rtl = !AppLanguage.isLtr(ctx)
+            layoutParams = LinearLayout.LayoutParams(SimpleTheme.dp(ctx, 34), SimpleTheme.dp(ctx, 34)).apply {
+                leftMargin = SimpleTheme.dp(ctx, if (rtl) 10 else 8)
+                rightMargin = SimpleTheme.dp(ctx, if (rtl) 8 else 10)
             }
             isClickable = true
             setOnClickListener { onTap(this) }
@@ -2448,8 +2469,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.26"
-            } catch (_: Exception) { "1.26" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.27"
+            } catch (_: Exception) { "1.27" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(

@@ -1,5 +1,5 @@
 #!/bin/bash
-# فری‌نت ساده — v1.25 JVM suite (jvmSimple).
+# فری‌نت ساده — v1.27 JVM suite (jvmSimple). v1.27: + CdnFastPathPure + TestV127Model; ONLY_COMPILE=1 / ONLY_RUN=1 split the two steps (120 s sandbox limit).
 # Compiles AetherRungPlan + AetherCli (+ AshaCarrier, its only
 # sibling) + FreeSpeedPure + FreeportPure +
 # SplitTunnelPure + SimpleHomeGeometry + SimpleHalo +
@@ -38,8 +38,9 @@ export PATH=/workspace/tools/jdk/bin:$PATH
 # once TestV122* joined) — same heap raise as build.sh.
 export JAVA_OPTS="-Xmx3072m"
 
-JAR="/tmp/testSimple.jar"
+JAR=${JAR:-/tmp/testSimple127.jar}
 echo "== compile (AetherRungPlan + AetherCli + AshaCarrier + FreeSpeedPure + FreeportPure + SplitTunnelPure + SimpleHomeGeometry + SimpleHalo + SimpleHomeBackground + SpeedMath + LogFormatPure + ConnectTracePure + PsiphonConfigPure + PsiphonRegions + PsiphonMethodsPure + PsiphonOptionsPure + AppLogMirror + SessionGatePure + CdnPools + PsiphonAutoScannerPure + PsiphonTunLifecyclePure + TestMainSimple + v1.17 pures (HomeMethodLabelPure + ExitStampPure + WarpGatewayScanPure + WarpFetchRetryPure + PsiphonLanLabelPure) + v1.18 pure (PsiphonLivePure) + v1.20 pures (WarpJudgePure + WarpTlsRefusalPure) + v1.25 pures (MeekDemotionPure + AutoPrepPure)) =="
+if [ "${ONLY_RUN:-0}" != "1" ]; then
 "$KOTLIN" -cp "$ANDROID_JAR" \
   "$S/AetherRungPlan.kt" \
   "$S/AetherCli.kt" \
@@ -84,6 +85,7 @@ echo "== compile (AetherRungPlan + AetherCli + AshaCarrier + FreeSpeedPure + Fre
   "$S/WarpTlsRefusalPure.kt" \
   "$S/TunStopHandshakePure.kt" \
   "$S/UpdateCheckPure.kt" \
+  "$S/CdnFastPathPure.kt" \
   "$T/TestMainSimple.kt" \
   "$T/TestV114Home.kt" \
   "$T/TestV114Model.kt" \
@@ -110,10 +112,13 @@ echo "== compile (AetherRungPlan + AetherCli + AshaCarrier + FreeSpeedPure + Fre
   "$T/TestV125Home.kt" \
   "$T/TestV125Model.kt" \
   "$T/TestV126Model.kt" \
+  "$T/TestV127Model.kt" \
   -include-runtime -d "$JAR" 2>&1 | tee "$LOGDIR/jvmSimple-compile.log"
 COMPILE_EXIT=${PIPESTATUS[0]}
 echo "compile exit: $COMPILE_EXIT"
 if [ "$COMPILE_EXIT" != "0" ]; then echo "== jvmSimple FAILED at compile =="; exit 1; fi
+fi
+if [ "${ONLY_COMPILE:-0}" = "1" ]; then echo "== compile only: done =="; exit 0; fi
 : > "$LOGDIR/jvmSimple-run.log"
 echo "== run TestMainSimple (src=$SRC) =="
 java ${KEEPGOING:+-Djvm.keepgoing=1} -Djvm.src=$SRC -cp "$JAR" "com.renamer.TestMainSimple" 2>&1 | tee -a "$LOGDIR/jvmSimple-run.log"

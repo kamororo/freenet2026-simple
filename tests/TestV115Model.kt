@@ -199,7 +199,10 @@ object TestV115Model {
             // gained the optional verifiedPairs + dialEntries
             // params after targetServerEntry; the override
             // threading is unchanged).
-            read("src/com/renamer/PsiphonConfig.kt").contains("fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = \"\", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList())") &&
+            // UPDATED for v1.27 (item 6): + providerOverride (the
+            // CDN auto ladder's tier); the method override threading
+            // is unchanged.
+            read("src/com/renamer/PsiphonConfig.kt").contains("fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = \"\", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null)") &&
                 connect.contains("putExtra(\"method_override\", methodOverride)") &&
                 read("src/com/renamer/PsiphonVpnService.kt").contains("intent.getStringExtra(\"method_override\")") &&
                 read("src/com/renamer/PsiphonVpnService.kt").contains("val method = methodOverride ?: PsiphonOptions.psiphonMethod(this)"))

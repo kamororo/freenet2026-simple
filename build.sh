@@ -1,5 +1,5 @@
 #!/bin/bash
-# FreeNet2026(simple) — v1.26, code 27. Minimal Gradle-free build.
+# FreeNet2026(simple) — v1.27, code 28. Minimal Gradle-free build.
 # v1.26: paths adapted to the /workspace sandbox (no $HOME/workspace),
 # staged (the sandbox kills a command after ~120 s):
 #   bash build.sh res ; bash build.sh kotlin ; bash build.sh dex ; bash build.sh pack
@@ -13,10 +13,10 @@ set -o pipefail
 TOOLS=${TOOLS:-/workspace/tools}
 FB=${FB:-/workspace/work/freenet-build}
 SRC=${SRC:-$(cd "$(dirname "$0")" && pwd)}
-W=${W:-/workspace/work/freenet-126/build}       # scratch, outside the tree
-FINAL=${FINAL:-/workspace/work/freenet-126/out}
-DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-126/debug.keystore}
-VER=1.26
+W=${W:-/workspace/work/freenet-127/build}       # scratch, outside the tree
+FINAL=${FINAL:-/workspace/work/freenet-127/out}
+DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-127/debug.keystore}
+VER=1.27
 JDK=$TOOLS/jdk
 BT=$TOOLS/sdk/build-tools/34.0.0
 ANDROID_JAR=$TOOLS/sdk/platforms/android-34/android.jar
@@ -96,6 +96,8 @@ mkdir -p $FINAL
 UA=$FINAL/FreeNet2026-simple-$VER-unsigned-aligned.apk
 DBG=$FINAL/FreeNet2026-simple-$VER-debug.apk
 $BT/zipalign -f 4 $OUT/unsigned.apk $UA
+# v1.27: the debug APK is optional (SKIP_DEBUG=1 skips it).
+if [ "${SKIP_DEBUG:-0}" != "1" ]; then
 if [ ! -f "$DEBUG_KS" ]; then
   keytool -genkeypair -keystore "$DEBUG_KS" -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
     -storepass android -keypass android -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
@@ -103,8 +105,10 @@ fi
 need $DEBUG_KS
 $BT/apksigner sign --ks "$DEBUG_KS" --ks-pass pass:android --key-pass pass:android --out $DBG $UA
 $BT/apksigner verify $DBG
-ls -l $UA $DBG
-$BT/aapt2 dump badging $DBG | grep -E "^package:|application-label:|launchable-activity:|native-code"
+ls -l $DBG
+fi
+ls -l $UA
+$BT/aapt2 dump badging $UA | grep -E "^package:|application-label:|launchable-activity:|native-code"
 # v1.26: RELEASE signing with the NEW FreeNet Simple key (user choice
 # 2026-12-06; the old release.keystore is unavailable). The password is
 # read by apksigner from a file (file:) — never echoed, never stored here.
@@ -121,6 +125,11 @@ if [ "${SKIP_RELEASE:-0}" != "1" ]; then
   # the keystore password (PKCS12 keys share it).
   $BT/apksigner sign --ks "$REL_KS" --ks-key-alias "$REL_ALIAS" --ks-pass file:"$REL_PASS" --out $REL_APK $UA
   $BT/apksigner verify --print-certs $REL_APK | grep -E "Signer #1 certificate (DN|SHA-256)"
+  # v1.27: the release cert MUST be the key on the user's phone.
+  WANT_CERT=${WANT_CERT:-da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5}
+  $BT/apksigner verify --print-certs $REL_APK | grep -q "Signer #1 certificate SHA-256 digest: $WANT_CERT" \
+    || { echo "BUILD FAIL: release cert SHA-256 is not $WANT_CERT"; exit 1; }
+  echo "release cert SHA-256 OK ($WANT_CERT)"
   ls -l $REL_APK
 fi
 fi

@@ -888,6 +888,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         } else try {
             PsiphonConfig.buildConfigJsonForRung(
                 this, upstream, method, egress, timeoutSeconds,
+                providerOverride = provider,
             )
         } catch (t: Throwable) {
             Log.w(TAG, "method config rebuild failed, using connect-time config: ${t.message}")
@@ -1529,7 +1530,12 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      */
     private fun connectedStatus(name: String, code: String): String {
         val part = ConnectTracePure.frontingPartName(connectedFrontingId, connectedMeekSni)
-        return "connected|$name|$code|$part|$connectedMeekDial|$connectedMeekSni|$connectedProtocol"
+        // v1.27 (item 4): part 7 = the preresolved IP the winning
+        // fronted dial used (DNSPreresolved) — the main process
+        // caches (IP, SNI) as the last-good pair and dials it
+        // first next time. "" for a library-DNS / direct dial.
+        val pre = connectedDnsPreresolved.replace("\\", "").trim()
+        return "connected|$name|$code|$part|$connectedMeekDial|$connectedMeekSni|$connectedProtocol|$pre"
     }
 
     override fun onClientAddress(address: String?) {
@@ -2166,7 +2172,8 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 PsiphonConfig.buildConfigJsonForRung(
                     this, PsiphonConfigPure.upstreamForMethod(oldMethod, PsiphonConnect.WARP_LEG_SOCKS), oldMethod,
                     PsiphonMethodsPure.egressForRung(oldExit),
-                    PsiphonMethodsPure.methodTimeoutSeconds(oldMethod))
+                    PsiphonMethodsPure.methodTimeoutSeconds(oldMethod),
+                    providerOverride = providerForMethod(oldMethod))
             } catch (_: Exception) { currentConfigJson }
             log("Psiphon switch to ${newExit.ifBlank { "auto" }} failed — old exit restored for the revert dial")
         }

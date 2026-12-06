@@ -83,10 +83,12 @@ object TestV124Model {
                 PsiphonConfigPure.isolatedDataRootSuffix("cdn", "fastly") == "cdn_fastly" &&
                 PsiphonConfigPure.isolatedDataRootSuffix("cdn", "bunny") == "cdn_bunny")
         // v1.26 (CDN-edge bug, rdbx): edge is now ISOLATED (cdn_edge).
-        check("(1) isolatedDataRootSuffix: cdn+auto/blank -> null, cdn+edge -> cdn_edge (v1.26)",
-            PsiphonConfigPure.isolatedDataRootSuffix("cdn", "auto") == null &&
+        // UPDATED for v1.27 (item 5, log PD3y): auto is ISOLATED too
+        // (cdn_auto) — the shared-datastore auto dial never connected.
+        check("(1) isolatedDataRootSuffix: cdn+auto/blank -> cdn_auto, cdn+edge -> cdn_edge (v1.27)",
+            PsiphonConfigPure.isolatedDataRootSuffix("cdn", "auto") == "cdn_auto" &&
                 PsiphonConfigPure.isolatedDataRootSuffix("cdn", "cdnedge") == "cdn_edge" &&
-                PsiphonConfigPure.isolatedDataRootSuffix("cdn", "") == null)
+                PsiphonConfigPure.isolatedDataRootSuffix("cdn", "") == "cdn_auto")
         check("(1) isolatedDataRootSuffix: direct/conduit/auto-method + any provider -> null",
             PsiphonConfigPure.isolatedDataRootSuffix("direct", "akamai") == null &&
                 PsiphonConfigPure.isolatedDataRootSuffix("direct", "bunny") == null &&
