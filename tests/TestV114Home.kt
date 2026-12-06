@@ -195,10 +195,12 @@ object TestV114Home {
                 home.substringAfter("private fun showHomeExitPicker")
                     .substringBefore("private fun buildFirstRunCard")
                     .contains("keys += HOME_EXIT_AUTO"))
-        check("exit picker lists ALL Psiphon countries (flag + name)",
+        // UPDATED for v1.29 (item 3): the full list is now the fixed
+        // screenshot list (LocationListPure.pickerCodes), same in every mode.
+        check("exit picker lists ALL Psiphon countries (flag + name) (UPDATED for v1.29)",
             home.substringAfter("private fun showHomeExitPicker")
                 .substringBefore("private fun buildFirstRunCard")
-                .contains("PsiphonRegions.options(live)") &&
+                .contains("LocationListPure.pickerCodes(pickMethod)") &&
                 home.substringAfter("private fun showHomeExitPicker")
                     .substringBefore("private fun buildFirstRunCard")
                     .contains("PsiphonRegions.flag(code)"))

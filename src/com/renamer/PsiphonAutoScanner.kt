@@ -72,6 +72,55 @@ object PsiphonAutoScanner {
     fun isQuickTesting(): Boolean = quickTesting.get()
 
     /**
+     * v1.29 (item 4) — the Scanner section runs ONLY while no VPN
+     * is active (this app's or any other app's), so its values
+     * measure the plain network. A scan started from the Scanner
+     * section passes guardVpn = true: it is refused at once while a
+     * VPN is up, and a watcher aborts it the moment one comes up
+     * (nothing measured after that point is written).
+     */
+    @Volatile var vpnAbort: Boolean = false
+        private set
+    private val vpnWatcherRunning = AtomicBoolean(false)
+
+    /** True when the current guarded scan was aborted by a VPN. */
+    private fun abortedByVpn(): Boolean = vpnAbort
+
+    private fun startVpnWatcher(appCtx: Context) {
+        vpnAbort = false
+        if (!vpnWatcherRunning.compareAndSet(false, true)) return
+        Thread({
+            try {
+                // Let the scan flags settle (the guarded entry sets them right after).
+                try { Thread.sleep(300) } catch (_: InterruptedException) {}
+                while (scanning.get() || quickTesting.get()) {
+                    if (!vpnAbort && VpnDetect.isAnyVpnActive(appCtx)) {
+                        vpnAbort = true
+                        try {
+                            AppLog.append(appCtx, "psiphon",
+                                "اسکن متوقف شد: یک VPN روشن شد — نتایج این اسکن ذخیره نمی‌شود.",
+                                "Scan aborted: a VPN came up — this scan's results are not saved.")
+                        } catch (_: Exception) {}
+                    }
+                    try { Thread.sleep(VpnScanGatePure.WATCH_INTERVAL_MS) } catch (_: InterruptedException) { break }
+                }
+            } finally {
+                vpnAbort = false
+                vpnWatcherRunning.set(false)
+            }
+        }, "scan-vpn-watcher").apply { isDaemon = true }.start()
+    }
+
+    private fun vpnRefusedReport(appCtx: Context, quick: Boolean): ScanReport {
+        try {
+            AppLog.append(appCtx, "psiphon",
+                "اسکن اجرا نشد: یک VPN روشن است — اسکن فقط وقتی هیچ VPNی روشن نیست اجرا می‌شود.",
+                "Scan refused: a VPN is on — scans run only while no VPN is active.")
+        } catch (_: Exception) {}
+        return ScanReport(verifiedAnything = false, error = VpnScanGatePure.ERROR_VPN_ON, quick = quick)
+    }
+
+    /**
      * v1.24 (Bug 2) — the ONE lock for every pair-store /
      * edge-list read-merge-write: [verifyDialPairs],
      * [runScan], [runProviderScan] and [quickTest] all merge
@@ -721,15 +770,22 @@ object PsiphonAutoScanner {
         ctx: Context,
         onProgress: (String, String) -> Unit,
         onDone: (ScanReport) -> Unit,
+        guardVpn: Boolean = false,
     ) {
         val appCtx = ctx.applicationContext
+        // v1.29 (item 4): the Scanner section never scans through a VPN.
+        if (guardVpn && VpnDetect.isAnyVpnActive(appCtx)) {
+            onDone(vpnRefusedReport(appCtx, quick = false))
+            return
+        }
         if (!scanning.compareAndSet(false, true)) {
             onDone(ScanReport(verifiedAnything = false, alreadyRunning = true))
             return
         }
+        if (guardVpn) startVpnWatcher(appCtx)
         scanExecutor.submit {
             try {
-                val report = runScan(appCtx, onProgress)
+                val report = if (guardVpn) runScan(appCtx, onProgress) { abortedByVpn() } else runScan(appCtx, onProgress)
                 try {
                     PsiphonOptions.setAutoScanned(appCtx, true)
                 } catch (_: Exception) {
@@ -850,6 +906,7 @@ object PsiphonAutoScanner {
         provider: String,
         onProgress: (String, String) -> Unit,
         onDone: (ScanReport) -> Unit,
+        guardVpn: Boolean = false,
     ) {
         val appCtx = ctx.applicationContext
         val p = PsiphonMethodsPure.sanitizeCdnProvider(provider)
@@ -858,16 +915,21 @@ object PsiphonAutoScanner {
         // has no cdnedge pool; the full scan fills the merged
         // list AND every per-provider list).
         if (p == PsiphonMethodsPure.CDN_AUTO || p == PsiphonMethodsPure.CDN_EDGE) {
-            scanAndFill(ctx, onProgress, onDone)
+            scanAndFill(ctx, onProgress, onDone, guardVpn)
+            return
+        }
+        if (guardVpn && VpnDetect.isAnyVpnActive(appCtx)) {
+            onDone(vpnRefusedReport(appCtx, quick = false))
             return
         }
         if (!scanning.compareAndSet(false, true)) {
             onDone(ScanReport(verifiedAnything = false, alreadyRunning = true))
             return
         }
+        if (guardVpn) startVpnWatcher(appCtx)
         scanExecutor.submit {
             try {
-                val report = runProviderScan(appCtx, p, onProgress)
+                val report = runProviderScan(appCtx, p, onProgress) { guardVpn && abortedByVpn() }
                 onDone(report)
             } catch (t: Throwable) {
                 try {
@@ -905,16 +967,22 @@ object PsiphonAutoScanner {
         provider: String? = null,
         onProgress: (String, String) -> Unit,
         onDone: (ScanReport) -> Unit,
+        guardVpn: Boolean = false,
     ) {
         val appCtx = ctx.applicationContext
         val p = provider?.let { PsiphonMethodsPure.sanitizeCdnProvider(it) }
+        if (guardVpn && VpnDetect.isAnyVpnActive(appCtx)) {
+            onDone(vpnRefusedReport(appCtx, quick = true))
+            return
+        }
         if (!quickTesting.compareAndSet(false, true)) {
             onDone(ScanReport(verifiedAnything = false, alreadyRunning = true, quick = true))
             return
         }
+        if (guardVpn) startVpnWatcher(appCtx)
         quickTestExecutor.submit {
             try {
-                val report = runQuickTest(appCtx, p, onProgress)
+                val report = runQuickTest(appCtx, p, onProgress, guardVpn)
                 onDone(report)
             } catch (t: Throwable) {
                 try {
@@ -935,7 +1003,9 @@ object PsiphonAutoScanner {
         appCtx: Context,
         provider: String?,
         onProgress: (String, String) -> Unit,
+        guardVpn: Boolean = false,
     ): ScanReport {
+        val vpnStop = { guardVpn && abortedByVpn() }
         val scoped = provider != null &&
             provider != PsiphonMethodsPure.CDN_AUTO &&
             provider != PsiphonMethodsPure.CDN_EDGE
@@ -1008,8 +1078,10 @@ object PsiphonAutoScanner {
                 candidates,
                 { c -> tlsVerifyCached(c.ip, c.sni, c.certTokens) },
                 budgetMs = PsiphonAutoScannerPure.QUICK_TEST_BUDGET_MS,
-                isCancelled = { SimpleConnect.cancelled },
+                isCancelled = { SimpleConnect.cancelled || vpnStop() },
                 onVerified = { v ->
+                    // v1.29 (item 4): nothing measured after a VPN came up is stored.
+                    if (vpnStop()) return@verifyCandidates
                     // Stream it into the stores AT ONCE, under
                     // storeLock (the provider's edge list AND
                     // the (IP, SNI) pair store) — the dialog's
@@ -1048,6 +1120,7 @@ object PsiphonAutoScanner {
             }
             return ScanReport(verifiedAnything = false, error = "nothing verified", quick = true)
         }
+        if (vpnStop()) return ScanReport(verifiedAnything = false, error = VpnScanGatePure.ERROR_VPN_ON, quick = true)
         // Final writes: the clean IPs, the merged edge IPs and
         // any BLANK SNI slot (first verified SNI per provider).
         try {
@@ -1100,6 +1173,7 @@ object PsiphonAutoScanner {
         appCtx: Context,
         provider: String,
         onProgress: (String, String) -> Unit,
+        isCancelled: () -> Boolean = { false },
     ): ScanReport {
         val meek = try { PsiphonOptions.meekSni(appCtx) } catch (_: Exception) { "" }
         val akamai = try { PsiphonOptions.akamaiSni(appCtx) } catch (_: Exception) { "" }
@@ -1148,7 +1222,9 @@ object PsiphonAutoScanner {
         )
         val verified = PsiphonAutoScannerPure.verifyCandidates(pool, { c ->
             PsiphonAutoScannerPure.tlsVerify(c.ip, c.sni, c.certTokens)
-        })
+        }, isCancelled = isCancelled)
+        // v1.29 (item 4): a VPN came up mid-scan — write nothing.
+        if (isCancelled()) return ScanReport(verifiedAnything = false, error = VpnScanGatePure.ERROR_VPN_ON)
         // v1.23 — record the verified (IP, SNI) pairs (same
         // rule as the full scan: the map is built from pairs
         // only). v1.23: the bundled asset IS the live list, so
@@ -1301,6 +1377,8 @@ object PsiphonAutoScanner {
             { c -> PsiphonAutoScannerPure.tlsVerify(c.ip, c.sni, c.certTokens) },
             isCancelled = isCancelled,
         )
+        // v1.29 (item 4): cancelled (connect cancel / a VPN came up) — write nothing.
+        if (isCancelled()) return ScanReport(verifiedAnything = false, error = "cancelled")
         try {
             AppLog.append(appCtx, "psiphon",
                 "اسکن خودکار سایفون: ${verified.size} آی‌پی از ${pool.size} کاندید با TLS تأیید شد.",
@@ -1376,6 +1454,7 @@ object PsiphonAutoScanner {
             return ScanReport(verifiedAnything = false, error = "nothing verified")
         }
 
+        if (isCancelled()) return ScanReport(verifiedAnything = false, error = "cancelled")
         // Write ONLY the verified fields; anything unverified keeps
         // its previous value (never overwritten with an unverified one).
         try {

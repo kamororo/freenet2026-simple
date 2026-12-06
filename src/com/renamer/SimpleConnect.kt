@@ -932,16 +932,108 @@ object SimpleConnect {
      *  Boolean to the outcome: switched / reverted (still
      *  connected on the old exit) / gave up (disconnected). */
     fun switchExit(ctx: Context, newCode: String): PsiphonSwitchPure.SwitchOutcome {
+        // v1.29 (item 1) — ROOT CAUSE of "plain WARP: change location
+        // fails, app says the previous connection was kept, but the
+        // tunnel is dead (only the VPN key icon)": v1.19–1.28 sent
+        // EVERY switch to the :psiphon SWITCH_EXIT path. With plain
+        // WARP live there is no Psiphon session: the service refused
+        // ("no live bridged session"), fail() tore down, and
+        // PsiphonConnect.stop/stopAndWait called
+        // AetherBridge.stopSessionTunnel() — plain WARP's OWN masque
+        // session — while VpnClientService kept the TUN up and the
+        // WARP stamp kept isConnected() true, so the outcome mapped to
+        // REVERTED. Now: plan first (LiveSwitchPlanPure); plain WARP
+        // (or «عادی» on a chain) is a real reconnect, and REVERTED is
+        // reported only after the old session is re-verified alive.
+        lastSwitchWasReconnect = false
+        val livePsiphon = try { liveEngine(ctx) == Engine.PSIPHON } catch (_: Exception) { false }
+        val liveExit = try { SessionHistory.open(ctx)?.exitCc ?: "" } catch (_: Exception) { "" }
+        when (LiveSwitchPlanPure.plan(livePsiphon, newCode, liveExit)) {
+            LiveSwitchPlanPure.Plan.NOOP -> return PsiphonSwitchPure.SwitchOutcome.SWITCHED
+            LiveSwitchPlanPure.Plan.RECONNECT -> return reconnectSwitch(ctx, newCode)
+            LiveSwitchPlanPure.Plan.IN_PLACE -> {}
+        }
         val switched = try {
             PsiphonConnect.switchExit(ctx, newCode) { line ->
                 try { AppLog.append(ctx, "psiphon", line, line) } catch (_: Exception) {}
             }
         } catch (_: Exception) { false }
-        return when {
-            switched -> PsiphonSwitchPure.SwitchOutcome.SWITCHED
-            try { isConnected(ctx) } catch (_: Exception) { false } -> PsiphonSwitchPure.SwitchOutcome.REVERTED
-            else -> PsiphonSwitchPure.SwitchOutcome.FAILED_GAVE_UP
+        val oldAlive = !switched && psiphonSessionVerifiedAlive(ctx)
+        val outcome = LiveSwitchPlanPure.outcome(switched, oldAlive)
+        if (outcome == PsiphonSwitchPure.SwitchOutcome.FAILED_GAVE_UP) {
+            // Honest state: nothing verified alive -> tear EVERYTHING
+            // down (no orphan TUN / key icon), the UI shows disconnected.
+            try {
+                AppLog.append(ctx, "psiphon",
+                    "تعویض لوکیشن: اتصال قبلی هم تأیید نشد — قطع کامل (وضعیت «متصل نیست» صادقانه نشان داده می‌شود).",
+                    "Location switch: the previous connection did not verify either — full disconnect (honest «not connected»).")
+            } catch (_: Exception) {}
+            try { VpnActionReceiver.disconnect(ctx) } catch (_: Throwable) {}
         }
+        return outcome
+    }
+
+    /** v1.29 (item 1): true when the last switch went through the
+     *  full reconnect path (the UI words its toast accordingly). */
+    @Volatile var lastSwitchWasReconnect = false
+
+    /** v1.29 (item 1): a Psiphon session counts as alive only with
+     *  a connected| status AND a fresh heartbeat (the service writes
+     *  both only after real traffic passed). */
+    private fun psiphonSessionVerifiedAlive(ctx: Context): Boolean = try {
+        PsiphonConnect.status(ctx).startsWith("connected|") && PsiphonConnect.isHeartbeatFresh(ctx) &&
+            liveEngine(ctx) == Engine.PSIPHON
+    } catch (_: Exception) { false }
+
+    /** v1.29 (item 1): the switch between plain WARP and the
+     *  WARP+Psiphon chain (either direction) — a proven disconnect,
+     *  then the home connect with the NEW exit. On failure the OLD
+     *  exit is connected again (really, through the same connect);
+     *  if that fails too, everything is torn down so the UI shows
+     *  disconnected honestly. Worker thread only. */
+    private fun reconnectSwitch(ctx: Context, newCode: String): PsiphonSwitchPure.SwitchOutcome {
+        lastSwitchWasReconnect = true
+        val oldExit = homeExit(ctx)
+        fun log(fa: String, en: String) { try { AppLog.append(ctx, "simple", fa, en) } catch (_: Exception) {} }
+        log("تغییر لوکیشن با اتصال مجدد: ${oldExit} → ${newCode} (قطع کامل، سپس اتصال با لوکیشن جدید)",
+            "Location change by reconnect: $oldExit -> $newCode (full disconnect, then connect with the new exit)")
+        setHomeExit(ctx, newCode)
+        try { VpnActionReceiver.disconnect(ctx) } catch (_: Throwable) {}
+        val deadline = System.currentTimeMillis() + 10_000L
+        while (System.currentTimeMillis() < deadline && isConnected(ctx)) {
+            try { Thread.sleep(200) } catch (_: InterruptedException) { break }
+        }
+        if (isConnected(ctx)) {
+            // The old session would not die — keep it and say so only
+            // if it still really works; the exit pick goes back.
+            setHomeExit(ctx, oldExit)
+            log("تغییر لوکیشن: قطع اتصال قبلی ثابت نشد — لوکیشن قبلی نگه داشته شد",
+                "Location change: the old session did not stop — kept the previous exit")
+            return PsiphonSwitchPure.SwitchOutcome.REVERTED
+        }
+        // (the cancel flag is cleared by the starter — SimpleHomeActivity
+        // .startExitSwitch, on the UI thread — never inside a worker)
+        val ok = try { connectHome(ctx) {} } catch (_: Throwable) { false }
+        if (ok) {
+            log("تغییر لوکیشن: با لوکیشن جدید ${newCode} وصل شد", "Location change: connected with the new exit $newCode")
+            return PsiphonSwitchPure.SwitchOutcome.SWITCHED
+        }
+        if (cancelled) {
+            setHomeExit(ctx, oldExit)
+            try { VpnActionReceiver.disconnect(ctx) } catch (_: Throwable) {}
+            return PsiphonSwitchPure.SwitchOutcome.FAILED_GAVE_UP
+        }
+        // Really restore the old working connection.
+        setHomeExit(ctx, oldExit)
+        log("تغییر لوکیشن به ${newCode} نشد — اتصال دوباره با لوکیشن قبلی (${oldExit})…",
+            "Location change to $newCode failed — reconnecting with the previous exit ($oldExit)…")
+        val restored = try { connectHome(ctx) {} } catch (_: Throwable) { false }
+        val outcome = LiveSwitchPlanPure.outcome(false, restored && isConnected(ctx))
+        if (outcome == PsiphonSwitchPure.SwitchOutcome.FAILED_GAVE_UP) {
+            log("اتصال با لوکیشن قبلی هم نشد — قطع کامل", "Reconnecting the previous exit failed too — fully disconnected")
+            try { VpnActionReceiver.disconnect(ctx) } catch (_: Throwable) {}
+        }
+        return outcome
     }
 
     // ---------- WARP headless connect (moved verbatim) ----------
@@ -1303,6 +1395,10 @@ object SimpleConnect {
     fun rescanWarpGateways(ctx: Context, onDone: (WarpRescanResult) -> Unit) {
         val appCtx = ctx.applicationContext
         if (isConnected(appCtx)) { onDone(WarpRescanResult(null, 0, 0, 0, "connected")); return }
+        // v1.29 (item 4): no scan while ANY VPN (another app's too) is active.
+        if (try { VpnDetect.isAnyVpnActive(appCtx) } catch (_: Throwable) { false }) {
+            onDone(WarpRescanResult(null, 0, 0, 0, "vpn")); return
+        }
         val hasWarp = try { WarpFree.loadAll(appCtx).isNotEmpty() } catch (_: Exception) { false }
         if (!hasWarp) { onDone(WarpRescanResult(null, 0, 0, 0, "no-warp")); return }
         if (!rescanRunning.compareAndSet(false, true)) { onDone(WarpRescanResult(null, 0, 0, 0, "running")); return }
@@ -1329,6 +1425,17 @@ object SimpleConnect {
                 val stable = if (responders.isEmpty()) emptyList() else
                     SharedScanner.stabilityRecheck(responders.map { it.ip }, rounds = 3, timeoutMs = 1200, concurrency = 12)
                 val ranked = SharedScanner.ScanSort.topByLatency(stable, 10)
+                // v1.29 (item 4): a VPN came up during the sweep — the
+                // latencies measured the tunnel; save nothing.
+                if (try { VpnDetect.isAnyVpnActive(appCtx) } catch (_: Throwable) { false }) {
+                    try { AppLog.append(appCtx, "warp",
+                        "اسکن دستی آی‌پی وارپ متوقف شد: یک VPN روشن شد — نتیجه ذخیره نشد.",
+                        "Manual WARP endpoint rescan aborted: a VPN came up — nothing saved.") } catch (_: Exception) {}
+                    result = WarpRescanResult(null, 0, 0, candidates.size, "vpn-aborted")
+                    rescanRunning.set(false)
+                    try { onDone(result) } catch (_: Exception) {}
+                    return@Thread
+                }
                 val best = ranked.firstOrNull()
                 if (best != null) {
                     appCtx.getSharedPreferences(RESCAN_PREFS, Context.MODE_PRIVATE).edit()

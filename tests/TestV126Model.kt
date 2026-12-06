@@ -155,8 +155,8 @@ object TestV126Model {
                 build.contains("<string name=\"app_name\">FreeNet2026(simple)</string>") &&
                 !manifest.contains("freenet2026(2)"))
         check("(3) package name unchanged", manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("(5) versionCode 29 / versionName 1.28 (UPDATED for v1.28)",
-            manifest.contains("android:versionCode=\"29\"") && manifest.contains("android:versionName=\"1.28\""))
+        check("(5) versionCode 30 / versionName 1.29 (UPDATED for v1.29)",
+            manifest.contains("android:versionCode=\"30\"") && manifest.contains("android:versionName=\"1.29\""))
 
         println("== TestV126Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

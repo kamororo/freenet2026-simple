@@ -1187,8 +1187,14 @@ object PsiphonConnect {
         // -1 = the list was already fresh (it IS the list the
         // check just ran on); >= 0 = a refresh was attempted.
         var listIsFresh = true
+        // v1.29 (item 3): every country is pickable under every CDN
+        // now, so "this provider has no server in THIS region" is a
+        // normal answer — fail fast with a clear message instead of
+        // paying the (up to 45 s) list refresh. The refresh runs only
+        // when the provider has no entry at all in the loaded list.
         if (dialable == 0 && runMethod == PsiphonMethodsPure.METHOD_CDN &&
-            provider != PsiphonMethodsPure.CDN_AUTO && provider != PsiphonMethodsPure.CDN_EDGE) {
+            provider != PsiphonMethodsPure.CDN_AUTO && provider != PsiphonMethodsPure.CDN_EDGE &&
+            RegionMissPure.shouldRefreshList(entries.size, dialable)) {
             val refreshResult = try {
                 PsiphonRemoteList.refreshIfStale(ctx, log)
             } catch (t: Throwable) {
@@ -1217,7 +1223,13 @@ object PsiphonConnect {
         if (dialable == 0 && runMethod == PsiphonMethodsPure.METHOD_CDN &&
             provider != PsiphonMethodsPure.CDN_AUTO && provider != PsiphonMethodsPure.CDN_EDGE) {
             val display = PsiphonMethodsPure.providerDisplayName(provider)
-            val userText = if (provider == PsiphonMethodsPure.CDN_BUNNY) {
+            val userText = if (entries.isNotEmpty() && exit.isNotBlank()) {
+                // v1.29 (item 3): the provider HAS servers, just not in
+                // the picked country — name both, suggest the way out.
+                val exitName = try { PsiphonRegions.name(exit.uppercase()) } catch (_: Exception) { exit }
+                AppLanguage.v2rayT(ctx, RegionMissPure.cdnRegionMissFa(display, exit.uppercase(), exitName),
+                    RegionMissPure.cdnRegionMissEn(display, exit.uppercase(), exitName))
+            } else if (provider == PsiphonMethodsPure.CDN_BUNNY) {
                 // v1.23: the bundled asset IS the live list, so
                 // it carries the US Bunny entry itself — a zero
                 // here means the LOADED list (bundled + refreshed)
@@ -2188,6 +2200,16 @@ object PsiphonConnect {
             if (s.startsWith("connected|")) s.split("|").getOrNull(2) ?: "" else ""
         } catch (_: Exception) { "" }
         val oldCountry = try { SessionHistory.open(ctx)?.exitCountry ?: "" } catch (_: Exception) { "" }
+        // v1.29 (item 1): the in-place switch needs a LIVE Psiphon
+        // session. Without one (plain WARP), sending SWITCH_EXIT made
+        // the service fail() and the failure path's stop() killed
+        // AetherBridge's session = plain WARP's tunnel. Refuse
+        // without touching anything (SimpleConnect routes plain WARP
+        // to a real reconnect instead).
+        if (!(try { status(ctx).startsWith("connected|") } catch (_: Exception) { false })) {
+            log("Psiphon: تغییر لوکیشن درجا رد شد — جلسهٔ سایفون زنده‌ای نیست (به اتصال فعلی دست زده نشد).")
+            return false
+        }
         // v1.27 (item 2): the LIVE session's method — a «وارپ» +
         // exit chain runs direct even when the stored Psiphon
         // pick is cdn, and its switch must re-dial the chain.
@@ -2213,10 +2235,39 @@ object PsiphonConnect {
                 PsiphonOptions.setEgressRegion(ctx, newCode)
                 val sess = SessionHistory.open(ctx)
                 if (sess != null) {
-                    SessionHistory.setExit(ctx, "", newCode,
-                        sess.exitCountry, "", sess.startMs)
+                    // v1.29 (item 2) — ROOT CAUSE of "the exit box still
+                    // shows the old country": v1.19–1.28 stamped the NEW
+                    // code with the OLD name (sess.exitCountry), and
+                    // stampExitFromTunnel never overwrites an existing
+                    // name (ExitStampPure.merge). Stamp the new exit's
+                    // own code + name (the code the service reported).
+                    val code = SwitchRefreshPure.exitCodeAfterSwitch(status(ctx), newCode)
+                    val name = SwitchRefreshPure.exitNameAfterSwitch(code) { PsiphonRegions.name(it) }
+                    if (code.isNotBlank()) {
+                        SessionHistory.setExit(ctx, "", code, name, "", sess.startMs)
+                    }
                     QuickConnect.stampExitFromTunnel(ctx)
                 }
+            } catch (_: Exception) {}
+            // v1.29 (item 2): the stats box showed the OLD location's
+            // ping (the proven row of the first connect) — clear it
+            // and measure through the new exit right away.
+            try {
+                QuickConnect.clearPing(ctx)
+                val methodLabel = PsiphonRunMethodPure.summaryLabel(runMethod)
+                val port = PsiphonOptions.localPort(ctx)
+                Thread({
+                    for (i in 0 until 4) {
+                        val ping = try { SimpleConnect.measurePingThroughSocks(port) } catch (_: Exception) { -1L }
+                        if (ping >= 0) {
+                            if (status(ctx).startsWith("connected|")) {
+                                try { QuickConnect.recordProven(ctx, QuickConnect.M_PSIPHON, methodLabel, ping) } catch (_: Exception) {}
+                            }
+                            break
+                        }
+                        try { Thread.sleep(2_000) } catch (_: InterruptedException) { break }
+                    }
+                }, "psiphon-switch-ping").apply { isDaemon = true; start() }
             } catch (_: Exception) {}
             log("Psiphon: لوکیشن به $newCode تغییر کرد.")
             return true
@@ -2335,7 +2386,8 @@ object PsiphonConnect {
             val s = status(ctx)
             if (s.startsWith("connected|")) {
                 val got = s.split("|").getOrNull(2) ?: ""
-                if (code.isBlank() || got.equals(code, ignoreCase = true)) return true
+                // v1.29: "auto" accepts any exit (v1.28 compared "auto" with the real code).
+                if (LiveSwitchPlanPure.verdictMatches(code, got)) return true
             }
             if (s.startsWith("failed|")) {
                 log("Psiphon: تغییر لوکیشن رد شد: ${s.removePrefix("failed|")}")

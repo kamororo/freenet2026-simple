@@ -887,8 +887,13 @@ class SimpleHomeActivity : Activity() {
         } else {
             ExitPickPure.effectiveMethod(method, try { PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT })
         }
-        val pickDialable = bundledDialableFor(ctx, pickMethod, connectedForPick)
-        val codes = ExitPickPure.pickable(PsiphonRegions.options(live), pickMethod, live, pickDialable)
+        // v1.29 (item 3): ONE full list in every Psiphon mode (the
+        // user's screenshots — the WARP+Psiphon list), every row
+        // selectable; v1.28's per-method filter (ExitPickPure.pickable)
+        // hid countries under Akamai / Fastly. A country with no
+        // server for the dialled method is handled at connect /
+        // switch time with a clear message (RegionMissPure).
+        val codes = LocationListPure.pickerCodes(pickMethod)
         val items = ArrayList<String>()
         val keys = ArrayList<String>()
         if (method == SimpleConnect.METHOD_WARP) {
@@ -930,6 +935,25 @@ class SimpleHomeActivity : Activity() {
             val dialable = try {
                 ExitPickPure.switchDialable(liveMethodForSwitch, live, bundledDialableFor(ctx, liveMethodForSwitch, true))
             } catch (_: Exception) { emptySet() }
+            // v1.29 (item 1): plain WARP has no Psiphon controller to
+            // re-dial in place — a country pick there (or «عادی» on a
+            // chain) is a REAL reconnect (SimpleConnect.switchExit
+            // routes it), never the SWITCH_EXIT path that killed the
+            // WARP session in v1.28.
+            if (connected && !connecting) {
+                val livePsiphon = try { SimpleConnect.liveEngine(ctx) == SimpleConnect.Engine.PSIPHON } catch (_: Exception) { false }
+                when (LiveSwitchPlanPure.plan(livePsiphon, picked, liveExit)) {
+                    LiveSwitchPlanPure.Plan.NOOP -> {
+                        if (homeExit(ctx) != picked) { setHomeExit(ctx, picked); refreshHomeBoxes() }
+                        return@showOptionPicker
+                    }
+                    LiveSwitchPlanPure.Plan.RECONNECT -> {
+                        startExitSwitch(ctx, picked)
+                        return@showOptionPicker
+                    }
+                    LiveSwitchPlanPure.Plan.IN_PLACE -> { /* the v1.19 in-place switch below */ }
+                }
+            }
             when (PsiphonSwitchPure.decidePick(picked, liveExit, connected, connecting, dialable)) {
                 PsiphonSwitchPure.PickAction.NOOP_SAME_COUNTRY -> { /* same country — nothing to do */ }
                 PsiphonSwitchPure.PickAction.SAVE_ONLY -> {
@@ -940,7 +964,11 @@ class SimpleHomeActivity : Activity() {
                     Toast.makeText(ctx, L("در حال اتصال است — بعد از اتصال دوباره انتخاب کنید", "Still connecting — pick again after it connects"), Toast.LENGTH_SHORT).show()
                 }
                 PsiphonSwitchPure.PickAction.REFUSE_NO_SERVERS -> {
-                    Toast.makeText(ctx, L("این کشور برای روش فعلی سرور ندارد", "This country has no servers for the current method"), Toast.LENGTH_SHORT).show()
+                    // v1.29 (item 3): every country is listed; one with no
+                    // server for the live method says so clearly and the
+                    // live connection is left untouched.
+                    val nm = try { PsiphonRegions.name(picked) } catch (_: Exception) { picked }
+                    Toast.makeText(ctx, L(RegionMissPure.switchNoServerFa(picked, nm), RegionMissPure.switchNoServerEn(picked, nm)), Toast.LENGTH_LONG).show()
                 }
                 PsiphonSwitchPure.PickAction.SWITCH -> startExitSwitch(ctx, picked)
             }
@@ -971,6 +999,9 @@ class SimpleHomeActivity : Activity() {
      *  On failure the old location stays (the revert dial in
      *  PsiphonConnect.switchExit) and the failure is shown. */
     private fun startExitSwitch(ctx: Context, picked: String) {
+        // v1.29 (item 1): the switch may run a full reconnect — clear a
+        // stale cancel flag HERE (the starter, UI thread), never in the worker.
+        SimpleConnect.clearCancel()
         SimpleConnect.switchingExit = true
         setStatus(L("در حال تغییر لوکیشن…", "Switching location…"))
         refreshButton()
@@ -978,17 +1009,37 @@ class SimpleHomeActivity : Activity() {
             val outcome = try { SimpleConnect.switchExit(ctx, picked) } catch (_: Exception) { PsiphonSwitchPure.SwitchOutcome.FAILED_GAVE_UP }
             runOnUiThread {
                 SimpleConnect.switchingExit = false
+                val wasReconnect = SimpleConnect.lastSwitchWasReconnect
                 when (outcome) {
                     PsiphonSwitchPure.SwitchOutcome.SWITCHED -> {
                         setHomeExit(ctx, picked)
+                        // v1.29 (item 2): the stats box must not show the
+                        // OLD location's numbers — drop the held speeds
+                        // (the ping was cleared + re-measured by the switch).
+                        if (SwitchRefreshPure.statsReset(true).dropHeldSpeeds) { heldSpeeds = null; heldSpeedsAtMs = 0L }
+                        setStatus(L("متصل شد", "Connected"))
                         refreshState()
+                        try { refreshHomeBoxes() } catch (_: Exception) {}
+                        val notice = try { PsiphonConnect.lastNoticeUserText } catch (_: Exception) { "" }
+                        if (notice.isNotBlank()) {
+                            PsiphonConnect.lastNoticeUserText = ""
+                            Toast.makeText(ctx, notice, Toast.LENGTH_LONG).show()
+                        }
                     }
                     PsiphonSwitchPure.SwitchOutcome.REVERTED -> {
-                        Toast.makeText(ctx, L("تعویض لوکیشن ناموفق بود — همان لوکیشن قبلی حفظ شد", "Location switch failed — kept the previous location"), Toast.LENGTH_LONG).show()
+                        // v1.29 (item 1): REVERTED is reported only after the
+                        // old connection was re-verified alive.
+                        Toast.makeText(ctx,
+                            if (wasReconnect) L("تعویض لوکیشن ناموفق بود — دوباره به لوکیشن قبلی وصل شد", "Location switch failed — reconnected to the previous location")
+                            else L("تعویض لوکیشن ناموفق بود — همان لوکیشن قبلی حفظ شد", "Location switch failed — kept the previous location"),
+                            Toast.LENGTH_LONG).show()
                         refreshState()
                     }
                     PsiphonSwitchPure.SwitchOutcome.FAILED_GAVE_UP -> {
-                        Toast.makeText(ctx, L("تعویض لوکیشن ناموفق بود و اتصال قطع شد", "Location switch failed and the connection dropped"), Toast.LENGTH_LONG).show()
+                        val reason = try { PsiphonConnect.lastFailureUserText } catch (_: Exception) { "" }
+                        Toast.makeText(ctx, L("تعویض لوکیشن ناموفق بود و اتصال قطع شد", "Location switch failed and the connection dropped") +
+                            if (reason.isNotBlank()) "\n$reason" else "", Toast.LENGTH_LONG).show()
+                        setStatus(L("متصل نیست", "Not connected"))
                         refreshState()
                     }
                 }
@@ -1638,6 +1689,11 @@ class SimpleHomeActivity : Activity() {
      *  result in a toast. The icon spins while the scan runs. */
     private fun startWarpRescan(icon: ImageView) {
         val app = applicationContext
+        // v1.29 (item 4): no scan while ANY VPN is active.
+        if (VpnDetect.isAnyVpnActive(this)) {
+            Toast.makeText(this, L(VpnScanGatePure.BLOCKED_FA, VpnScanGatePure.BLOCKED_EN), Toast.LENGTH_LONG).show()
+            return
+        }
         if (SimpleConnect.isWarpRescanRunning()) {
             Toast.makeText(this, L("اسکن در حال اجراست…", "A rescan is already running…"), Toast.LENGTH_SHORT).show()
             return
@@ -1654,6 +1710,8 @@ class SimpleHomeActivity : Activity() {
                 try { spin.cancel(); icon.rotation = 0f } catch (_: Exception) {}
                 val msg = when {
                     r.refused == "connected" -> L("اول اتصال را قطع کنید، بعد اسکن کنید", "Disconnect first, then rescan")
+                    r.refused == "vpn" -> L(VpnScanGatePure.BLOCKED_FA, VpnScanGatePure.BLOCKED_EN)
+                    r.refused == "vpn-aborted" -> L(VpnScanGatePure.ABORTED_FA, VpnScanGatePure.ABORTED_EN)
                     r.refused == "no-warp" -> L("هنوز وارپی ساخته نشده — یک بار با وارپ وصل شوید", "No WARP yet — connect with WARP once first")
                     r.refused == "running" -> L("اسکن در حال اجراست…", "A rescan is already running…")
                     r.winner != null -> L("سریع‌ترین آی‌پی: ${r.winner} (${r.latencyMs}ms) — در اتصال بعدی استفاده می‌شود",
@@ -1745,6 +1803,11 @@ class SimpleHomeActivity : Activity() {
         var scanStatusFa = if (PsiphonOptions.autoScanned(ctx)) L("اسکن شده", "Scanned")
             else L("هنوز اسکن نشده", "Not scanned yet")
         var scanStatusEn = if (PsiphonOptions.autoScanned(ctx)) "Scanned" else "Not scanned yet"
+        // v1.29 (item 4): the scan row reads «disabled» while any VPN is on.
+        if (try { VpnDetect.isAnyVpnActive(ctx) } catch (_: Exception) { false }) {
+            scanStatusFa = VpnScanGatePure.rowStatus(true, scanStatusFa)
+            scanStatusEn = "Disabled — a VPN is on"
+        }
         var scanRunning = false
         var runScan: (() -> Unit)? = null
         /** v1.14 — option keys the dispatcher knows (normalized
@@ -1839,9 +1902,10 @@ class SimpleHomeActivity : Activity() {
              *  per-provider Edge IPs rows stayed "—" forever.
              *  Same guards as runScan: never through a live VPN. */
             fun runProviderScan(provider: String) {
-                if (SimpleConnect.isConnected(ctx)) {
-                    scanStatusFa = "منتظر خاموش شدن VPN…"
-                    scanStatusEn = "Waiting for the VPN to turn off…"
+                if (VpnDetect.isAnyVpnActive(ctx)) {
+                    // v1.29 (item 4): see runScan.
+                    scanStatusFa = VpnScanGatePure.BLOCKED_FA
+                    scanStatusEn = VpnScanGatePure.BLOCKED_EN
                     refreshRows()
                     Toast.makeText(ctx, L(scanStatusFa, scanStatusEn), Toast.LENGTH_LONG).show()
                 } else if (PsiphonAutoScanner.isQuickTesting()) {
@@ -1868,7 +1932,7 @@ class SimpleHomeActivity : Activity() {
                     scanStatusFa = "تست سریع در حال اجراست…"
                     scanStatusEn = "Quick test is running…"
                     refreshRows()
-                    PsiphonAutoScanner.quickTest(ctx, provider,
+                    PsiphonAutoScanner.quickTest(ctx, provider, guardVpn = true,
                         onProgress = { fa, en ->
                             runOnUiThread {
                                 try {
@@ -1879,6 +1943,19 @@ class SimpleHomeActivity : Activity() {
                             }
                         },
                         onDone = { quickReport ->
+                            // v1.29 (item 4): a VPN came up (or was on) — stop the chain.
+                            if (quickReport.error == VpnScanGatePure.ERROR_VPN_ON) {
+                                runOnUiThread {
+                                    try {
+                                        scanRunning = false
+                                        scanStatusFa = VpnScanGatePure.ABORTED_FA
+                                        scanStatusEn = VpnScanGatePure.ABORTED_EN
+                                        refreshRows()
+                                        Toast.makeText(ctx, L(scanStatusFa, scanStatusEn), Toast.LENGTH_LONG).show()
+                                    } catch (_: Exception) {}
+                                }
+                                return@quickTest
+                            }
                             runOnUiThread {
                                 try {
                                     scanStatusFa = if (quickReport.verifiedAnything)
@@ -1890,7 +1967,7 @@ class SimpleHomeActivity : Activity() {
                                     refreshRows()
                                 } catch (_: Exception) {}
                             }
-                            PsiphonAutoScanner.scanCdnProvider(ctx, provider,
+                            PsiphonAutoScanner.scanCdnProvider(ctx, provider, guardVpn = true,
                                 onProgress = { fa, en ->
                                     runOnUiThread {
                                         try {
@@ -1905,11 +1982,13 @@ class SimpleHomeActivity : Activity() {
                                         try {
                                             scanRunning = false
                                             scanStatusFa = when {
+                                                report.error == VpnScanGatePure.ERROR_VPN_ON -> VpnScanGatePure.ABORTED_FA
                                                 report.alreadyRunning -> "اسکن دیگری در حال اجراست"
                                                 report.verifiedAnything -> "اسکن شد — لیست به‌روز شد"
                                                 else -> "اسکن ناموفق — مقادیر قبلی حفظ شد"
                                             }
                                             scanStatusEn = when {
+                                                report.error == VpnScanGatePure.ERROR_VPN_ON -> VpnScanGatePure.ABORTED_EN
                                                 report.alreadyRunning -> "Another scan is already running"
                                                 report.verifiedAnything -> "Scanned — the list is updated"
                                                 else -> "Scan failed — previous values kept"
@@ -2196,9 +2275,12 @@ class SimpleHomeActivity : Activity() {
         // the VPN is on is refused with the waiting note instead
         // of producing wrong values.
         runScan = {
-            if (SimpleConnect.isConnected(ctx)) {
-                scanStatusFa = "منتظر خاموش شدن VPN…"
-                scanStatusEn = "Waiting for the VPN to turn off…"
+            if (VpnDetect.isAnyVpnActive(ctx)) {
+                // v1.29 (item 4): no scan while ANY VPN is active
+                // (this app's or another app's) — the values would
+                // measure the tunnel, not the network.
+                scanStatusFa = VpnScanGatePure.BLOCKED_FA
+                scanStatusEn = VpnScanGatePure.BLOCKED_EN
                 refreshRows()
                 Toast.makeText(ctx, L(scanStatusFa, scanStatusEn), Toast.LENGTH_LONG).show()
             } else if (PsiphonAutoScanner.isQuickTesting()) {
@@ -2226,7 +2308,7 @@ class SimpleHomeActivity : Activity() {
                 scanStatusFa = "تست سریع در حال اجراست…"
                 scanStatusEn = "Quick test is running…"
                 refreshRows()
-                PsiphonAutoScanner.quickTest(ctx, null,
+                PsiphonAutoScanner.quickTest(ctx, null, guardVpn = true,
                     onProgress = { fa, en ->
                         runOnUiThread {
                             try {
@@ -2238,6 +2320,21 @@ class SimpleHomeActivity : Activity() {
                         }
                     },
                     onDone = { quickReport ->
+                        // v1.29 (item 4): a VPN came up (or was on) — stop the chain.
+                        if (quickReport.error == VpnScanGatePure.ERROR_VPN_ON) {
+                            runOnUiThread {
+                                try {
+                                    scanRunning = false
+                                    scanStatusFa = VpnScanGatePure.ABORTED_FA
+                                    scanStatusEn = VpnScanGatePure.ABORTED_EN
+                                    if (dialog.isShowing) {
+                                        refreshRows()
+                                        Toast.makeText(ctx, L(scanStatusFa, scanStatusEn), Toast.LENGTH_LONG).show()
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                            return@quickTest
+                        }
                         runOnUiThread {
                             try {
                                 scanStatusFa = if (quickReport.verifiedAnything)
@@ -2250,7 +2347,7 @@ class SimpleHomeActivity : Activity() {
                             } catch (_: Exception) {
                             }
                         }
-                        PsiphonAutoScanner.scanAndFill(ctx,
+                        PsiphonAutoScanner.scanAndFill(ctx, guardVpn = true,
                 onProgress = { fa, en ->
                     runOnUiThread {
                         try {
@@ -2266,6 +2363,10 @@ class SimpleHomeActivity : Activity() {
                         try {
                             scanRunning = false
                             when {
+                                report.error == VpnScanGatePure.ERROR_VPN_ON -> {
+                                    scanStatusFa = VpnScanGatePure.ABORTED_FA
+                                    scanStatusEn = VpnScanGatePure.ABORTED_EN
+                                }
                                 report.alreadyRunning -> {
                                     scanStatusFa = "اسکن دیگری در حال اجراست"
                                     scanStatusEn = "Another scan is already running"
@@ -2525,8 +2626,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.28"
-            } catch (_: Exception) { "1.28" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.29"
+            } catch (_: Exception) { "1.29" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(

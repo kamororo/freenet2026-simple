@@ -210,6 +210,15 @@ object QuickConnect {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_METHOD, null)
     } catch (_: Exception) { null }
 
+    /** v1.29 (item 2): drop ONLY the stored ping (a live exit switch
+     *  — the old exit's ping must not show under the new one); the
+     *  proven method/config row stays. */
+    fun clearPing(ctx: Context) {
+        try {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_PING).apply()
+        } catch (_: Exception) {}
+    }
+
     fun lastPingMs(ctx: Context): Long = try {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_PING, -1L)
     } catch (_: Exception) { -1L }

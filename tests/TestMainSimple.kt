@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 29 (UPDATED for v1.28)", manifest.contains("android:versionCode=\"29\""))
-        check("manifest versionName 1.28 (UPDATED for v1.28)", manifest.contains("android:versionName=\"1.28\""))
+        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"30\""))
+        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.29\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1681,8 +1681,8 @@ object TestMainSimple {
             buildSh.contains("psiphon-classes.jar") &&
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
-        check("build.sh header is v1.28 / code 29 (UPDATED for v1.28)",
-            buildSh.contains("v1.28, code 29"))
+        check("build.sh header is v1.29 / code 30 (UPDATED for v1.29)",
+            buildSh.contains("v1.29, code 30"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2730,6 +2730,13 @@ object TestMainSimple {
         // auto last-winner, exit list + live switch, notification,
         // 1.28/29).
         TestV128Model.main(arrayOf())
+
+        // ---------- v1.29 suite ----------
+        // TestV129Model (plain-WARP location change = real reconnect,
+        // never a false «kept», post-switch exit/stats/notification
+        // refresh, full exit list in every Psiphon mode + fail-fast
+        // region miss, scanner only without any VPN, 1.29/30).
+        TestV129Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

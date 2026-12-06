@@ -99,8 +99,8 @@ PASS: split injectWgConf: bypass excludes own + picks
 PASS: split injectWgConf: only with no picks changes nothing
 PASS: split injectWgConf: only lists picks only
 PASS: manifest package is com.renamer.simplevpn
-PASS: manifest versionCode 29 (UPDATED for v1.28)
-PASS: manifest versionName 1.28 (UPDATED for v1.28)
+PASS: manifest versionCode 30 (UPDATED for v1.29)
+PASS: manifest versionName 1.29 (UPDATED for v1.29)
 PASS: manifest label is FreeNet2026(simple) (v1.26 rename)
 PASS: build.sh writes app_name FreeNet2026(simple) (v1.26)
 PASS: build.sh writes the v1.26 debug + unsigned-aligned APKs
@@ -376,7 +376,7 @@ PASS: psiphon v1.9-fix: service logs to its own file (never AppLog across proces
 PASS: psiphon v1.9-fix: auto diagnoses a post-enrollment fetch abort and retries once (cancel is never retried)
 PASS: manifest has the :psiphon service (own process, not exported)
 PASS: build.sh wires the repackaged psiphon classes + asset
-PASS: build.sh header is v1.28 / code 29 (UPDATED for v1.28)
+PASS: build.sh header is v1.29 / code 30 (UPDATED for v1.29)
 PASS: v1.12 Lantern source files are deleted
 PASS: v1.12 liblantern.so is gone from jniLibs
 PASS: v1.12 zero 'lantern' string in shipped code/UI/assets
@@ -614,7 +614,7 @@ PASS: homeExit reads home_exit, default auto
 PASS: settings method row is GONE; the home method box alone reads/writes home_method
 PASS: method change resets the exit pick to that method's default
 PASS: warp exit picker starts with عادی (normal), psiphon with خودکار (auto)
-PASS: exit picker lists ALL Psiphon countries (flag + name)
+PASS: exit picker lists ALL Psiphon countries (flag + name) (UPDATED for v1.29)
 PASS: exit box shows for warp / psiphon, or when connected (auto shows the real exit)
 PASS: tapping a method updates the pick AND the exit visibility at once
 PASS: first-run labels are the exact Persian phases
@@ -1066,9 +1066,9 @@ PASS: (a) the connect completion paints 'Connected' on success (never waits for 
 PASS: (b) currentState: disconnecting wins, then busy = CONNECTING, then a live engine = CONNECTED
 PASS: (b) refreshState repaints the button from the live engine (green reads reality, not a stored row)
 PASS: (b) the 2 s box tick repaints a dead tunnel at once (no stale green)
-PASS: (c) manifest stamps 1.28 / versionCode 29 (UPDATED for v1.28)
-PASS: (c) build.sh comment stamps v1.28, code 29
-PASS: (c) About fallback is "1.28" (UPDATED for v1.28) (the package version is the source; the fallback only matters if PackageManager fails)
+PASS: (c) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
+PASS: (UPDATED for v1.29) (c) build.sh comment stamps v1.29, code 30
+PASS: (c) About fallback is "1.29" (UPDATED for v1.29) (the package version is the source; the fallback only matters if PackageManager fails)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (d) a tap while disconnecting is still ignored entirely
 PASS: (d) the disconnect branch still decides on disconnectNow's Boolean proof
@@ -1129,9 +1129,9 @@ PASS: (b) the 2 s tick repaints the method box while a connect is in flight (bus
 PASS: (c) a failed connect shows the provider reason (status line + toast), not the generic line
 PASS: (c) the generic «ناموفق بود» line is still the fallback when there is no specific reason
 PASS: (d) the settings provider picker offers Bunny and stores the tap via setCdnProvider
-PASS: (e) manifest stamps 1.28 / versionCode 29 (UPDATED for v1.28)
-PASS: (e) build.sh comment stamps v1.28, code 29
-PASS: (e) About fallback is "1.28" (UPDATED for v1.28)
+PASS: (e) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
+PASS: (UPDATED for v1.29) (e) build.sh comment stamps v1.29, code 30
+PASS: (e) About fallback is "1.29" (UPDATED for v1.29)
 PASS: (f) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (f) the v1.20 judge is untouched (measurement-only: green at traffic-verified, no kill)
 PASS: (f) the v1.19 disconnect proof is untouched (disconnectNow still decides the tap)
@@ -1178,9 +1178,9 @@ PASS: (g) the service filters its own entries, dials per-method upstream, and re
 PASS: (g) the switch dials the same path as the connect (per-method upstream + provider extra)
 PASS: (g) the service start line names the real path (chained vs direct dial)
 == TestV121Model: 41 passed, 0 failed ==
-PASS: (a) manifest stamps 1.28 / versionCode 29 (UPDATED for v1.28)
-PASS: (a) build.sh comment stamps v1.28, code 29
-PASS: (a) About fallback is "1.28" (UPDATED for v1.28) (both sites)
+PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.29, code 30
+PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (c) the in-app home title is still «اینترنت آزاد 2026» (separate from the launcher label)
@@ -1248,9 +1248,9 @@ PASS: (9) the Android downloader fetches S3 then the fronted mirrors, is bounded
 PASS: (9) the connect fail-fast refreshes the list ONCE for a specific provider with zero bundled candidates, then re-runs the check
 PASS: (9) the refreshed file is the one the service reads (same name, cache keyed by its size)
 == TestV122Model: 60 passed, 0 failed ==
-PASS: (a) manifest stamps 1.28 / versionCode 29 (UPDATED for v1.28)
-PASS: (a) build.sh comment stamps v1.28, code 29
-PASS: (a) About fallback is "1.28" (UPDATED for v1.28) (both sites)
+PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.29, code 30
+PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (c) the in-app home title is still «اینترنت آزاد 2026» (separate from the launcher label)
@@ -1300,9 +1300,9 @@ PASS: (7) conduit keeps tactics ON + the conduit set + a blank upstream, and dia
 PASS: (7) a failed CDN dial NEVER silently re-chains (the failure text + the per-method gate say so)
 PASS: (7) direct / conduit use the same single-start path (no loop, no target) — the dialEntries for non-cdn are the filtered list as-is
 == TestV123Model: 41 passed, 0 failed ==
-PASS: (a) manifest stamps 1.28 / versionCode 29 (UPDATED for v1.28)
-PASS: (a) build.sh comment stamps v1.28, code 29
-PASS: (a) About fallback is "1.28" (UPDATED for v1.28) (both sites)
+PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.29, code 30
+PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (c) the in-app home title is still «اینترنت آزاد 2026» (separate from the launcher label)
@@ -1338,9 +1338,9 @@ PASS: (7) ScanReport gains quick (the status text branches on it) and the storeL
 PASS: (7) verifyDialPairs has NO scanning early-return any more: it always verifies and runs alongside a scan
 PASS: (7) runScan / runProviderScan show a VISIBLE status when a scan is already running (never silent) and chain quick -> full
 == TestV124Model: 27 passed, 0 failed ==
-PASS: (a) manifest stamps 1.28 / versionCode 29 (UPDATED for v1.28)
-PASS: (a) build.sh comment stamps v1.28, code 29
-PASS: (a) About fallback is "1.28" (UPDATED for v1.28) (both sites)
+PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.29, code 30
+PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (c) the in-app home title is still «اینترنت آزاد 2026» (separate from the launcher label)
@@ -1429,7 +1429,7 @@ PASS: (2) WARP row reload icon + Psiphon row gear (same Psiphon settings page)
 PASS: (2) rescan reuses the shared sweep and leads the next connect
 PASS: (3) label FreeNet2026(simple) in manifest + build.sh heredoc
 PASS: (3) package name unchanged
-PASS: (5) versionCode 29 / versionName 1.28 (UPDATED for v1.28)
+PASS: (5) versionCode 30 / versionName 1.29 (UPDATED for v1.29)
 == TestV126Model: passed=31 failed=0 ==
 PASS: (0) body line 'SHA-256: <hex>' is read
 PASS: (0) body variants: 'sha256 (apk) = HEX' upper-case, backticks
@@ -1465,7 +1465,7 @@ PASS: (4) last-good encode/parse round-trip; junk -> null
 PASS: (4) only a real preresolved IPv4 is recorded as a winner
 PASS: (4) early stop: every wanted SNI has N verified
 PASS: (4) known-fast candidates are verified first
-PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 17 ms
+PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 2 ms
 PASS: (4) wiring: the dial files rankedPairs; verify is 8 s + early stop; latencies recorded at every pair write; last-good cached from status part 7
 PASS: (5) every cdn pick has its own isolated datastore (auto -> cdn_auto), all distinct
 PASS: (5) direct / conduit keep the shared datastore
@@ -1483,7 +1483,7 @@ PASS: (6) PsiphonConnect: stored auto (no override) enters the ladder; a tier ne
 PASS: (6) pairs verified ONCE for all tiers; a tier's failure starts no background re-scan; one refresh after the last tier
 PASS: (6) the current tier is logged AND shown on the home status line
 PASS: (6) between tiers the previous service is stopped and gone (quiesce), the exit switch keeps the winning tier
-PASS: (7) versionCode 29 / versionName 1.28; About fallback 1.28; build.sh 1.28 + cert pin (UPDATED for v1.28)
+PASS: (7) versionCode 30 / versionName 1.29; About fallback 1.29; build.sh 1.29 + cert pin (UPDATED for v1.29)
 == TestV127Model: passed=53 failed=0 ==
 PASS: (1) dialog not cancelable (pure const)
 PASS: (1) downloading: only «لغو دانلود»
@@ -1559,8 +1559,60 @@ PASS: (15) action labels
 PASS: (15) Psiphon service: live ticker + both buttons via VpnActionService
 PASS: (15) WARP notification: location title + speeds/ping + both buttons
 PASS: (15) reconnect = same settings (connectHome), foreground service
-PASS: (v) manifest 1.28 / 29
-PASS: (v) About fallback 1.28
-PASS: (v) build.sh 1.28, release v1 signing off, no debug by default
+PASS: (v) manifest 1.29 / 30 (UPDATED for v1.29)
+PASS: (v) About fallback 1.29 (UPDATED for v1.29)
+PASS: (v) build.sh 1.29 (UPDATED for v1.29), release v1 signing off, no debug by default
 == TestV128Model: passed=77 failed=0 ==
+PASS: (1) plain WARP + country = RECONNECT (never the Psiphon in-place path)
+PASS: (1) plain WARP + same cc as the WARP exit is STILL a reconnect (WARP exit cc is not a Psiphon exit)
+PASS: (1) plain WARP + «عادی» = NOOP
+PASS: (1) plain WARP + auto = RECONNECT
+PASS: (1) chain + «عادی» = RECONNECT (to plain WARP)
+PASS: (1) Psiphon session + other country = IN_PLACE
+PASS: (1) Psiphon session + same country = NOOP
+PASS: (1) Psiphon session + auto = IN_PLACE
+PASS: (1) outcome: new ok = SWITCHED
+PASS: (1) outcome: REVERTED only when the old session re-verified alive
+PASS: (1) verdict: auto / blank accept any exit; a code must match
+PASS: (1) SimpleConnect.switchExit plans first and routes RECONNECT to reconnectSwitch
+PASS: (1) REVERTED needs connected| + fresh heartbeat (no more isConnected()-only mapping)
+PASS: (1) gave up = full disconnect (honest «not connected», no orphan TUN)
+PASS: (1) reconnectSwitch really restores the old exit with a second connectHome
+PASS: (1) PsiphonConnect.switchExit refuses without a live Psiphon session BEFORE any SWITCH_EXIT / stop
+PASS: (1) switch verdict uses verdictMatches
+PASS: (1) home: connected pick consults LiveSwitchPlanPure before decidePick
+PASS: (2) exit code from the connected| status, else requested
+PASS: (2) exit NAME is the new code's name (never the old)
+PASS: (2) stats reset after a switch
+PASS: (2) ROOT CAUSE gone: switch no longer stamps the OLD name
+PASS: (2) old ping cleared + re-measured through the new exit
+PASS: (2) home drops held speeds + repaints both boxes on SWITCHED
+PASS: (2) notification: reset gen bumped + immediate notify on switch success
+PASS: (3) the screenshots' 24 countries, in their order
+PASS: (3) list order = sorted by English name
+PASS: (3) every listed code has a flag + name
+PASS: (3) Finland stays out (v1.28 FI fix in spirit)
+PASS: (3) SAME full list for every method
+PASS: (3) home picker uses the full list (no per-method filter)
+PASS: (3) region-miss messages are clear Persian
+PASS: (3) fail fast: list refresh only when the provider has NO entry at all
+PASS: (3) never dial 0 candidates
+PASS: (3) connect: refresh gated + region-miss message wired
+PASS: (3) direct/chain region miss still falls back loudly (v1.28 kept)
+PASS: (3) switch refusal names the country, keeps the connection
+PASS: (4) vpnActive: own OR active OR any network
+PASS: (4) mayScan only with no VPN
+PASS: (4) row status while a VPN is on
+PASS: (4) aborted report text
+PASS: (4) VpnDetect: TRANSPORT_VPN on active + all networks + own session
+PASS: (4) scanner: guarded entry refusal + watcher in all three UI scans
+PASS: (4) watcher aborts on a VPN coming up; nothing written after
+PASS: (4) home: every Scanner-section call is guarded
+PASS: (4) home: tap refused with the Persian message while any VPN is on (both scan rows + WARP rescan)
+PASS: (4) WARP rescan: refused + results dropped if a VPN came up
+PASS: (4) background engine refreshes are NOT gated (CDN connect paths unchanged)
+PASS: (v) manifest 1.29 / 30
+PASS: (v) About fallback 1.29
+PASS: (v) build.sh 1.29 paths + v1 signing off + no debug default
+== TestV129Model: passed=51 failed=0 ==
 == TestMainSimple DONE: passed=587 failed=0 ==

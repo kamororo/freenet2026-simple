@@ -153,6 +153,10 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
     @Volatile private var activeSocksPort: Int = 0
     @Volatile private var connectedRegionCode: String = ""
     @Volatile private var connectedRegionName: String = ""
+    /** v1.29 (item 2): bumped by a successful live exit switch — the
+     *  notification ticker drops the OLD exit's ping / speeds and
+     *  re-measures at once. */
+    @Volatile private var notifResetGen: Int = 0
 
     // ---- state (written by the run thread, read by the callbacks) ----
     @Volatile private var tunnel: PsiphonTunnel? = null
@@ -656,7 +660,15 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             var up = -1L
             var ping = -1L
             var lastPingAt = 0L
+            var seenResetGen = notifResetGen
             while (!stopped && !destroyed && trafficVerified) {
+                if (seenResetGen != notifResetGen) {
+                    // v1.29 (item 2): a live switch landed — nothing of
+                    // the old exit may show (ping re-measured now).
+                    seenResetGen = notifResetGen
+                    down = -1L; up = -1L; ping = -1L; lastPingAt = 0L
+                    prevAt = 0L
+                }
                 val now = System.currentTimeMillis()
                 val s = totalSent
                 val r = totalReceived
@@ -2257,6 +2269,17 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         } catch (_: Exception) {}
         if (ok) {
             log("Psiphon switch done — now exiting via ${newExit.ifBlank { "auto" }} (method $oldMethod kept)")
+            // v1.29 (item 2): refresh the notification for the NEW exit
+            // at once (title from connectedRegionCode, stats reset).
+            if (connectedRegionCode.isBlank() && newExit.length == 2) {
+                connectedRegionCode = newExit.uppercase()
+                connectedRegionName = PsiphonRegions.name(connectedRegionCode)
+            }
+            notifResetGen++
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (!stopped && trafficVerified) nm.notify(NOTIF_ID, buildLiveNotification(-1L, -1L, -1L))
+            } catch (_: Throwable) {}
         } else {
             // The main process revert-dials the old exit; leave
             // the TUN + bridge up for it. Do NOT fail() here —
