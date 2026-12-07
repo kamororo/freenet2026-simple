@@ -143,6 +143,10 @@ object PsiphonConnect {
     var lastFailureUserText: String = ""
         private set
 
+    /** v1.30: SimpleConnect sets the failure line for a WARP build
+     *  that failed (bounded) and clears it at every home tap. */
+    fun setFailureUserText(text: String) { lastFailureUserText = text }
+
     /** The status, read FRESH from the file on every call (the
      *  poll loop depends on this — a cached read would never
      *  see the service's verdict). Prefs are only the fallback
@@ -774,7 +778,13 @@ object PsiphonConnect {
     ): Boolean {
         val testStartedAt = System.currentTimeMillis()
         log("Psiphon: اتصال خودکار — تست سریع مستقیم و CDN فرانتینگ…")
-        for (candidate in PsiphonMethodsPure.AUTO_METHOD_ORDER) {
+        // v1.30: the direct attempt is the WARP-chained dial — it runs
+        // only when a WARP record already exists; Psiphon-auto never
+        // waits on a WARP build/registration/scan.
+        val hasWarpRecord = try { WarpFree.loadAll(ctx).isNotEmpty() } catch (_: Exception) { false }
+        val order = PsiphonWarpGatePure.autoMethodOrder(hasWarpRecord)
+        if (!hasWarpRecord) log("Psiphon: اتصال خودکار — وارپ هنوز ساخته نشده؛ تست مستقیم (زنجیرهٔ وارپ) رد شد و مستقیم CDN فرانتینگ امتحان می‌شود.")
+        for (candidate in order) {
             if (SimpleConnect.cancelled) {
                 log("Psiphon: اتصال خودکار لغو شد.")
                 return false
@@ -1418,7 +1428,7 @@ object PsiphonConnect {
             // v1.28 (item 11): a WARP-leg failure is retried inside
             // the tap too (counts as a real attempt).
             lastAttemptReachedDial = true
-            val legUp = raiseWarpLeg(ctx, log, startedAt, budgetMs)
+            val legUp = raiseWarpLeg(ctx, log, startedAt, budgetMs, methodOverride)
             if (!legUp) {
                 log("Psiphon: WARP leg failed — chain aborted (Psiphon never started)")
                 try { preResolveThread?.join(1_000) } catch (_: Exception) {}
@@ -1913,13 +1923,29 @@ object PsiphonConnect {
      * winner (recorded speed + fresh latency), not the record's
      * gateway — the record gateway stays the fallback.
      */
-    private fun raiseWarpLeg(ctx: Context, log: (String) -> Unit, startedAt: Long, budgetMs: Long): Boolean {
-        // The leg needs a WARP record; build one first when none
-        // exists (same fetch as a first WARP connect).
-        val hasWarp = try {
-            WarpFree.loadAll(ctx).isNotEmpty() ||
+    private fun raiseWarpLeg(ctx: Context, log: (String) -> Unit, startedAt: Long, budgetMs: Long,
+                             methodOverride: String? = null): Boolean {
+        // The leg needs a WARP record. v1.30: it BUILDS one only for
+        // a WARP-based pick (وارپ + exit) or the explicit Psiphon
+        // "direct" method (the chain itself) — never for the direct
+        // attempt inside Psiphon «اتصال خودکار», and never a second
+        // time in a tap whose WARP build already failed (xbWd: every
+        // retry re-ran the ~5 min fetch). The build itself is bounded
+        // by WarpBuildBudgetPure inside ensureWarpExists.
+        val hasRecord = try { WarpFree.loadAll(ctx).isNotEmpty() } catch (_: Exception) { false }
+        val hasWarp = hasRecord || run {
+            val mayBuild = try {
+                PsiphonWarpGatePure.legMayBuildWarp(
+                    SimpleConnect.homeMethod(ctx), PsiphonOptions.psiphonMethod(ctx),
+                    methodOverride, SimpleConnect.warpBuildFailedThisTap)
+            } catch (_: Exception) { false }
+            if (!mayBuild) {
+                log("Chain: no WARP record and this pick does not build WARP — leg skipped (v1.30)")
+                false
+            } else try {
                 SimpleConnect.ensureWarpExists(ctx) { line -> log(line) }
-        } catch (_: Exception) { false }
+            } catch (_: Exception) { false }
+        }
         if (!hasWarp) {
             log("Chain: no WARP gateway available (fetch failed)")
             return false

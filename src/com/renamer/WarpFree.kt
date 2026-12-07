@@ -2320,6 +2320,9 @@ object WarpFree {
         val startIdx = ladderStartIndex(ctx, if (privateDelivery) REVIVER_PREFS else PREFS)
         wlog(ctx, "دریافت رایگان وارپ شروع شد؛ نردبان از پلهٔ ${startIdx + 1} شروع می‌شود (ذخیره‌شده).",
             "Free WARP fetch started; ladder starts at rung ${startIdx + 1} (stored).")
+        // v1.30: fresh connect-ip answer counters for this fetch
+        // (MasqueRekeyPure reads them when the build fails).
+        try { ConnectIpStats.reset() } catch (_: Exception) {}
         // 1.58 (Part B) — a new fetch invalidates the
         // previous fetch's warm session: its gateway was
         // validated for the OLD fetch, and this fetch's
@@ -3187,7 +3190,11 @@ object WarpFree {
                 val coreEn = coreLogSuffix(outcome).second
                 // 1.62 — count the outright-400 refusals.
                 if ((err?.contains("400") == true) ||
-                    outcome.coreLines.any { it.contains("400") }) n400++
+                    outcome.coreLines.any { it.contains("400") }) {
+                    n400++
+                    // v1.30: per-gateway 400 evidence for MasqueRekeyPure.
+                    try { ConnectIpStats.addGateway400(g.ip) } catch (_: Exception) {}
+                }
                 wlog(ctx, "[✗] $label روی ${g.ip} رد شد: ${err ?: "نامشخص"}$coreFa.",
                     "[✗] $label failed on ${g.ip}: ${errEnOf(outcome)}$coreEn.")
             }

@@ -160,10 +160,10 @@ object TestV129Model {
             scanner.contains("scanAndFill(appCtx,\n                        { fa, en -> try { log(\"Psiphon re-scan: \$fa\") } catch (_: Exception) {} },"))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.29 / 30", manifest.contains("android:versionCode=\"30\"") && manifest.contains("android:versionName=\"1.29\""))
-        check("(v) About fallback 1.29", home.contains("?: \"1.29\"") && home.contains("} catch (_: Exception) { \"1.29\" }"))
+        check("(v) manifest 1.29 / 30", manifest.contains("android:versionCode=\"31\"") && manifest.contains("android:versionName=\"1.30\""))
+        check("(v) About fallback 1.29", home.contains("?: \"1.30\"") && home.contains("} catch (_: Exception) { \"1.30\" }"))
         check("(v) build.sh 1.29 paths + v1 signing off + no debug default",
-            buildSh.contains("VER=1.29") && buildSh.contains("/workspace/work/freenet-129/out") &&
+            buildSh.contains("VER=1.30") && buildSh.contains("/workspace/work/freenet-130/out") /* UPDATED for v1.30 */ &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("if [ \"\${SKIP_DEBUG:-1}\" != \"1\" ]; then"))
 
         println("== TestV129Model: passed=$passed failed=$failed ==")

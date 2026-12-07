@@ -186,7 +186,7 @@ object TestV115Model {
         // distinctly from a dial failure.
         check("connectAutoMethod tries direct then cdn with the method's own timeout, first verified winner wins",
             connect.contains("fun connectAutoMethod(") &&
-                connect.contains("for (candidate in PsiphonMethodsPure.AUTO_METHOD_ORDER)") &&
+                connect.contains("val order = PsiphonWarpGatePure.autoMethodOrder(hasWarpRecord)") && connect.contains("for (candidate in order) {") && /* UPDATED for v1.30: direct only with a WARP record */
                 connect.contains("PsiphonMethodsPure.methodTimeoutSeconds(candidate)") &&
                 !connect.contains("minOf(PsiphonMethodsPure.AUTO_METHOD_BUDGET_MS, budgetMs)") &&
                 connect.contains("val ok = try {\n                connectOneMethod(ctx, log, attemptBudget, exitOverride, candidate)"))

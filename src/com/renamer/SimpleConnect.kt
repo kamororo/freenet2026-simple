@@ -309,18 +309,39 @@ object SimpleConnect {
      */
     fun connectHome(ctx: Context, onStatus: (String) -> Unit = {}): Boolean {
         if (cancelled) return false
+        // v1.30: a new tap may build WARP again (one bounded try per
+        // tap), and a stale failure reason from an earlier tap must
+        // never show under this one.
+        warpBuildFailedThisTap = false
+        try { PsiphonConnect.setFailureUserText("") } catch (_: Exception) {}
         if (isFirstRunSetupDone(ctx)) return connectByHomePlan(ctx, onStatus)
         // First tap after a fresh install: the plan decides.
         val plan = resolveHomePlan(homeMethod(ctx), homeExit(ctx))
         if (plan.kind == HomePlanKind.AUTO) return runFirstRunConnect(ctx, onStatus)
-        // Explicit pick (وارپ or سایفون): WARP identity only,
-        // then the plan. firstRunState "connect" shows the
-        // «در حال اتصال…» label on the first-run card while
-        // the connect runs (firstRunLabelFor's else branch).
-        firstRunState = "warp"
-        if (!ensureWarpExists(ctx, onStatus)) {
-            firstRunState = ""
-            return false
+        // Explicit pick (وارپ or سایفون). v1.15 built the WARP
+        // identity+record here for EVERY explicit pick — a سایفون
+        // CDN pick (Akamai/Fastly/Bunny/edge) then sat behind a
+        // ~5 min WARP fetch and never dialled when WARP could not be
+        // built (xbWd). v1.30: only a pick that really needs WARP
+        // (وارپ, وارپ + exit, or Psiphon "direct" = the WARP chain)
+        // builds it, bounded by WarpBuildBudgetPure. firstRunState
+        // "connect" shows the «در حال اتصال…» label on the first-run
+        // card while the connect runs (firstRunLabelFor's else branch).
+        val needWarp = try {
+            PsiphonWarpGatePure.homePickNeedsWarpUpFront(homeMethod(ctx), PsiphonOptions.psiphonMethod(ctx))
+        } catch (_: Exception) { true }
+        if (needWarp) {
+            firstRunState = "warp"
+            if (!ensureWarpExists(ctx, onStatus)) {
+                firstRunState = ""
+                return false
+            }
+        } else {
+            try {
+                AppLog.append(ctx, "simple",
+                    "اولین اتصال: روش فقط‌سایفون — وارپ ساخته نمی‌شود و منتظر وارپ نمی‌مانیم.",
+                    "First connect: Psiphon-only method — WARP is not built and never waited on.")
+            } catch (_: Exception) {}
         }
         firstRunState = "connect"
         val ok = connectByHomePlan(ctx, onStatus)
@@ -398,13 +419,19 @@ object SimpleConnect {
         if (cancelled) { firstRunState = ""; return false }
         val warpOk = ensureWarpExists(ctx, onStatus)
         if (!warpOk) {
+            if (cancelled || !PsiphonWarpGatePure.autoContinuesWithoutWarp(cancelled)) {
+                firstRunState = ""
+                return false
+            }
+            // v1.30: a failed (bounded) WARP build no longer ends the
+            // auto connect — v1.29 returned here, so Psiphon was never
+            // tried (xbWd 04:26:07). The scan and the pick still run;
+            // connectAuto falls back to Psiphon CDN (no WARP leg).
             try {
                 AppLog.append(ctx, "simple",
-                    "اولین اتصال: ساخت وارپ ناموفق بود — با ضربهٔ بعدی دوباره تلاش می‌کنم.",
-                    "First connect: WARP build failed — the next tap retries.")
+                    "اولین اتصال: ساخت وارپ ناموفق بود — بدون وارپ با سایفون ادامه می‌دهم (ضربهٔ بعدی دوباره وارپ را امتحان می‌کند).",
+                    "First connect: WARP build failed — continuing with Psiphon without WARP (the next tap retries WARP).")
             } catch (_: Exception) {}
-            firstRunState = "warp"
-            return false
         }
         // 2. The Psiphon auto-scan (VPN-off-only — nothing is
         // connected yet, so the guard passes; a failed scan
@@ -580,6 +607,18 @@ object SimpleConnect {
      * Bounded to ONE retry; both attempts are logged with the reason
      * (WarpIdentity.lastRegisterError).
      */
+    /** v1.30: set when a WARP build failed during the current tap
+     *  (reset by connectHome). Later steps of the same tap (the auto
+     *  race, the chain's WARP leg, the in-tap retry) then never pay a
+     *  second ~2 min build. Main process only. */
+    @Volatile var warpBuildFailedThisTap: Boolean = false
+
+    /** v1.30: the last WARP-build failure line shown to the user. */
+    @Volatile var lastWarpBuildFailureFa: String = ""
+
+    private const val PREF_REKEY_PENDING = "masque_rekey_pending"
+    private const val PREF_REKEY_AT = "masque_rekey_at"
+
     fun ensureWarpExists(ctx: Context, onStatus: (String) -> Unit): Boolean {
         try {
             if (WarpFree.loadAll(ctx).isNotEmpty()) {
@@ -587,18 +626,39 @@ object SimpleConnect {
                 return true
             }
         } catch (_: Exception) {}
+        // v1.30: one bounded build per tap.
+        if (warpBuildFailedThisTap) {
+            try {
+                AppLog.append(ctx, "warp",
+                    "ساخت وارپ در همین ضربه ناموفق بود — دوباره ساخته نمی‌شود.",
+                    "WARP build already failed in this tap — not rebuilding.")
+            } catch (_: Exception) {}
+            return false
+        }
         onStatus(AppLanguage.v2rayT(ctx,
             "بار اول اتصال کمی زمان بر است، کمی منتظر بمانید",
             "First connect takes a little while, please wait a moment."))
-        fun attempt(): Boolean {
+        // v1.30 (xbWd: "fetch took 309266ms"): ONE overall clock for
+        // the whole build — every attempt, the WG rung, the rekey.
+        val buildStart = SystemClock.elapsedRealtime()
+        val budgetHit = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun overBudget(): Boolean {
+            if (WarpBuildBudgetPure.expired(buildStart, SystemClock.elapsedRealtime())) budgetHit.set(true)
+            return budgetHit.get()
+        }
+        val stop = { cancelled || overBudget() }
+        // v1.30: a re-enrolment scheduled by the previous failed
+        // build (MasqueRekeyPure) runs first, inside the budget.
+        maybeRunPendingRekey(ctx)
+        fun attemptBody(): Boolean {
             val result = try {
                 WarpFree.runFetch(ctx,
                     onProgress = { fa, _ -> try { onStatus(fa) } catch (_: Exception) {} },
-                    isCancelled = { cancelled })
+                    isCancelled = stop)
             } catch (_: Exception) { null }
             return when (result) {
                 is WarpFree.FetchResult.Success -> true
-                is WarpFree.FetchResult.NeedWireGuard -> runWgRungHeadless(ctx, result.identity)
+                is WarpFree.FetchResult.NeedWireGuard -> if (stop()) false else runWgRungHeadless(ctx, result.identity)
                 // v1.19 (audit BUG-40): a concurrent-fetch failure
                 // is NOT final — another fetch is already running
                 // and may land a record. Poll briefly (up to ~10 s)
@@ -608,7 +668,7 @@ object SimpleConnect {
                         val deadline = System.currentTimeMillis() + 10_000L
                         var appeared = false
                         while (System.currentTimeMillis() < deadline) {
-                            if (cancelled) break
+                            if (stop()) break
                             try {
                                 if (WarpFree.loadAll(ctx).isNotEmpty()) { appeared = true; break }
                             } catch (_: Exception) {}
@@ -627,6 +687,33 @@ object SimpleConnect {
                 else -> false
             }
         }
+        // v1.30: the attempt runs on its own thread and the connect
+        // waits at most the remaining budget (+ a short unwind grace):
+        // a registration leg in flight (15 s, not interruptible) can
+        // no longer hold the connect past the cap. The fetch thread
+        // sees stop() == true and unwinds on its own.
+        fun attempt(): Boolean {
+            val waitMs = WarpBuildBudgetPure.remainingMs(buildStart, SystemClock.elapsedRealtime()) +
+                WarpBuildBudgetPure.UNWIND_GRACE_MS
+            val okRef = java.util.concurrent.atomic.AtomicBoolean(false)
+            val done = java.util.concurrent.CountDownLatch(1)
+            Thread({
+                try { okRef.set(attemptBody()) } catch (_: Throwable) {} finally { done.countDown() }
+            }, "warp-build").apply { isDaemon = true; start() }
+            val finished = try {
+                done.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) { false }
+            if (!finished) {
+                budgetHit.set(true)
+                try {
+                    AppLog.append(ctx, "warp",
+                        "مهلت ساخت وارپ (${WarpBuildBudgetPure.BUILD_BUDGET_MS / 1000} ثانیه) تمام شد — اتصال دیگر منتظر نمی‌ماند.",
+                        "WARP build budget (${WarpBuildBudgetPure.BUILD_BUDGET_MS / 1000} s) reached — the connect stops waiting.")
+                } catch (_: Exception) {}
+                return false
+            }
+            return okRef.get()
+        }
         val fetchStart = SystemClock.elapsedRealtime()
         var ok = attempt()
         if (!ok && !cancelled) {
@@ -634,8 +721,11 @@ object SimpleConnect {
             val enrolled = try { WarpIdentity.load(ctx, "main") != null } catch (_: Exception) { false }
             val records = try { WarpFree.loadAll(ctx).size } catch (_: Exception) { 0 }
             val why = "identity enrolled=$enrolled, records=$records, fetch took ${fetchMs}ms" +
+                (if (budgetHit.get()) ", budget reached" else "") +
+                ", connect-ip 400=${ConnectIpStats.count400} on ${ConnectIpStats.distinct400()} gateway(s), 200=${ConnectIpStats.count200}" +
                 (WarpIdentity.lastRegisterError?.let { ", lastRegisterError=$it" } ?: "")
-            if (WarpFetchRetryPure.diedAfterEnrollment(enrolled, records, fetchMs)) {
+            if (WarpFetchRetryPure.diedAfterEnrollment(enrolled, records, fetchMs) &&
+                WarpBuildBudgetPure.mayRetry(buildStart, SystemClock.elapsedRealtime())) {
                 try {
                     AppLog.append(ctx, "warp",
                         "دریافت وارپ بعد از ثبت ناموفق بود ($why) — یک بار دیگر تلاش می‌شود.",
@@ -656,9 +746,66 @@ object SimpleConnect {
                         "WARP fetch failed ($why).")
                 } catch (_: Exception) {}
             }
+            if (!ok) scheduleRekeyIfWarranted(ctx)
         }
-        if (ok) loadWarpIdentities(ctx)
+        if (ok) {
+            loadWarpIdentities(ctx)
+        } else if (!cancelled) {
+            // v1.30: honest, bounded failure with a clear Persian line
+            // (status + toast via PsiphonConnect.lastFailureUserText).
+            warpBuildFailedThisTap = true
+            val timedOut = budgetHit.get()
+            val fa = WarpBuildBudgetPure.failMessageFa(timedOut)
+            val en = WarpBuildBudgetPure.failMessageEn(timedOut)
+            lastWarpBuildFailureFa = fa
+            val shown = try { AppLanguage.v2rayT(ctx, fa, en) } catch (_: Exception) { fa }
+            try { PsiphonConnect.setFailureUserText(shown) } catch (_: Exception) {}
+            try { onStatus(shown) } catch (_: Exception) {}
+            try { AppLog.append(ctx, "simple", fa, en) } catch (_: Exception) {}
+        }
         return ok
+    }
+
+    /** v1.30: after a failed build, schedule ONE MASQUE key
+     *  re-enrolment for the next build when the fetch's connect-ip
+     *  answers fit MasqueRekeyPure (≥ 6 distinct gateways said 400,
+     *  not one 200, at most once per day). */
+    private fun scheduleRekeyIfWarranted(ctx: Context) {
+        try {
+            val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val lastAt = p.getLong(PREF_REKEY_AT, 0L)
+            val d400 = ConnectIpStats.distinct400()
+            val n200 = ConnectIpStats.count200
+            if (MasqueRekeyPure.shouldRekey(d400, n200, lastAt, System.currentTimeMillis())) {
+                p.edit().putBoolean(PREF_REKEY_PENDING, true).apply()
+                AppLog.append(ctx, "warp",
+                    "کلید MASQUE روی $d400 دروازه ۴۰۰ گرفت و هیچ ۲۰۰ نداشت — ساخت بعدی کلید MASQUE را تازه ثبت می‌کند.",
+                    "MASQUE key got 400 on $d400 gateways and no 200 — the next build re-enrols the MASQUE key.")
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** v1.30: the scheduled in-place MASQUE re-enrolment (same
+     *  device, new P-256 key — WarpIdentity.enrollMasque; never a
+     *  second account; the old key is kept when the PATCH fails).
+     *  The aether TOML is rewritten from the renewed identity. */
+    private fun maybeRunPendingRekey(ctx: Context) {
+        try {
+            val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!p.getBoolean(PREF_REKEY_PENDING, false)) return
+            p.edit().putBoolean(PREF_REKEY_PENDING, false)
+                .putLong(PREF_REKEY_AT, System.currentTimeMillis()).apply()
+            val existing = WarpIdentity.load(ctx, "main") ?: return
+            val ip = try { AetherBridge.enrollIp } catch (_: Exception) { null }
+            val sni = try { AetherBridge.enrollSni } catch (_: Exception) { WarpReg.REG_HOST }
+            AppLog.append(ctx, "warp",
+                "ثبت دوبارهٔ کلید MASQUE (همان دستگاه) به خاطر ۴۰۰های پیاپی…",
+                "Re-enrolling the MASQUE key (same device) after repeated 400s…")
+            val renewed = WarpIdentity.enrollMasque(ctx, "main", existing, null, ip, sni)
+            if (renewed != null) {
+                try { AetherBridge.ensureIdentityFile(ctx) } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {}
     }
 
     /** The wireguard-udp rung, headless (WireGuardActivity's
@@ -2600,6 +2747,34 @@ object SimpleConnect {
      *  gateway (the PfbW lesson — see PsiphonConnect.raiseWarpLeg
      *  and WarpFree.nextRankedGateway); a failed gateway is never
      *  retried blindly inside the race. */
+    /** v1.30: the auto connect's Psiphon-only branch, used when the
+     *  (bounded) WARP build failed. Psiphon CDN fronting — the stored
+     *  provider, «خودکار» = the v1.27 tier ladder — with no WARP leg,
+     *  so nothing here waits on WARP. Worker thread only. */
+    private fun connectAutoPsiphonWithoutWarp(ctx: Context, onStatus: (String) -> Unit): AutoResult {
+        try {
+            AppLog.append(ctx, "simple",
+                "خودکار: وارپ ساخته نشد — اتصال سایفون با CDN فرانتینگ (بدون وارپ)…",
+                "Auto: WARP was not built — connecting Psiphon over CDN fronting (no WARP)…")
+        } catch (_: Exception) {}
+        try {
+            onStatus(AppLanguage.v2rayT(ctx,
+                "وارپ ساخته نشد — اتصال با سایفون…",
+                "WARP not built — connecting with Psiphon…"))
+        } catch (_: Exception) {}
+        if (cancelled) return AutoResult.Failed
+        val ok = try {
+            connectSingle(ctx, Engine.PSIPHON, onStatus, PsiphonWarpGatePure.fallbackPsiphonMethod())
+        } catch (_: Exception) { false }
+        if (cancelled) {
+            try { disconnect(ctx) } catch (_: Exception) {}
+            return AutoResult.Failed
+        }
+        if (!ok) return AutoResult.Failed
+        val ping = try { QuickConnect.lastPingMs(ctx) } catch (_: Exception) { -1L }
+        return AutoResult.Connected(Engine.PSIPHON, ping)
+    }
+
     fun connectAuto(ctx: Context, onStatus: (String) -> Unit): AutoResult {
         // NOTE: no clearCancel() here — the starter clears the
         // flag synchronously before spawning this worker (see
@@ -2653,14 +2828,11 @@ object SimpleConnect {
                         "لغو شد (حین ساخت وارپ).",
                         "Cancelled while building WARP.")
                 } catch (_: Exception) {}
-            } else {
-                try {
-                    AppLog.append(ctx, "simple",
-                        "ناموفق بود، دوباره تلاش کنید.",
-                        "Failed, please try again.")
-                } catch (_: Exception) {}
+                return AutoResult.Failed
             }
-            return AutoResult.Failed
+            // v1.30: WARP could not be built (bounded) — auto goes on
+            // with Psiphon over CDN (no WARP leg) instead of failing.
+            return connectAutoPsiphonWithoutWarp(ctx, onStatus)
         }
         // v1.15 (nSzd log): WARP is probed FIRST now. The last
         // probe's session is the live one at adoption, so the

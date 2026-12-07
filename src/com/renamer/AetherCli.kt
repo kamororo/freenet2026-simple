@@ -867,6 +867,8 @@ object AetherCli {
                         noteOutput(line)
                         try { onOutput?.invoke(line) } catch (_: Exception) {}
                         if (isConnectIp400(line)) sawConnectIp400 = true
+                        // v1.30: connect-ip answer counters (MasqueRekeyPure).
+                        try { ConnectIpStats.onLine(line) } catch (_: Exception) {}
                         if (isTlsCertUnknown(line)) sawTlsCertUnknown = true
                         if (isKnownGoodRetry(line)) knownGoodRetryCount++
                         parseSelectedGateway(line)?.let {

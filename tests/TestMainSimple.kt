@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"30\""))
-        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.29\""))
+        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"31\""))
+        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.30\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1682,7 +1682,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.29 / code 30 (UPDATED for v1.29)",
-            buildSh.contains("v1.29, code 30"))
+            buildSh.contains("v1.30, code 31"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2198,7 +2198,7 @@ object TestMainSimple {
             psiphonSvc.contains("addDisallowedApplication(packageName)"))
         check("v1.11 connect: pre-resolve runs right after the entries check, before the WARP leg",
             psiphonConnect.contains("PsiphonAutoScanner.preResolveFrontingHosts(ctx, log)") &&
-                psiphonConnect.indexOf("PsiphonAutoScanner.preResolveFrontingHosts(ctx, log)") < psiphonConnect.indexOf("raiseWarpLeg(ctx, log, startedAt, budgetMs)"))
+                psiphonConnect.indexOf("PsiphonAutoScanner.preResolveFrontingHosts(ctx, log)") < psiphonConnect.indexOf("raiseWarpLeg(ctx, log, startedAt, budgetMs, methodOverride)")) /* UPDATED for v1.30: + methodOverride */
         check("v1.11 connect: cancel stops the service (3bFt run-1 leak)",
             psiphonConnect.substringAfter("Psiphon: cancelled").substringBefore("fun raiseWarpLeg").contains("stop(ctx)"))
         // v1.19 (the wedge): the timeout stops the service FOR
@@ -2737,6 +2737,12 @@ object TestMainSimple {
         // refresh, full exit list in every Psiphon mode + fail-fast
         // region miss, scanner only without any VPN, 1.29/30).
         TestV129Model.main(arrayOf())
+
+        // ---------- v1.30 suite ----------
+        // TestV130Model (Psiphon-only modes never wait on WARP, bounded
+        // WARP build + Persian failure line, auto continues on Psiphon
+        // after a failed WARP build, MASQUE rekey policy, 1.30/31).
+        TestV130Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)
