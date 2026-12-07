@@ -222,6 +222,11 @@ object WarpIdentity {
     @Volatile var lastRegisterError: String? = null
         private set
 
+    /** v1.31: a new fetch starts with no stale error (XMBh's
+     *  "lastRegisterError=direct POST … Read timed out" was the
+     *  launch-time AutoPrep leg, not the fetch's own). */
+    fun clearLastRegisterError() { lastRegisterError = null }
+
     /** 1.60 — ONE registration per tag, ever, no
      *  matter how many threads ask at once. The 1.59
      *  device failure: the fetch registered account
@@ -531,61 +536,85 @@ object WarpIdentity {
         token: String?,
         cleanIp: String?,
         proxy: Proxy?,
-        timeoutMs: Int = 15000,
+        timeoutMs: Int = WarpRegFastPure.LEG_TIMEOUT_MS,
         cleanIpSni: String = WarpReg.REG_HOST
     ): Pair<Int, String?> {
+        // v1.31 (XMBh): legs run in WarpRegFastPure.legOrder — the
+        // clean IP (verified SNI) FIRST, the same IP with the devices
+        // SNI next, the hostname (direct) LAST — each under a hard
+        // wall-clock cap (WarpRegFastPure.LEG_TIMEOUT_MS, 8 s). v1.30
+        // ran the direct leg second with 15 s socket timeouts, and
+        // HttpsURLConnection walked every resolved address: one direct
+        // POST took 60 s (12:10:27.40 → 12:11:27.94 "Read timed out")
+        // while the clean IP answered 200 in 1.4 s. A caller without a
+        // clean IP gets Asha's default (162.159.192.1), so no call is
+        // ever direct-only. Legs are sequential, never parallel: a
+        // parallel POST /reg could create two accounts.
         val fullPath = WarpReg.regPath(path)
         val errors = mutableListOf<String>()
-        if (!cleanIp.isNullOrBlank()) {
-            val sniNote = if (cleanIpSni != WarpReg.REG_HOST) " (SNI $cleanIpSni)" else ""
-            wlog(ctx, "تلاش ثبت‌نام: $method $fullPath از آی‌پی تمیز $cleanIp$sniNote…",
-                "Registration attempt: $method $fullPath via clean IP $cleanIp$sniNote…")
-            val viaIp = apiCallCleanIp(method, fullPath, body, token, cleanIp, timeoutMs, cleanIpSni)
-            if (viaIp.first != -1) {
-                if (viaIp.first !in 200..299) lastRegisterError =
-                    WarpReg.httpErrorWhy(viaIp.first, viaIp.second, "clean-IP $cleanIp $method $fullPath")
-                return viaIp
+        val ip = WarpRegFastPure.effectiveCleanIp(cleanIp)
+        val legs = WarpRegFastPure.legOrder(cleanIpSni == WarpReg.REG_HOST, proxy != null)
+        var last: Pair<Int, String?> = -1 to null
+        for (leg in legs) {
+            val r: Pair<Int, String?> = when (leg) {
+                WarpRegFastPure.LEG_CLEAN -> {
+                    val sniNote = if (cleanIpSni != WarpReg.REG_HOST) " (SNI $cleanIpSni)" else ""
+                    wlog(ctx, "تلاش ثبت‌نام: $method $fullPath از آی‌پی تمیز $ip$sniNote…",
+                        "Registration attempt: $method $fullPath via clean IP $ip$sniNote…")
+                    capped(timeoutMs) { apiCallCleanIp(method, fullPath, body, token, ip, timeoutMs, cleanIpSni) }
+                }
+                WarpRegFastPure.LEG_CLEAN_ALT_SNI -> {
+                    wlog(ctx, "تلاش ثبت‌نام: $method $fullPath از آی‌پی تمیز $ip (SNI ${WarpReg.DEVICES_HOST})…",
+                        "Registration attempt: $method $fullPath via clean IP $ip (SNI ${WarpReg.DEVICES_HOST})…")
+                    capped(timeoutMs) { apiCallCleanIp(method, fullPath, body, token, ip, timeoutMs, WarpReg.DEVICES_HOST) }
+                }
+                WarpRegFastPure.LEG_DIRECT -> {
+                    wlog(ctx, "تلاش ثبت‌نام: $method $fullPath مستقیم…",
+                        "Registration attempt: $method $fullPath direct…")
+                    capped(timeoutMs) { apiCall("$REG_URL$path", method, body, token, null, timeoutMs) }
+                }
+                else -> {
+                    wlog(ctx, "تلاش ثبت‌نام: $method $fullPath از تونل…",
+                        "Registration attempt: $method $fullPath via tunnel…")
+                    capped(timeoutMs) { apiCall("$REG_URL$path", method, body, token, proxy, timeoutMs) }
+                }
             }
-            errors += WarpReg.legError("clean-IP $cleanIp", "$method $fullPath", viaIp.second)
-        }
-        wlog(ctx, "تلاش ثبت‌نام: $method $fullPath مستقیم…",
-            "Registration attempt: $method $fullPath direct…")
-        val direct = apiCall("$REG_URL$path", method, body, token, null, timeoutMs)
-        if (direct.first != -1) {
-            if (direct.first !in 200..299) lastRegisterError =
-                WarpReg.httpErrorWhy(direct.first, direct.second, "direct $method $fullPath")
-            return direct
-        }
-        errors += WarpReg.legError("direct", "$method $fullPath", direct.second)
-        // 1.54 — the alternate-SNI leg: same clean IP,
-        // SNI+Host api.devices.cloudflare.com. Only when
-        // leg 1 used the primary SNI (otherwise leg 1
-        // already WAS this shape) and only on transport
-        // failure — never after an HTTP answer.
-        if (!cleanIp.isNullOrBlank() && cleanIpSni == WarpReg.REG_HOST) {
-            wlog(ctx, "تلاش ثبت‌نام: $method $fullPath از آی‌پی تمیز $cleanIp (SNI ${WarpReg.DEVICES_HOST})…",
-                "Registration attempt: $method $fullPath via clean IP $cleanIp (SNI ${WarpReg.DEVICES_HOST})…")
-            val viaDev = apiCallCleanIp(method, fullPath, body, token, cleanIp, timeoutMs, WarpReg.DEVICES_HOST)
-            if (viaDev.first != -1) {
-                if (viaDev.first !in 200..299) lastRegisterError =
-                    WarpReg.httpErrorWhy(viaDev.first, viaDev.second, "clean-IP-devices $cleanIp $method $fullPath")
-                return viaDev
+            last = r
+            val legName = when (leg) {
+                WarpRegFastPure.LEG_CLEAN -> "clean-IP $ip"
+                WarpRegFastPure.LEG_CLEAN_ALT_SNI -> "clean-IP-devices $ip"
+                else -> leg
             }
-            errors += WarpReg.legError("clean-IP-devices $cleanIp", "$method $fullPath", viaDev.second)
-        }
-        if (proxy != null) {
-            wlog(ctx, "تلاش ثبت‌نام: $method $fullPath از تونل…",
-                "Registration attempt: $method $fullPath via tunnel…")
-            val via = apiCall("$REG_URL$path", method, body, token, proxy, timeoutMs)
-            if (via.first != -1) {
-                if (via.first !in 200..299) lastRegisterError =
-                    WarpReg.httpErrorWhy(via.first, via.second, "tunnel $method $fullPath")
-                return via
+            if (r.first != -1) {
+                // An HTTP answer IS an answer — never retried on
+                // another leg (1.53 rule), recorded when not 2xx.
+                if (r.first !in 200..299) lastRegisterError =
+                    WarpReg.httpErrorWhy(r.first, r.second, "$legName $method $fullPath")
+                return r
             }
-            errors += WarpReg.legError("tunnel", "$method $fullPath", via.second)
+            errors += WarpReg.legError(legName, "$method $fullPath", r.second)
         }
         lastRegisterError = errors.joinToString("; ")
-        return direct
+        return last
+    }
+
+    /** v1.31 — one registration leg under a hard wall clock. The leg
+     *  runs on a daemon thread; when it is not done in [ms] (+ 500 ms
+     *  grace) the caller moves on with (-1, "timed out after N s").
+     *  The stray leg ends by its own socket timeouts. */
+    private fun capped(ms: Int, leg: () -> Pair<Int, String?>): Pair<Int, String?> {
+        val task = java.util.concurrent.FutureTask<Pair<Int, String?>> {
+            try { leg() } catch (e: Exception) { -1 to (e.message ?: e.javaClass.simpleName) }
+        }
+        Thread(task, "warp-reg-leg").apply { isDaemon = true; start() }
+        return try {
+            task.get(ms.toLong() + 500L, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: java.util.concurrent.TimeoutException) {
+            task.cancel(true)
+            -1 to "timed out after ${ms / 1000} s"
+        } catch (e: Exception) {
+            -1 to (e.message ?: e.javaClass.simpleName)
+        }
     }
 
     private fun ByteArray.indexOfSequence(seq: ByteArray): Int {
@@ -691,7 +720,7 @@ object WarpIdentity {
             wlog(ctx, "VPN فعال است؛ ثبت‌نام وارپ را امتحان می‌کنم.",
                 "A VPN is on; trying WARP registration.")
         }
-        val (code, text) = apiCallRouted(ctx, "POST", "", body, null, cleanIp, proxyFor(socksPort), 15000, cleanIpSni)
+        val (code, text) = apiCallRouted(ctx, "POST", "", body, null, cleanIp, proxyFor(socksPort), WarpRegFastPure.LEG_TIMEOUT_MS, cleanIpSni)
         if (code !in 200..299 || text.isNullOrBlank()) {
             if (lastRegisterError == null) lastRegisterError =
                 if (code in 200..299) "پاسخ سرور خالی بود (کد $code)" else "کد $code"
@@ -728,9 +757,23 @@ object WarpIdentity {
             "[✓] WARP registration done (reply 200).")
         // Enable WARP on the account, then enrol the
         // MASQUE key. Both are PATCH /reg/{id}.
+        // v1.31: persist the device AT ONCE, right after the POST 200
+        // (before the two PATCHes): a cancelled / killed build keeps
+        // the account, and the next ensure only re-enrols the MASQUE
+        // key in place (ensure's renewal branch) — never a second
+        // account. The base is rewritten with the MASQUE key below.
+        val base0 = Identity(
+            deviceId = id, token = token,
+            wgPrivateKeyB64 = wgPriv, wgPeerPublicKeyB64 = peerPub,
+            wgPeerEndpointV4 = endpointV4, clientId = clientId,
+            ipv4 = ipv4, ipv6 = ipv6,
+            masquePrivateKeyB64 = "", masquePublicSpkiB64 = "",
+            masqueEnrolledAt = 0L, masqueExpiresAt = 0L
+        )
+        save(ctx, tag, base0)
         val enCode = apiCallRouted(ctx, "PATCH", "/$id",
             JSONObject().apply { put("warp_enabled", true) }.toString(),
-            token, cleanIp, null, 15000, cleanIpSni).first
+            token, cleanIp, null, WarpRegFastPure.LEG_TIMEOUT_MS, cleanIpSni).first
         if (enCode in 200..299) {
             wlog(ctx, "[✓] وارپ روی حساب فعال شد (۲۰۰).",
                 "[✓] WARP enabled on the account (200).")
@@ -771,14 +814,14 @@ object WarpIdentity {
         // 1.52: clean IP first (same routed call as
         // registration); the failure carries the real error.
         val (code, _) = if (!cleanIp.isNullOrBlank() || proxy == null) {
-            apiCallRouted(ctx, "PATCH", "/${id.deviceId}", body, id.token, cleanIp, proxy, 15000, cleanIpSni)
+            apiCallRouted(ctx, "PATCH", "/${id.deviceId}", body, id.token, cleanIp, proxy, WarpRegFastPure.LEG_TIMEOUT_MS, cleanIpSni)
         } else {
             // No clean IP and a tunnel is available: go
             // straight through the tunnel (no direct leg) —
             // but record the failure like every other leg
             // (1.52 called apiCall directly here and
             // lastRegisterError stayed null → "؟").
-            val r = apiCall("$REG_URL/${id.deviceId}", "PATCH", body, id.token, proxy)
+            val r = capped(WarpRegFastPure.LEG_TIMEOUT_MS) { apiCall("$REG_URL/${id.deviceId}", "PATCH", body, id.token, proxy, WarpRegFastPure.LEG_TIMEOUT_MS) }
             if (r.first == -1) lastRegisterError =
                 WarpReg.legError("tunnel", "PATCH ${WarpReg.regPath("/${id.deviceId}")}", r.second)
             else if (r.first !in 200..299) lastRegisterError =

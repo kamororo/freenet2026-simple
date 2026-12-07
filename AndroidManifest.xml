@@ -7,8 +7,8 @@
      downloaded APK through its own ApkProvider. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.renamer.simplevpn"
-    android:versionCode="31"
-    android:versionName="1.30">
+    android:versionCode="32"
+    android:versionName="1.31">
 
     <!-- v1.19 (audit BUG-26): package visibility — targetSdk 36
          hides other apps without a <queries> declaration. -->

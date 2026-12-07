@@ -495,7 +495,22 @@ object NetworkMonitor {
                                 val key = NetworkProfile.currentKey(appCtx)
                                 val prev = lastKey
                                 lastKey = key
-                                if (prev != null && prev != key) {
+                                // v1.31: no idle background WARP scan — only
+                                // while WARP is in use (a live WARP session,
+                                // a live Psiphon chain over the WARP leg) or
+                                // a WARP build is running.
+                                val warpInUse = try {
+                                    val live = SimpleConnect.liveEngine(appCtx)
+                                    live == SimpleConnect.Engine.WARP ||
+                                        (live == SimpleConnect.Engine.PSIPHON &&
+                                            PsiphonOptions.psiphonMethod(appCtx) == PsiphonMethodsPure.METHOD_DIRECT)
+                                } catch (_: Exception) { false }
+                                if (prev != null && prev != key &&
+                                    !WarpTriggerGatePure.networkChangeMaySweep(warpInUse, WarpFree.fetchActive)) {
+                                    AppLog.append(appCtx, "warp",
+                                        "شبکه عوض شد؛ وارپ در حال استفاده نیست — اسکن پس‌زمینه انجام نمی‌شود.",
+                                        "Network changed; WARP is not in use — no background scan (v1.31).")
+                                } else if (prev != null && prev != key) {
                                     AppLog.append(appCtx, "warp",
                                         "شبکه عوض شد: $prev ← $key؛ اسکن پس‌زمینه برای شبکهٔ جدید شروع شد.",
                                         "Network changed: ${LogLang.enSafe(prev, "network")} → ${LogLang.enSafe(key, "network")}; background scan started for the new network.")

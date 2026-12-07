@@ -264,10 +264,10 @@ object TestV125Model {
                 simple.contains("skipping the first-run scan"))
 
         // ---------- (5k). AutoPrep lanes + do-not-touch list ----------
-        check("(5k) the WARP lane ensures \"main\" AND \"gool\" (GOOL rung fallback) then loads the identities",
-            prep.contains("WarpIdentity.ensure(appCtx, \"main\", -1, cleanIp, WarpReg.REG_HOST)") &&
-                prep.contains("WarpIdentity.ensure(appCtx, \"gool\", -1, cleanIp, WarpReg.REG_HOST)") &&
-                prep.contains("SimpleConnect.loadWarpIdentities(appCtx)"))
+        check("(5k) UPDATED for v1.31: the WARP lane is GONE — prep never registers WARP (no ensure, no identity load)",
+            !prep.contains("WarpIdentity.ensure(") &&
+                !prep.contains("SimpleConnect.loadWarpIdentities(appCtx)") &&
+                prep.contains("if (!WarpTriggerGatePure.LAUNCH_BUILDS_WARP) latch.countDown()"))
         check("(5k) the Psiphon lane scans THEN verifies pairs (the scan alone never stamps preresolve)",
             prep.contains("PsiphonAutoScanner.scanAndFillSync(appCtx)") &&
                 // UPDATED for v1.27: named log + full 15 s budget,

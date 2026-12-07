@@ -314,6 +314,23 @@ object SimpleConnect {
         // never show under this one.
         warpBuildFailedThisTap = false
         try { PsiphonConnect.setFailureUserText("") } catch (_: Exception) {}
+        // v1.31 (XMBh): THE gate for every WARP build (registration,
+        // WARP scan, fetch) — set once per tap from the pick, read by
+        // ensureWarpExists. Only وارپ (plain / + exit), سایفون "direct"
+        // (= the WARP chain) and خودکار (its race probes WARP) may build;
+        // cdn (Akamai/Fastly/Bunny/edge/CDN-auto), conduit and
+        // Psiphon-auto never do. The tap is logged with its pick — the
+        // XMBh log could not tell which method the 12:10:31 tap used.
+        run {
+            val hm = try { homeMethod(ctx) } catch (_: Exception) { METHOD_AUTO }
+            val pm = try { PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { "" }
+            val ex = try { homeExit(ctx) } catch (_: Exception) { "" }
+            warpAllowedThisTap = WarpTriggerGatePure.tapMayBuildWarp(hm, pm)
+            try {
+                val line = WarpTriggerGatePure.tapLine(hm, pm, ex, warpAllowedThisTap)
+                AppLog.append(ctx, "simple", line, line)
+            } catch (_: Exception) {}
+        }
         if (isFirstRunSetupDone(ctx)) return connectByHomePlan(ctx, onStatus)
         // First tap after a fresh install: the plan decides.
         val plan = resolveHomePlan(homeMethod(ctx), homeExit(ctx))
@@ -613,6 +630,12 @@ object SimpleConnect {
      *  second ~2 min build. Main process only. */
     @Volatile var warpBuildFailedThisTap: Boolean = false
 
+    /** v1.31: may the CURRENT tap build WARP at all (registration,
+     *  WARP scan, fetch)? Set by connectHome from
+     *  WarpTriggerGatePure.tapMayBuildWarp; false outside a tap, so
+     *  nothing at launch or in the background can start a build. */
+    @Volatile var warpAllowedThisTap: Boolean = false
+
     /** v1.30: the last WARP-build failure line shown to the user. */
     @Volatile var lastWarpBuildFailureFa: String = ""
 
@@ -626,6 +649,15 @@ object SimpleConnect {
                 return true
             }
         } catch (_: Exception) {}
+        // v1.31: the central gate — no tap that allows WARP, no build.
+        if (!WarpTriggerGatePure.ensureMayBuild(warpAllowedThisTap)) {
+            try {
+                AppLog.append(ctx, "warp",
+                    "ساخت وارپ رد شد: روش این اتصال از وارپ استفاده نمی‌کند.",
+                    "WARP build refused: this connect's method does not use WARP (v1.31 gate).")
+            } catch (_: Exception) {}
+            return false
+        }
         // v1.30: one bounded build per tap.
         if (warpBuildFailedThisTap) {
             try {
@@ -642,8 +674,21 @@ object SimpleConnect {
         // the whole build — every attempt, the WG rung, the rekey.
         val buildStart = SystemClock.elapsedRealtime()
         val budgetHit = java.util.concurrent.atomic.AtomicBoolean(false)
+        // v1.31 (XMBh: enrolled 12:12:34.66, budget gone 12:12:34.67,
+        // 0 gateways tested): two phases — registration has its own
+        // short cap (WarpBuildPhasePure.REG_BUDGET_MS) and the gateway
+        // test gets its OWN 120 s from the moment the identity is ready
+        // (WarpFree.registrationDoneAtElapsed).
+        val regDoneAt = java.util.concurrent.atomic.AtomicLong(0L)
+        fun regDone(): Long {
+            if (regDoneAt.get() <= 0L) {
+                val t = WarpFree.registrationDoneAtElapsed
+                if (t >= buildStart) regDoneAt.compareAndSet(0L, t)
+            }
+            return regDoneAt.get()
+        }
         fun overBudget(): Boolean {
-            if (WarpBuildBudgetPure.expired(buildStart, SystemClock.elapsedRealtime())) budgetHit.set(true)
+            if (WarpBuildPhasePure.expired(buildStart, regDone(), SystemClock.elapsedRealtime())) budgetHit.set(true)
             return budgetHit.get()
         }
         val stop = { cancelled || overBudget() }
@@ -693,22 +738,35 @@ object SimpleConnect {
         // no longer hold the connect past the cap. The fetch thread
         // sees stop() == true and unwinds on its own.
         fun attempt(): Boolean {
-            val waitMs = WarpBuildBudgetPure.remainingMs(buildStart, SystemClock.elapsedRealtime()) +
-                WarpBuildBudgetPure.UNWIND_GRACE_MS
             val okRef = java.util.concurrent.atomic.AtomicBoolean(false)
             val done = java.util.concurrent.CountDownLatch(1)
             Thread({
                 try { okRef.set(attemptBody()) } catch (_: Throwable) {} finally { done.countDown() }
             }, "warp-build").apply { isDaemon = true; start() }
-            val finished = try {
-                done.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)
-            } catch (_: InterruptedException) { false }
+            // v1.31: wait in short slices and re-read the phase clock
+            // (the test budget starts only when registration is done);
+            // after the budget flag, a short unwind grace, then go on.
+            var finished = false
+            var graceEnd = 0L
+            while (true) {
+                finished = try {
+                    done.await(250L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) { false }
+                if (finished || cancelled) break
+                if (overBudget()) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (graceEnd == 0L) graceEnd = now + WarpBuildBudgetPure.UNWIND_GRACE_MS
+                    if (now >= graceEnd) break
+                }
+            }
             if (!finished) {
                 budgetHit.set(true)
+                val phase = if (regDone() <= 0L) "registration ${WarpBuildPhasePure.REG_BUDGET_MS / 1000} s"
+                    else "gateway test ${WarpBuildPhasePure.TEST_BUDGET_MS / 1000} s"
                 try {
                     AppLog.append(ctx, "warp",
-                        "مهلت ساخت وارپ (${WarpBuildBudgetPure.BUILD_BUDGET_MS / 1000} ثانیه) تمام شد — اتصال دیگر منتظر نمی‌ماند.",
-                        "WARP build budget (${WarpBuildBudgetPure.BUILD_BUDGET_MS / 1000} s) reached — the connect stops waiting.")
+                        "مهلت ساخت وارپ ($phase) تمام شد — اتصال دیگر منتظر نمی‌ماند.",
+                        "WARP build budget ($phase) reached — the connect stops waiting.")
                 } catch (_: Exception) {}
                 return false
             }
@@ -720,12 +778,13 @@ object SimpleConnect {
             val fetchMs = SystemClock.elapsedRealtime() - fetchStart
             val enrolled = try { WarpIdentity.load(ctx, "main") != null } catch (_: Exception) { false }
             val records = try { WarpFree.loadAll(ctx).size } catch (_: Exception) { 0 }
-            val why = "identity enrolled=$enrolled, records=$records, fetch took ${fetchMs}ms" +
+            val regMs = regDone().let { if (it > 0L) "${it - buildStart}ms" else "not finished" }
+            val why = "identity enrolled=$enrolled, records=$records, fetch took ${fetchMs}ms, registration $regMs" +
                 (if (budgetHit.get()) ", budget reached" else "") +
                 ", connect-ip 400=${ConnectIpStats.count400} on ${ConnectIpStats.distinct400()} gateway(s), 200=${ConnectIpStats.count200}" +
                 (WarpIdentity.lastRegisterError?.let { ", lastRegisterError=$it" } ?: "")
             if (WarpFetchRetryPure.diedAfterEnrollment(enrolled, records, fetchMs) &&
-                WarpBuildBudgetPure.mayRetry(buildStart, SystemClock.elapsedRealtime())) {
+                WarpBuildPhasePure.mayRetry(buildStart, regDone(), SystemClock.elapsedRealtime())) {
                 try {
                     AppLog.append(ctx, "warp",
                         "دریافت وارپ بعد از ثبت ناموفق بود ($why) — یک بار دیگر تلاش می‌شود.",
@@ -2582,7 +2641,16 @@ object SimpleConnect {
         // sweep check at every connect start — fire-and-forget
         // (sweepIfNeeded submits to its own executor and returns
         // at once), zero connect cost.
-        try { SharedScanner.sweepIfNeeded(ctx) } catch (_: Exception) {}
+        // v1.31: ONLY for a connect that uses WARP (the WARP engine,
+        // or Psiphon chained through the WARP leg = direct) — a cdn /
+        // conduit Psiphon connect never scans WARP gateways.
+        try {
+            val chainedSweep = engine == Engine.PSIPHON &&
+                PsiphonRunMethodPure.resolve(PsiphonOptions.psiphonMethod(ctx), psiphonMethodOverride) ==
+                    PsiphonMethodsPure.METHOD_DIRECT
+            if (WarpTriggerGatePure.connectMaySweepWarp(engine == Engine.WARP, chainedSweep) && warpAllowedThisTap)
+                SharedScanner.sweepIfNeeded(ctx)
+        } catch (_: Exception) {}
         // v1.9 LOGS: the mode is logged at every connect start, so
         // the log alone proves which mode ran (auto logs in
         // connectAuto; single-method logs here).
@@ -2783,8 +2851,8 @@ object SimpleConnect {
         if (isConnected(ctx)) return AutoResult.AlreadyConnected
         // v1.9 (fix H): the background WARP-build scanner gets a
         // sweep check at every connect start — fire-and-forget,
-        // zero connect cost.
-        try { SharedScanner.sweepIfNeeded(ctx) } catch (_: Exception) {}
+        // zero connect cost. v1.31: only on a tap that may use WARP.
+        try { if (warpAllowedThisTap) SharedScanner.sweepIfNeeded(ctx) } catch (_: Exception) {}
         // v1.9 LOGS: the mode is logged at every connect start.
         // v1.21: auto's FIRST attempt is direct, so it IS the
         // chain (chained=true with the WARP leg); the cdn

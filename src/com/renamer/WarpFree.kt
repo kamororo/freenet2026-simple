@@ -1401,6 +1401,12 @@ object WarpFree {
      *  identity or steal the CLI while this is true).
      *  Set for the whole runFetch, cleared in finally. */
     @Volatile var fetchActive = false
+
+    /** v1.31 — SystemClock.elapsedRealtime() at which the MAIN
+     *  identity was ready in the current (non-reviver) fetch; 0 while
+     *  registration is still running. ensureWarpExists starts the
+     *  gateway test's own budget from it (WarpBuildPhasePure). */
+    @Volatile var registrationDoneAtElapsed: Long = 0L
         private set
 
     /** S-M3 (2.22) — one fetch at a time: runFetch drives
@@ -2311,6 +2317,10 @@ object WarpFree {
         identity = WarpIdentity.load(ctx, tag)
         goolIdentity = WarpIdentity.load(ctx, goolTag)
         if (privateDelivery) reviverGoolIdentity = goolIdentity
+        // v1.31: a fresh fetch — registration not done yet, and the
+        // sticky error from an earlier fetch never leaks into this one.
+        if (!privateDelivery) registrationDoneAtElapsed = 0L
+        WarpIdentity.clearLastRegisterError()
         val socksPort = try {
             if (VpnClientService.isRunning) VpnClientService.sessionSocksPort else -1
         } catch (_: Exception) { -1 }
@@ -2350,7 +2360,9 @@ object WarpFree {
         // plainly here.
         var enrollIp = loadCleanList(ctx).firstOrNull() ?: "162.159.192.1"
         var enrollSni = WarpReg.REG_HOST
-        if (identity == null) {
+        // v1.31: an identity saved right after its POST (v1.31 early
+        // persist) without a MASQUE key also needs the verified IP/SNI.
+        if (identity?.masqueKeyValid() != true) {
             onProgress("در حال بررسی آی‌پی ثبت‌نام…", "Verifying the registration IP…")
             onProgressPct?.invoke(FetchProgress.percent("register", 0f))
             val verified = verifyEnrollIpRegShaped(ctx, isCancelled, deadlineMs,
@@ -2389,6 +2401,22 @@ object WarpFree {
             wlog(ctx, "VPN فعال است؛ ثبت‌نام وارپ از آی‌پی تمیز را امتحان می‌کنم.",
                 "A VPN is on; trying WARP registration from a clean IP.")
         }
+        // v1.31 (XMBh): the GOOL identity registers IN PARALLEL with the
+        // main one, on its own thread, via the same verified clean IP
+        // — v1.30 ran it serially after main (and AutoPrep's direct-only
+        // gool ensure held the gool lock 62 s: 12:11:27.95 → 12:12:29.98).
+        // GOOL genuinely needs its own device: it is the INNER identity
+        // of WARP-in-WARP (aether-masque-gool.toml, lib.rs
+        // gool_identity_path), so it cannot reuse the main one. Each
+        // tag is single-flight (RegistrationGuard) — never two
+        // registrations of the same tag.
+        val goolEnrollIp = enrollIp
+        val goolEnrollSni = enrollSni
+        val goolRef = java.util.concurrent.atomic.AtomicReference<WarpIdentity.Identity?>(null)
+        val goolTask = java.util.concurrent.FutureTask<Unit> {
+            try { goolRef.set(WarpIdentity.ensure(ctx, goolTag, socksPort, goolEnrollIp, goolEnrollSni)) } catch (_: Exception) {}
+        }
+        Thread(goolTask, "warp-reg-gool").apply { isDaemon = true; start() }
         val idn = WarpIdentity.ensure(ctx, tag, socksPort, enrollIp, enrollSni)
         if (idn == null) {
             // 1.53: the screen message is the SAME why the
@@ -2399,6 +2427,9 @@ object WarpFree {
             return FetchResult.Failed(fa, en)
         }
         identity = idn
+        // v1.31: the main identity is ready — the gateway test's own
+        // budget starts now (ensureWarpExists reads this stamp).
+        if (!privateDelivery) registrationDoneAtElapsed = android.os.SystemClock.elapsedRealtime()
         // 1.60 — registration done: the bar leaves the
         // registration slice (a returning fetch with a
         // stored identity reports the same 15% here —
@@ -2421,7 +2452,9 @@ object WarpFree {
         // own late registration). Never before the main
         // ensure above (gool needs the verified enroll IP).
         try {
-            val gidn0 = WarpIdentity.ensure(ctx, goolTag, socksPort, enrollIp, enrollSni)
+            // v1.31: started in parallel above; wait a bounded time.
+            try { goolTask.get(WarpRegFastPure.GOOL_JOIN_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+            val gidn0 = goolRef.get()
             if (gidn0 != null) {
                 goolIdentity = gidn0
                 if (privateDelivery) reviverGoolIdentity = gidn0

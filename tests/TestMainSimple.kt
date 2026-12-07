@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"31\""))
-        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.30\""))
+        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"32\""))
+        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.31\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1682,7 +1682,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.29 / code 30 (UPDATED for v1.29)",
-            buildSh.contains("v1.30, code 31"))
+            buildSh.contains("v1.31, code 32"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2544,9 +2544,9 @@ object TestMainSimple {
         check("v1.12 leaf hash: SHA256 of the DER bytes (empty input is the known empty hash)",
             WarpRepairPure.leafCertSha256Hex(ByteArray(0)) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
         val warpFreeSrc = read("src/com/renamer/WarpFree.kt")
-        check("v1.12 gool ensure: up front right after the main identity (before the fast path)",
-            warpFreeSrc.indexOf("WarpIdentity.ensure(ctx, goolTag, socksPort, enrollIp, enrollSni)") > warpFreeSrc.indexOf("identity = idn") &&
-                warpFreeSrc.indexOf("WarpIdentity.ensure(ctx, goolTag, socksPort, enrollIp, enrollSni)") < warpFreeSrc.indexOf("FAST PATH"))
+        check("v1.12 gool ensure: up front (UPDATED for v1.31: started IN PARALLEL with the main ensure, joined before the fast path)",
+            warpFreeSrc.indexOf("WarpIdentity.ensure(ctx, goolTag, socksPort, goolEnrollIp, goolEnrollSni)") in 1 until warpFreeSrc.indexOf("val idn = WarpIdentity.ensure(ctx, tag, socksPort, enrollIp, enrollSni)") &&
+                warpFreeSrc.indexOf("goolTask.get(WarpRegFastPure.GOOL_JOIN_MS") in warpFreeSrc.indexOf("identity = idn") until warpFreeSrc.indexOf("FAST PATH"))
         check("v1.12 sweep wiring: probeAetherSequential passes the sweep rank",
             warpFreeSrc.contains("sweepRank = SharedScanner.cachedResponders(ctx, NetworkProfile.currentKey(ctx))"))
         check("v1.12 H3 wiring: the probe wait comes from WarpRepairPure, not the 8s AetherCli constant",
@@ -2743,6 +2743,13 @@ object TestMainSimple {
         // WARP build + Persian failure line, auto continues on Psiphon
         // after a failed WARP build, MASQUE rekey policy, 1.30/31).
         TestV130Model.main(arrayOf())
+
+        // ---------- v1.31 suite ----------
+        // TestV131Model (WARP built only on a tap whose method uses
+        // WARP — nothing at launch/background; fast clean-IP-first
+        // registration with 8 s legs; parallel GOOL; early persist;
+        // two-phase build clock; 1.31/32).
+        TestV131Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

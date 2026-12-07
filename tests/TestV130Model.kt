@@ -97,9 +97,9 @@ object TestV130Model {
             WarpBuildBudgetPure.failMessageEn(true).contains("2 minutes") && WarpBuildBudgetPure.failMessageEn(false).contains("Psiphon"))
         val ensure = simple.substringAfter("fun ensureWarpExists(ctx: Context, onStatus: (String) -> Unit): Boolean {")
             .substringBefore("private fun scheduleRekeyIfWarranted")
-        check("(2) ensureWarpExists: fetch runs on its own thread, waited at most remaining budget + grace",
-            ensure.contains("WarpBuildBudgetPure.remainingMs(buildStart, SystemClock.elapsedRealtime()) +\n                WarpBuildBudgetPure.UNWIND_GRACE_MS") &&
-                ensure.contains("done.await(waitMs, java.util.concurrent.TimeUnit.MILLISECONDS)") &&
+        check("(2) ensureWarpExists: fetch runs on its own thread, waited at most the (v1.31: phase) budget + grace (UPDATED for v1.31)",
+            ensure.contains("if (graceEnd == 0L) graceEnd = now + WarpBuildBudgetPure.UNWIND_GRACE_MS") &&
+                ensure.contains("done.await(250L, java.util.concurrent.TimeUnit.MILLISECONDS)") &&
                 ensure.contains("\"warp-build\""))
         check("(2) ensureWarpExists: the fetch's isCancelled includes the budget",
             ensure.contains("val stop = { cancelled || overBudget() }") && ensure.contains("isCancelled = stop)"))
@@ -109,8 +109,8 @@ object TestV130Model {
                 ensure.contains("onStatus(shown)"))
         check("(2) ensureWarpExists: never rebuilds in a tap that already failed",
             ensure.contains("if (warpBuildFailedThisTap) {") && ensure.contains("WARP build already failed in this tap — not rebuilding."))
-        check("(2) retry gate keeps the v1.17 fingerprint AND the budget",
-            ensure.contains("WarpFetchRetryPure.diedAfterEnrollment(enrolled, records, fetchMs) &&\n                WarpBuildBudgetPure.mayRetry(buildStart, SystemClock.elapsedRealtime())"))
+        check("(2) retry gate keeps the v1.17 fingerprint AND the (v1.31: phase) budget (UPDATED for v1.31)",
+            ensure.contains("WarpFetchRetryPure.diedAfterEnrollment(enrolled, records, fetchMs) &&\n                WarpBuildPhasePure.mayRetry(buildStart, regDone(), SystemClock.elapsedRealtime())"))
         check("(2) failure log carries the connect-ip 400/200 evidence",
             ensure.contains("connect-ip 400=\${ConnectIpStats.count400} on \${ConnectIpStats.distinct400()} gateway(s), 200=\${ConnectIpStats.count200}"))
         check("(2) home UI shows lastFailureUserText on a failed connect (unchanged path)",
@@ -167,10 +167,10 @@ object TestV130Model {
             warpFree.contains("val testDeadlineMs = System.currentTimeMillis() + 240_000L"))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.30 / 31", manifest.contains("android:versionCode=\"31\"") && manifest.contains("android:versionName=\"1.30\""))
-        check("(v) About fallback 1.30", home.contains("?: \"1.30\"") && home.contains("} catch (_: Exception) { \"1.30\" }"))
-        check("(v) build.sh 1.30 header + paths",
-            buildSh.contains("v1.30, code 31") && buildSh.contains("VER=1.30") && buildSh.contains("/workspace/work/freenet-130/out"))
+        check("(v) manifest 1.31 / 32 (UPDATED for v1.31)", manifest.contains("android:versionCode=\"32\"") && manifest.contains("android:versionName=\"1.31\""))
+        check("(v) About fallback 1.31 (UPDATED for v1.31)", home.contains("?: \"1.31\"") && home.contains("} catch (_: Exception) { \"1.31\" }"))
+        check("(v) build.sh 1.31 header + paths (UPDATED for v1.31)",
+            buildSh.contains("v1.31, code 32") && buildSh.contains("VER=1.31") && buildSh.contains("/workspace/work/freenet-131/out"))
 
         println("== TestV130Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

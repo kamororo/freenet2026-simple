@@ -522,7 +522,10 @@ object SharedScanner {
         // gate (evaluated inside the spawn lock); the checks
         // stay as the cheap early-out.
         if (AetherBridge.isSessionStartInFlight()) return null
-        if (WarpIdentity.load(ctx, "main") == null) return null
+        // v1.31: an identity saved right after its POST (early
+        // persist, no MASQUE key yet) is still "no identity" here —
+        // the sweep never enrols; the fetch owns it.
+        if (WarpIdentity.load(ctx, "main")?.masquePrivateKeyB64.isNullOrBlank()) return null
         return try {
             if (!AetherBridge.ensureIdentityFile(ctx)) return null
             val enroll = NetworkProfile.warpCleanList(ctx, networkKey).firstOrNull()

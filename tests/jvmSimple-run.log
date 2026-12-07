@@ -574,7 +574,7 @@ PASS: v1.12 cert pin: pin when the scan TLS failed and a leaf hash was captured
 PASS: v1.12 cert pin: no pin when the capture failed
 PASS: v1.12 cert pin: malformed hash is not a pin
 PASS: v1.12 leaf hash: SHA256 of the DER bytes (empty input is the known empty hash)
-PASS: v1.12 gool ensure: up front right after the main identity (before the fast path)
+PASS: v1.12 gool ensure: up front (UPDATED for v1.31: started IN PARALLEL with the main ensure, joined before the fast path)
 PASS: v1.12 sweep wiring: probeAetherSequential passes the sweep rank
 PASS: v1.12 H3 wiring: the probe wait comes from WarpRepairPure, not the 8s AetherCli constant
 PASS: v1.12 gool wiring: the rung dials the outer gateway's peer
@@ -1067,7 +1067,7 @@ PASS: (b) currentState: disconnecting wins, then busy = CONNECTING, then a live 
 PASS: (b) refreshState repaints the button from the live engine (green reads reality, not a stored row)
 PASS: (b) the 2 s box tick repaints a dead tunnel at once (no stale green)
 PASS: (c) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (c) build.sh comment stamps v1.30, code 31
+PASS: (UPDATED for v1.29) (c) build.sh comment stamps v1.31, code 32
 PASS: (c) About fallback is "1.29" (UPDATED for v1.29) (the package version is the source; the fallback only matters if PackageManager fails)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (d) a tap while disconnecting is still ignored entirely
@@ -1130,7 +1130,7 @@ PASS: (c) a failed connect shows the provider reason (status line + toast), not 
 PASS: (c) the generic «ناموفق بود» line is still the fallback when there is no specific reason
 PASS: (d) the settings provider picker offers Bunny and stores the tap via setCdnProvider
 PASS: (e) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (e) build.sh comment stamps v1.30, code 31
+PASS: (UPDATED for v1.29) (e) build.sh comment stamps v1.31, code 32
 PASS: (e) About fallback is "1.29" (UPDATED for v1.29)
 PASS: (f) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (f) the v1.20 judge is untouched (measurement-only: green at traffic-verified, no kill)
@@ -1179,7 +1179,7 @@ PASS: (g) the switch dials the same path as the connect (per-method upstream + p
 PASS: (g) the service start line names the real path (chained vs direct dial)
 == TestV121Model: 41 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.30, code 31
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.31, code 32
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1249,7 +1249,7 @@ PASS: (9) the connect fail-fast refreshes the list ONCE for a specific provider 
 PASS: (9) the refreshed file is the one the service reads (same name, cache keyed by its size)
 == TestV122Model: 60 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.30, code 31
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.31, code 32
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1301,7 +1301,7 @@ PASS: (7) a failed CDN dial NEVER silently re-chains (the failure text + the per
 PASS: (7) direct / conduit use the same single-start path (no loop, no target) — the dialEntries for non-cdn are the filtered list as-is
 == TestV123Model: 41 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.30, code 31
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.31, code 32
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1339,7 +1339,7 @@ PASS: (7) verifyDialPairs has NO scanning early-return any more: it always verif
 PASS: (7) runScan / runProviderScan show a VISIBLE status when a scan is already running (never silent) and chain quick -> full
 == TestV124Model: 27 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.30, code 31
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.31, code 32
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1392,7 +1392,7 @@ PASS: (5h) "failed to connect to <id>" counts the mapped IP toward demotion (no 
 PASS: (5i) the read-path filter lives in the scanner (filterDemotedPairs) and the dial filters where pairs ENTER it (connect skip + fallback re-read + switch + the (ii) coverage check)
 PASS: (5i) preresolvedForDial stays EXACTLY as v1.23 pinned it (the old V122 pin guards the pair-only gate verbatim)
 PASS: (5j) runFirstRunConnect skips its scan when prep already left the pairs FRESH (uses the cache, never re-scans)
-PASS: (5k) the WARP lane ensures "main" AND "gool" (GOOL rung fallback) then loads the identities
+PASS: (5k) UPDATED for v1.31: the WARP lane is GONE — prep never registers WARP (no ensure, no identity load)
 PASS: (5k) the Psiphon lane scans THEN verifies pairs (the scan alone never stamps preresolve)
 PASS: (5k) prep NEVER runs the full fetch, NEVER sets first_run_setup_done, NEVER stops a warm session
 PASS: (5k) prep is single-flight + session-once (never shown again in the same session once dismissed)
@@ -1465,7 +1465,7 @@ PASS: (4) last-good encode/parse round-trip; junk -> null
 PASS: (4) only a real preresolved IPv4 is recorded as a winner
 PASS: (4) early stop: every wanted SNI has N verified
 PASS: (4) known-fast candidates are verified first
-PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 16 ms
+PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 209 ms
 PASS: (4) wiring: the dial files rankedPairs; verify is 8 s + early stop; latencies recorded at every pair write; last-good cached from status part 7
 PASS: (5) every cdn pick has its own isolated datastore (auto -> cdn_auto), all distinct
 PASS: (5) direct / conduit keep the shared datastore
@@ -1637,11 +1637,11 @@ PASS: (2) remainingMs never negative
 PASS: (2) the died-after-enrollment retry runs only with ≥ 30 s left
 PASS: (2) Persian failure line names the 2-minute cap and points to Psiphon
 PASS: (2) English twin exists for both
-PASS: (2) ensureWarpExists: fetch runs on its own thread, waited at most remaining budget + grace
+PASS: (2) ensureWarpExists: fetch runs on its own thread, waited at most the (v1.31: phase) budget + grace (UPDATED for v1.31)
 PASS: (2) ensureWarpExists: the fetch's isCancelled includes the budget
 PASS: (2) ensureWarpExists: failure sets the per-tap flag + lastFailureUserText + status
 PASS: (2) ensureWarpExists: never rebuilds in a tap that already failed
-PASS: (2) retry gate keeps the v1.17 fingerprint AND the budget
+PASS: (2) retry gate keeps the v1.17 fingerprint AND the (v1.31: phase) budget (UPDATED for v1.31)
 PASS: (2) failure log carries the connect-ip 400/200 evidence
 PASS: (2) home UI shows lastFailureUserText on a failed connect (unchanged path)
 PASS: (3) auto continues without WARP unless cancelled
@@ -1658,8 +1658,69 @@ PASS: (4) AetherCli feeds every output line to ConnectIpStats
 PASS: (4) WarpFree resets the stats at fetch start and the Xray lane reports its 400s per gateway
 PASS: (4) rekey is the in-place PATCH (enrollMasque, same device), scheduled for the NEXT build
 PASS: (5) fetch's own clocks unchanged (240 s test phase) — the cap lives in the connect
-PASS: (v) manifest 1.30 / 31
-PASS: (v) About fallback 1.30
-PASS: (v) build.sh 1.30 header + paths
+PASS: (v) manifest 1.31 / 32 (UPDATED for v1.31)
+PASS: (v) About fallback 1.31 (UPDATED for v1.31)
+PASS: (v) build.sh 1.31 header + paths (UPDATED for v1.31)
 == TestV130Model: passed=46 failed=0 ==
+PASS: (A) سایفون + cdn (Akamai/Fastly/Bunny/edge/CDN-auto — all the cdn method) never builds WARP
+PASS: (A) سایفون + conduit never builds WARP
+PASS: (A) سایفون + Psiphon «اتصال خودکار» never builds WARP
+PASS: (A) سایفون + direct (= WARP+Psiphon chain) may build WARP
+PASS: (A) وارپ (plain / + location) may build WARP whatever the stored Psiphon method
+PASS: (A) home خودکار may build WARP on the tap (its race probes WARP; v1.30 falls back to CDN)
+PASS: (A) the tap gate agrees with v1.30's first-run up-front gate for every pick
+PASS: (A) app launch never builds WARP
+PASS: (A) ensure gate: no tap permission → no build
+PASS: (A) connect-start WARP sweep only for WARP or the WARP-chained Psiphon
+PASS: (A) network-change sweep only while WARP is in use or a build runs
+PASS: (A) tap log line names the pick and the verdict
+PASS: (B) AutoPrep has NO WARP lane (no ensure, no fetch, no identity load)
+PASS: (B) AutoPrep's latch still completes (the removed lane counts down at once)
+PASS: (B) AutoPrep isPrepDone no longer waits on a WARP identity
+PASS: (B) WarpIdentity.ensure is called only from WarpFree (fetch) and AetherBridge (identity files)
+PASS: (B) WarpFree.runFetch( is called only from SimpleConnect.ensureWarpExists
+PASS: (B) ensureWarpExists callers are only the connect paths (SimpleConnect, PsiphonConnect chain leg)
+PASS: (B) no WARP build/registration from the home activity, the scanner, the network monitor or the VPN service
+PASS: (B) connectHome sets the per-tap gate + logs the tap BEFORE any connect branch
+PASS: (B) the gate defaults to false (no tap → no build)
+PASS: (B) ensureWarpExists: existing record shortcut first, then the v1.31 gate, before any build work
+PASS: (B) connectSingleBody: WARP sweep only for WARP / the chained Psiphon, and only on a WARP tap
+PASS: (B) connectAuto: WARP sweep only on a WARP tap
+PASS: (B) no unconditional connect-start sweep left in SimpleConnect
+PASS: (B) network-change sweep gated (NetworkMonitor)
+PASS: (B) the background sweep never enrols a MASQUE key (early-persisted identity is skipped)
+PASS: (B) home still starts AutoPrep only in auto mode (its Psiphon lane is unchanged)
+PASS: (C) leg cap 8 s (v1.30: 15 s per socket op, 60 s per direct call)
+PASS: (C) leg order: clean IP → clean IP devices SNI → direct LAST (no tunnel)
+PASS: (C) verified devices SNI: no duplicate devices leg; tunnel last when up
+PASS: (C) clean IP is always first (never direct-only, the XMBh launch leg)
+PASS: (C) no clean IP → Asha's default 162.159.192.1 (verified in XMBh)
+PASS: (C) worst case for one API call ≤ 24 s (XMBh: one direct POST took 60.5 s)
+PASS: (C) apiCallRouted walks WarpRegFastPure.legOrder with the effective clean IP
+PASS: (C) every leg runs under the hard wall clock (capped)
+PASS: (C) an HTTP answer still ends the walk (never retried on another leg)
+PASS: (C) legs are sequential — no parallel POST /reg (one device per tag)
+PASS: (C) register / enable / MASQUE enrol all use the 8 s legs (no 15000 left on those calls)
+PASS: (C) the device is persisted right after the POST 200, before the PATCHes
+PASS: (C) single-flight per tag stays (RegistrationGuard: load, lock, re-load, register)
+PASS: (C) an early-persisted identity re-enrols in place (renewal branch), never a second account
+PASS: (D) GOOL registers in PARALLEL with main (thread started before the main ensure)
+PASS: (D) GOOL uses the same verified clean IP + SNI as main
+PASS: (D) GOOL join is bounded (25 s) and happens after main is ready
+PASS: (D) only ONE gool ensure in the fetch body (no serial second registration)
+PASS: (D) registration-done stamp set right after the main identity; reset at fetch start
+PASS: (D) the sticky register error is cleared at fetch start
+PASS: (D) an identity without a MASQUE key still verifies the enroll IP/SNI
+PASS: (E) registration cap 45 s, test budget 120 s
+PASS: (E) registration phase: expires at 45 s while not done
+PASS: (E) test phase gets its OWN 120 s from registration-done
+PASS: (E) XMBh replay: v1.30's single clock left 0 s for gateways; v1.31 gives the full 120 s after a fast registration
+PASS: (E) retry needs ≥ 30 s of the current phase
+PASS: (E) ensureWarpExists uses the phase clock fed by WarpFree.registrationDoneAtElapsed
+PASS: (E) failure log names how long registration took
+PASS: (E) budget line names the phase that ran out
+PASS: (v) manifest 1.31 / 32
+PASS: (v) About fallback 1.31
+PASS: (v) build.sh 1.31 header + paths
+== TestV131Model: passed=60 failed=0 ==
 == TestMainSimple DONE: passed=587 failed=0 ==

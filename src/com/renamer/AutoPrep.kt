@@ -12,7 +12,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the scan result is cached so a later connect does not re-scan.
  *
  * The two lanes (own threads, joined by a coordinator thread):
- *  (b) WARP IDENTITY — WarpIdentity.ensure(ctx, "main", -1,
+ *  v1.31: lane (b) is GONE — app launch never builds WARP (no
+ *  registration, no WARP scan, no fetch); the note below is history.
+ *  (b) WARP IDENTITY — (v1.25–v1.30) ensure(ctx, "main", -1,
  *      cleanIp, REG_HOST) (+ "gool": the GOOL rung fallback in
  *      connectWarpHeadlessTunOnce uses WarpFree.goolIdentity, and
  *      the full fetch creates BOTH tags, so prep ensures both — no new
@@ -117,7 +119,9 @@ object AutoPrep {
      *  already met) — the message must not show. */
     fun isPrepDone(ctx: Context): Boolean {
         return try {
-            !AutoPrepPure.prepNeeded(identityReady(ctx), pairsReady(ctx))
+            // v1.31: prep has no WARP lane any more — the identity is
+            // never a reason to start prep (identityReady = true here).
+            !AutoPrepPure.prepNeeded(true, pairsReady(ctx))
         } catch (_: Exception) { false }
     }
 
@@ -134,26 +138,15 @@ object AutoPrep {
         Thread({
             var completed = true
             val latch = CountDownLatch(2)
-            // Lane (b): WARP identity, own thread.
-            Thread({
-                try {
-                    val cleanIp = try { WarpFree.loadCleanList(appCtx).firstOrNull() } catch (_: Exception) { null }
-                    try {
-                        WarpIdentity.ensure(appCtx, "main", -1, cleanIp, WarpReg.REG_HOST)
-                    } catch (t: Throwable) {
-                        try { AppLog.append(appCtx, "simple", "آماده‌سازی وارپ ناموفق بود: ${t.javaClass.simpleName}.", "WARP prep failed: ${t.javaClass.simpleName}.") } catch (_: Exception) {}
-                    }
-                    try {
-                        WarpIdentity.ensure(appCtx, "gool", -1, cleanIp, WarpReg.REG_HOST)
-                    } catch (t: Throwable) {
-                        try { AppLog.append(appCtx, "simple", "آماده‌سازی وارپ (gool) ناموفق بود: ${t.javaClass.simpleName}.", "WARP prep (gool) failed: ${t.javaClass.simpleName}.") } catch (_: Exception) {}
-                    }
-                    try { SimpleConnect.loadWarpIdentities(appCtx) } catch (_: Exception) {}
-                } catch (_: Exception) {
-                } finally {
-                    latch.countDown()
-                }
-            }, "autoprep-warp").apply { isDaemon = true; start() }
+            // Lane (b) REMOVED in v1.31 (XMBh): AutoPrep no longer
+            // touches WARP. At 12:10:27.39 — 4 s before any tap — it
+            // started a direct-only registration (no clean IP on a fresh
+            // install) that ran 60 s, held the RegistrationGuard lock the
+            // tap's fetch then waited on, and its "gool" ensure held the
+            // gool lock another 62 s. WARP is built only by a connect tap
+            // whose method uses WARP (WarpTriggerGatePure). The latch keeps
+            // its two counts; this lane counts down at once.
+            if (!WarpTriggerGatePure.LAUNCH_BUILDS_WARP) latch.countDown()
             // Lane (c): Psiphon scan + pair verify, own thread.
             Thread({
                 try {
