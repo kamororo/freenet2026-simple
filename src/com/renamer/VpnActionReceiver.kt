@@ -44,6 +44,10 @@ class VpnActionReceiver : BroadcastReceiver() {
         // (foreground while they run) — a receiver's process may be
         // frozen/killed as soon as onReceive returns, which cut a
         // RESTART's reconnect short. The receiver only forwards.
+        try {
+            AppLog.append(appCtx, "simple", "اعلان: پخش «${intent.action}» دریافت شد.",
+                "Notification broadcast received: ${intent.action} — forwarding to VpnActionService.")
+        } catch (_: Throwable) {}
         when (intent.action) {
             VpnNotification.ACTION_DISCONNECT -> VpnActionService.start(appCtx, VpnActionService.ACTION_DISCONNECT)
             VpnNotification.ACTION_RESTART -> VpnActionService.start(appCtx, VpnActionService.ACTION_RECONNECT)
@@ -54,7 +58,7 @@ class VpnActionReceiver : BroadcastReceiver() {
     companion object {
         /** The proven disconnect of every engine (unchanged v1.19
          *  logic). Worker thread only. */
-        fun disconnect(ctx: Context) {
+        fun disconnect(ctx: Context): Boolean {
             // v1.7 (audit): the notification disconnect also stops
             // a live WG-rung WARP session.
             // v1.19 (audit BUG-02): the proven disconnect stops
@@ -72,7 +76,14 @@ class VpnActionReceiver : BroadcastReceiver() {
             VpnClientService.isRunning = false
             VpnClientService.currentName = null
             VpnClientService.emergencyConfig = null
-            if (proven || !SimpleConnect.isConnected(ctx)) VpnNotification.showDisconnected(ctx)
+            val stopped = proven || !SimpleConnect.isConnected(ctx)
+            // v1.33: a stopped connection leaves no notification (WARP 3001,
+            // :psiphon 3002, action 3201) — logged by removeAllAfterStop.
+            // (disconnectNow already removed them when IT saw the stop; this
+            // covers the WARP-only / WG paths that end after it.)
+            if (stopped && !proven) VpnNotification.removeAllAfterStop(ctx, "notification «قطع»")
+            else if (stopped) VpnNotification.showDisconnected(ctx)
+            return stopped
         }
 
         /** v1.28 (item 15): «اتصال مجدد» — disconnect, then connect
@@ -81,7 +92,11 @@ class VpnActionReceiver : BroadcastReceiver() {
          *  chain stays a chain, a CDN pick stays that pick). Worker
          *  thread only. Returns the connect result. */
         fun reconnectSameSettings(ctx: Context): Boolean {
-            disconnect(ctx)
+            val stopped = disconnect(ctx)
+            try {
+                AppLog.append(ctx, "simple", "اعلان: اتصال مجدد — مرحلهٔ قطع ${if (stopped) "انجام شد" else "اثبات نشد"}.",
+                    "Notification: reconnect — disconnect step ${if (stopped) "done" else "NOT proven"}; connecting again with the home settings.")
+            } catch (_: Throwable) {}
             val deadline = System.currentTimeMillis() + 10_000L
             while (System.currentTimeMillis() < deadline) {
                 if (!SimpleConnect.isConnected(ctx)) break
@@ -104,7 +119,15 @@ class VpnActionReceiver : BroadcastReceiver() {
             // holds the claim — wait for it, then clear sequence-checked.
             if (SimpleConnect.isConnectStarting()) {
                 val seq = SimpleConnect.cancelSeq
-                if (!SimpleConnect.awaitPreviousConnectGone(ctx) || !SimpleConnect.clearCancelIfStill(seq)) return false
+                if (!SimpleConnect.awaitPreviousConnectGone(ctx) || !SimpleConnect.clearCancelIfStill(seq)) {
+                    // v1.33: never silent — the v1.32 refusal wrote nothing.
+                    try {
+                        AppLog.append(ctx, "simple",
+                            "اعلان: اتصال مجدد اجرا نشد — اتصال قبلی هنوز در حال توقف است.",
+                            "Notification: reconnect NOT started — a previous connect worker still holds the claim (or a newer cancel landed).")
+                    } catch (_: Throwable) {}
+                    return false
+                }
             } else SimpleConnect.clearCancel()
             val ok = try { SimpleConnect.connectHome(ctx) {} } catch (_: Throwable) { false }
             try {

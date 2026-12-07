@@ -208,8 +208,11 @@ object PsiphonAutoScanner {
         return try {
             val stored = ctx.getSharedPreferences("renamer_simple", Context.MODE_PRIVATE)
                 .getString(PREF_PRERESOLVE_NETWORK_KEY, null)?.trim().orEmpty()
-            if (stored.isEmpty()) false
-            else stored == NetworkProfile.currentKey(ctx)
+            // v1.33: compared by network CLASS (the v1.31 rule). v1.32's
+            // fine key ("wifi" → "wifi:as197207" once the ASN resolves —
+            // per process, so the :psiphon side and the main side can
+            // differ) orphaned every stamp written before the lookup.
+            NetKeyMigratePure.sameNetworkClass(stored, NetworkProfile.currentKey(ctx))
         } catch (_: Exception) { false }
     }
 

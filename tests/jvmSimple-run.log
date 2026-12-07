@@ -1067,7 +1067,7 @@ PASS: (b) currentState: disconnecting wins, then busy = CONNECTING, then a live 
 PASS: (b) refreshState repaints the button from the live engine (green reads reality, not a stored row)
 PASS: (b) the 2 s box tick repaints a dead tunnel at once (no stale green)
 PASS: (c) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (c) build.sh comment stamps v1.32, code 33
+PASS: (UPDATED for v1.29) (c) build.sh comment stamps v1.33, code 34
 PASS: (c) About fallback is "1.29" (UPDATED for v1.29) (the package version is the source; the fallback only matters if PackageManager fails)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (d) a tap while disconnecting is still ignored entirely
@@ -1130,7 +1130,7 @@ PASS: (c) a failed connect shows the provider reason (status line + toast), not 
 PASS: (c) the generic «ناموفق بود» line is still the fallback when there is no specific reason
 PASS: (d) the settings provider picker offers Bunny and stores the tap via setCdnProvider
 PASS: (e) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (e) build.sh comment stamps v1.32, code 33
+PASS: (UPDATED for v1.29) (e) build.sh comment stamps v1.33, code 34
 PASS: (e) About fallback is "1.29" (UPDATED for v1.29)
 PASS: (f) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (f) the v1.20 judge is untouched (measurement-only: green at traffic-verified, no kill)
@@ -1179,7 +1179,7 @@ PASS: (g) the switch dials the same path as the connect (per-method upstream + p
 PASS: (g) the service start line names the real path (chained vs direct dial)
 == TestV121Model: 41 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.32, code 33
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1249,7 +1249,7 @@ PASS: (9) the connect fail-fast refreshes the list ONCE for a specific provider 
 PASS: (9) the refreshed file is the one the service reads (same name, cache keyed by its size)
 == TestV122Model: 60 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.32, code 33
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1301,7 +1301,7 @@ PASS: (7) a failed CDN dial NEVER silently re-chains (the failure text + the per
 PASS: (7) direct / conduit use the same single-start path (no loop, no target) — the dialEntries for non-cdn are the filtered list as-is
 == TestV123Model: 41 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.32, code 33
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1339,7 +1339,7 @@ PASS: (7) verifyDialPairs has NO scanning early-return any more: it always verif
 PASS: (7) runScan / runProviderScan show a VISIBLE status when a scan is already running (never silent) and chain quick -> full
 == TestV124Model: 27 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.32, code 33
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1795,8 +1795,84 @@ PASS: (L) mid-connect network change logged
 PASS: (R) the v1.31 WARP gate is untouched (ensureWarpExists gate + tap flag)
 PASS: (R) v1.31 tap rules still hold
 PASS: (R) the SNI scan never registers (no WarpIdentity.ensure / register call in WarpDial)
-PASS: (v) manifest 1.32 / 33
-PASS: (v) About fallback 1.32
-PASS: (v) build.sh 1.32 header + paths, release-only signing
+PASS: (v) manifest 1.33 / 34 (UPDATED for v1.33)
+PASS: (v) About fallback 1.33 (UPDATED for v1.33)
+PASS: (v) build.sh 1.33 header + paths, release-only signing (UPDATED for v1.33)
 == TestV132Model: passed=75 failed=0 ==
+PASS: (A) Bunny pinned → Akamai, Fastly, edge, all fronted, then direct (WARP leg)
+PASS: (A) the pinned provider is never a rotation step
+PASS: (A) the direct step is last and is the WARP-leg method
+PASS: (A) no WARP record → no direct step (a CDN tap never builds WARP)
+PASS: (A) edge only when covered; all-fronted only when it adds entries
+PASS: (A) zero-server providers skipped; Akamai pinned → Bunny, all, direct
+PASS: (A) an unknown count is never silently dropped
+PASS: (A) step budgets: CDN tiers keep their tier budgets, direct 45 s
+PASS: (A) pinned detection: auto is not pinned; akamai/fastly/bunny/edge are
+PASS: (B) Bunny with 1 dialable server: no same-server retry
+PASS: (B) 0 servers: no retry; 2+ servers keep the v1.28 retry; unknown keeps it
+PASS: (B) rotation budget 150 s for a full tap, a short slice untouched
+PASS: (B) step budget: capped by time left; direct needs ≥ 25 s, a CDN step ≥ 8 s
+PASS: (B) failure kind from the m6rC status: connected-no-traffic
+PASS: (B) failure kind: single-server fail-fast reason
+PASS: (B) the plan line names the pinned provider, its server count, why, every step and that the pick stays
+PASS: (C) CandidateServers count parsed (m6rC 13:56:44.50: 1)
+PASS: (C) the meek 404 and the 'failed to connect to' lines are candidate failures; noise is not
+PASS: (C) 5 failures of the single server: not yet
+PASS: (C) the 6th failure fails the attempt fast (m6rC: ~13:57:03 instead of the user's cancel at 13:57:16)
+PASS: (C) a 12-candidate run never trips the single-server rule
+PASS: (C) reset clears count and failures
+PASS: (D) a fine Wi-Fi key reads the v1.31 'wifi' data
+PASS: (D) an Aptel fine key reads the v1.31 'mci' data
+PASS: (D) never another class: irancell does not read mci
+PASS: (D) the fine key's own data wins over the coarse fallback
+PASS: (D) source reports fine / coarse / none
+PASS: (D) adapt runs on the coarse copy only
+PASS: (D) Psiphon stamp: same class matches across ASN resolve (wifi vs wifi:as197207)
+PASS: (D) Psiphon stamp: mci never matches wifi (v1.25 rule); blank never matches
+PASS: (E) a cleared service log drains from 0; an uncleared one skips the old attempt's lines
+PASS: (W) connectWithRetry rotates a pinned CDN provider
+PASS: (W) the same-provider retry is skipped for a single-server provider
+PASS: (W) the direct step needs an existing WARP record (no WARP build from a CDN tap)
+PASS: (W) each step dials with a provider override (CDN) or the direct method, in tier mode
+PASS: (W) every step is logged with what it dials and why; success names the step and keeps the pick
+PASS: (W) a cancel stops the rotation
+PASS: (W) the stored provider is never rewritten by the rotation
+PASS: (W) the «خودکار» CDN ladder is not wrapped (auto keeps its own tiers)
+PASS: (W) the service-log file is cleared before each start, drain offset from ServiceLogDrainPure
+PASS: (W) service: single-server fail-fast wired next to the network fail-fast, reset per run
+PASS: (W) service: the single-server failure reason is what failureKind reads
+PASS: (W) Psiphon pair stamp compared by network class
+PASS: (W) NetworkProfile reads fall back to the coarse class; the first write migrates it (logged)
+PASS: (W) WarpSpeedMemory ranks / records / reads with the coarse fallback
+PASS: (N) CHANGE_NETWORK_STATE declared (the connectedDevice FGS prerequisite on Android 14+)
+PASS: (N) :psiphon service: connectedDevice|specialUse + subtype property
+PASS: (N) FGS type order: API 34+ connectedDevice then specialUse; 29–33 connectedDevice then manifest; <29 manifest
+PASS: (N) :psiphon startForeground passes the type explicitly and logs success / refusal
+PASS: (N) the Psiphon notification buttons target PsiphonVpnService itself (running, foreground)
+PASS: (N) the notif actions are handled FIRST in onStartCommand (before STOP / start logic)
+PASS: (N) :psiphon logs the tap, forwards to VpnActionService, stops itself if the forward fails or the main process is late
+PASS: (N) forward mapping + labels
+PASS: (N) watchdog: local stop only when the session is not stopped yet
+PASS: (N) VpnActionService ids unchanged (WARP notification PendingIntents keep working)
+PASS: (N) a stuck action never makes the buttons dead: drop only while fresh (< 120 s)
+PASS: (N) VpnActionService logs receipt, start refusal, dropped / stale taps and each result
+PASS: (N) the v1.32 reconnect refusal is logged, not silent
+PASS: (N) post gate: suppressed / stopped / unverified never post
+PASS: (N) ids cleared after a stop: WARP 3001, Psiphon 3002, action 3201
+PASS: (N) :psiphon: every notify goes through postNotif under notifLock; teardown suppresses first
+PASS: (N) :psiphon teardown removes the notification (stopForeground REMOVE + cancel, logged); onDestroy cancels too
+PASS: (N) a new run re-opens the :psiphon gate
+PASS: (N) main: VpnNotification posts under postLock and showDisconnected closes the gate
+PASS: (N) main: a WARP session start re-opens the gate; stopNotif uses STOP_FOREGROUND_REMOVE
+PASS: (N) an in-app disconnect that fully stopped removes every connection notification (logged)
+PASS: (N) the service-log drain imports lines written after the last drain once, then clears
+PASS: (R) the WARP dial pair store stays strict per fine key (no coarse fallback for pairs)
+PASS: (R) WARP connect still dials the remembered pair first and re-scans once
+PASS: (R) the chain leg keeps its v1.32 per-network dial
+PASS: (R) the v1.31 tap gate is unchanged
+PASS: (R) the fine key itself is unchanged
+PASS: (v) manifest 1.33 / 34
+PASS: (v) About fallback 1.33
+PASS: (v) build.sh 1.33 header + paths, release-only signing
+== TestV133Model: passed=75 failed=0 ==
 == TestMainSimple DONE: passed=587 failed=0 ==

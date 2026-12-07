@@ -407,11 +407,30 @@ object VpnNotification {
             .build()
     }
 
+    /** v1.33 (user 14:10: the notification stayed after an in-app
+     *  disconnect): once a disconnect removed the notification, no late
+     *  refresh tick may re-post it. [allowPosting] re-opens the gate when a
+     *  NEW session starts (VpnClientService.startNotif). Every post and the
+     *  cancel run under [postLock], so a tick that already passed its own
+     *  isRunning check cannot land after the cancel. */
+    private val postLock = Any()
+    @Volatile private var postSuppressed = false
+
+    /** The :psiphon service's own live notification id (PsiphonVpnService). */
+    const val PSIPHON_NOTIF_ID = 3002
+    /** VpnActionService's short "Disconnecting… / Reconnecting…" one. */
+    const val ACTION_NOTIF_ID = 3201
+
+    fun allowPosting() { synchronized(postLock) { postSuppressed = false } }
+
+    fun isPostingSuppressed(): Boolean = postSuppressed
+
     /** Posts/updates the ongoing connected notification. */
     fun showConnected(ctx: Context, kind: String, configName: String, host: String?, link: String? = null) {
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_ID, buildConnected(ctx, kind, configName, host, link))
+            val n = buildConnected(ctx, kind, configName, host, link)
+            synchronized(postLock) { if (NotifPostGatePure.mayPost(postSuppressed)) nm.notify(NOTIF_ID, n) }
         } catch (_: Throwable) {}
     }
 
@@ -453,7 +472,8 @@ object VpnNotification {
     fun showConnecting(ctx: Context, kind: String, configName: String) {
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(NOTIF_ID, buildConnecting(ctx, kind, configName))
+            val n = buildConnecting(ctx, kind, configName)
+            synchronized(postLock) { if (NotifPostGatePure.mayPost(postSuppressed)) nm.notify(NOTIF_ID, n) }
         } catch (_: Throwable) {}
     }
 
@@ -463,7 +483,29 @@ object VpnNotification {
     fun showDisconnected(ctx: Context) {
         try {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.cancel(NOTIF_ID)
+            synchronized(postLock) {
+                postSuppressed = true
+                nm.cancel(NOTIF_ID)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    /** v1.33: the connection is fully stopped — remove EVERY connection
+     *  notification of the app, whichever process posted it: the WARP one
+     *  (3001, main), the :psiphon one (3002 — same package, so the main
+     *  process may cancel it; the system ignores the cancel only while it
+     *  is still a live foreground-service notification) and a leftover
+     *  action notification (3201). Logged. */
+    fun removeAllAfterStop(ctx: Context, why: String) {
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            synchronized(postLock) {
+                postSuppressed = true
+                for (id in NotifPostGatePure.idsToClearAfterStop()) try { nm.cancel(id) } catch (_: Throwable) {}
+            }
+            AppLog.append(ctx, "simple",
+                "اعلان اتصال حذف شد ($why).",
+                "Connection notification removed (ids ${NotifPostGatePure.idsToClearAfterStop().joinToString("/")}) — $why.")
         } catch (_: Throwable) {}
     }
 }

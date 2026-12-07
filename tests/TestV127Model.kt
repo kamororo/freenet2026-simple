@@ -323,8 +323,8 @@ object TestV127Model {
         // ---------- (7) version ----------
         // UPDATED for v1.28: the stamps move with the release (1.28 / 29).
         check("(7) versionCode 30 / versionName 1.29; About fallback 1.29; build.sh 1.29 + cert pin (UPDATED for v1.29)",
-            manifest.contains("android:versionCode=\"33\"") && manifest.contains("android:versionName=\"1.32\"") &&
-                home.contains("versionName ?: \"1.32\"") && build.contains("VER=1.32") /* UPDATED for v1.30 */ &&
+            manifest.contains("android:versionCode=\"34\"") && manifest.contains("android:versionName=\"1.33\"") &&
+                home.contains("versionName ?: \"1.33\"") && build.contains("VER=1.33") /* UPDATED for v1.30 */ &&
                 build.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5") &&
                 !build.contains("--key-pass file:"))
 

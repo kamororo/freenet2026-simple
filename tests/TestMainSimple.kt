@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"33\""))
-        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.32\""))
+        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"34\""))
+        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.33\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1682,13 +1682,14 @@ object TestMainSimple {
         check("manifest has the :psiphon service (own process, not exported)",
             read("AndroidManifest.xml").contains("android:name=\"com.renamer.PsiphonVpnService\"") &&
                 read("AndroidManifest.xml").contains("android:process=\":psiphon\"") &&
-                read("AndroidManifest.xml").contains("android:foregroundServiceType=\"connectedDevice\""))
+                // UPDATED for v1.33: connectedDevice + the specialUse fallback type
+                read("AndroidManifest.xml").contains("android:foregroundServiceType=\"connectedDevice|specialUse\""))
         check("build.sh wires the repackaged psiphon classes + asset",
             buildSh.contains("psiphon-classes.jar") &&
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.29 / code 30 (UPDATED for v1.29)",
-            buildSh.contains("v1.32, code 33"))
+            buildSh.contains("v1.33, code 34"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2763,6 +2764,13 @@ object TestMainSimple {
         // identity, IPv6 gateways with -6, stuck-connect fix, mid-connect
         // network change; 1.32/33).
         TestV132Model.main(arrayOf())
+
+        // ---------- v1.33 suite ----------
+        // TestV133Model (Psiphon pinned-CDN rotation to the other CDN
+        // providers + direct over the WARP leg, single-server fail-fast,
+        // coarse→fine network-key fallback, no replayed service-log lines;
+        // 1.33/34).
+        TestV133Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

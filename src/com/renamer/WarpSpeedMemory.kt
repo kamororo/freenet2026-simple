@@ -70,10 +70,19 @@ object WarpSpeedMemory {
     fun record(ctx: Context, ip: String, kbps: Double) {
         try {
             val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "" }
-            val next = FreeportPure.recordSpeed(loadStore(ctx), key, ip, kbps,
+            val next = FreeportPure.recordSpeed(viewFor(loadStore(ctx), key), key, ip, kbps,
                 System.currentTimeMillis())
             saveStore(ctx, next)
         } catch (_: Exception) {}
+    }
+
+    /** v1.33: a fine key with no samples reads its coarse class's v1.31
+     *  samples (the first record copies them into the fine key). */
+    private fun viewFor(store: Map<String, Map<String, FreeportPure.SpeedSample>>, key: String):
+        Map<String, Map<String, FreeportPure.SpeedSample>> {
+        if (NetKeyMigratePure.source(store, key) != "coarse") return store
+        val c = NetKeyMigratePure.resolve(store, key) ?: return store
+        return store + (key to c)
     }
 
     /** Rotation order for the current network: previously-fast
@@ -82,7 +91,7 @@ object WarpSpeedMemory {
     fun ranked(ctx: Context, cleanList: List<String>, tried: Set<String>): List<String> {
         return try {
             val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "" }
-            FreeportPure.rankedGateways(loadStore(ctx), key, cleanList, tried,
+            FreeportPure.rankedGateways(viewFor(loadStore(ctx), key), key, cleanList, tried,
                 System.currentTimeMillis())
         } catch (_: Exception) {
             cleanList.filter { it.trim().isNotEmpty() && it !in tried }
@@ -101,7 +110,7 @@ object WarpSpeedMemory {
     fun speedFor(ctx: Context, ip: String): Double {
         return try {
             val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "" }
-            val sample = loadStore(ctx)[key]?.get(ip.trim()) ?: return -1.0
+            val sample = NetKeyMigratePure.resolve(loadStore(ctx), key)?.get(ip.trim()) ?: return -1.0
             if (sample.atMs <= 0L) return -1.0
             val ageMs = System.currentTimeMillis() - sample.atMs
             if (ageMs < 0L || ageMs > FreeportPure.SPEED_MEMORY_TTL_MS) -1.0 else sample.kbps

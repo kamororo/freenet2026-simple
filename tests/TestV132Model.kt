@@ -174,7 +174,9 @@ object TestV132Model {
             home.contains("if (!prevWorkerAlive) SimpleConnect.clearCancel()") &&
                 home.contains("val cleared = gone && SimpleConnect.clearCancelIfStill(cancelSeqAtTap)"))
         check("(G) notification reconnect follows the same rule",
-            recv.contains("if (!SimpleConnect.awaitPreviousConnectGone(ctx) || !SimpleConnect.clearCancelIfStill(seq)) return false"))
+            // UPDATED for v1.33: same rule, the refusal is now logged before returning false
+            recv.contains("if (!SimpleConnect.awaitPreviousConnectGone(ctx) || !SimpleConnect.clearCancelIfStill(seq)) {") &&
+                recv.contains("Notification: reconnect NOT started"))
         check("(G) a cancelled TunOnce failure returns at once (no GOOL fallback after a cancel)",
             simple.contains("TunResult.Failed -> {\n                    if (cancelled) return false"))
         check("(G) network change mid-verify stops the attempt; the wrapper restarts on the new network once",
@@ -234,10 +236,10 @@ object TestV132Model {
             !dial.contains("WarpIdentity.ensure(") && !dial.contains("register("))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.32 / 33", manifest.contains("android:versionCode=\"33\"") && manifest.contains("android:versionName=\"1.32\""))
-        check("(v) About fallback 1.32", home.contains("?: \"1.32\"") && home.contains("} catch (_: Exception) { \"1.32\" }"))
-        check("(v) build.sh 1.32 header + paths, release-only signing",
-            buildSh.contains("v1.32, code 33") && buildSh.contains("VER=1.32") && buildSh.contains("/workspace/work/freenet-132/out") &&
+        check("(v) manifest 1.33 / 34 (UPDATED for v1.33)", manifest.contains("android:versionCode=\"34\"") && manifest.contains("android:versionName=\"1.33\""))
+        check("(v) About fallback 1.33 (UPDATED for v1.33)", home.contains("?: \"1.33\"") && home.contains("} catch (_: Exception) { \"1.33\" }"))
+        check("(v) build.sh 1.33 header + paths, release-only signing (UPDATED for v1.33)",
+            buildSh.contains("v1.33, code 34") && buildSh.contains("VER=1.33") && buildSh.contains("/workspace/work/freenet-133/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
 

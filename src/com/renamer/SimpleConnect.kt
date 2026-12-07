@@ -1165,7 +1165,13 @@ object SimpleConnect {
         try { QuickConnect.clearConnecting(ctx) } catch (_: Exception) {}
         // v1.19: the proof — proven by stopAndWait, or nothing
         // live after the re-stop + grace. Anything else is FALSE.
-        return proven || !try { isConnected(ctx) } catch (_: Exception) { false }
+        val fullyStopped = proven || !try { isConnected(ctx) } catch (_: Exception) { false }
+        // v1.33 (user 14:10): a fully stopped connection leaves NO
+        // notification in the shade (WARP 3001, :psiphon 3002, action 3201).
+        if (fullyStopped) {
+            try { VpnNotification.removeAllAfterStop(ctx, "disconnect complete") } catch (_: Exception) {}
+        }
+        return fullyStopped
     }
 
     /** v1.19 (user item 6): the live exit switch, main-process

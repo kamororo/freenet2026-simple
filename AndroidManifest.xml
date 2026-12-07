@@ -7,8 +7,8 @@
      downloaded APK through its own ApkProvider. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.renamer.simplevpn"
-    android:versionCode="33"
-    android:versionName="1.32">
+    android:versionCode="34"
+    android:versionName="1.33">
 
     <!-- v1.19 (audit BUG-26): package visibility — targetSdk 36
          hides other apps without a <queries> declaration. -->
@@ -23,6 +23,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <!-- v1.33: the prerequisite of the connectedDevice FGS type on Android
+         14+ (one of CHANGE_NETWORK_STATE / CHANGE_WIFI_STATE / Bluetooth /
+         NFC / USB). Without it :psiphon's startForeground threw a
+         SecurityException, its notification was a plain notify() that no
+         stopForeground could remove, and the app was not foreground when a
+         notification button was tapped. Normal permission, no prompt. -->
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- v1.17 item 8(b): the LAN sharing row shows the device's LAN
@@ -82,7 +89,11 @@
             android:process=":psiphon"
             android:permission="android.permission.BIND_VPN_SERVICE"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice">
+            android:foregroundServiceType="connectedDevice|specialUse">
+            <!-- v1.33: specialUse is the fallback type if connectedDevice
+                 is refused on a device. -->
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="vpn_tunnel_psiphon" />
             <intent-filter>
                 <action android:name="android.net.VpnService" />
             </intent-filter>

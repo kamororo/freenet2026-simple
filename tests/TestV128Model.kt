@@ -238,7 +238,9 @@ object TestV128Model {
         check("(15) action labels", NotifTextPure.ACTION_DISCONNECT_FA == "قطع" && NotifTextPure.ACTION_RECONNECT_FA == "اتصال مجدد")
         check("(15) Psiphon service: live ticker + both buttons via VpnActionService",
             service.contains("startNotifTicker()") &&
-                service.contains("VpnActionService.pendingIntent(this, VpnActionService.ACTION_RECONNECT, 13)") &&
+                // UPDATED for v1.33: the Psiphon buttons target PsiphonVpnService, which forwards to VpnActionService
+                service.contains("notifActionPending(NotifActionPure.PSIPHON_NOTIF_RECONNECT, 13)") &&
+                service.contains("Intent(this, VpnActionService::class.java).setAction(forward)") &&
                 service.contains("NotifTextPure.body(downKbps, upKbps, pingMs, fa)"))
         check("(15) WARP notification: location title + speeds/ping + both buttons",
             notif.contains("NotifTextPure.body(down, up, ping, fa)") &&
@@ -250,10 +252,10 @@ object TestV128Model {
                 manifest.contains("android:name=\"com.renamer.VpnActionService\""))
 
         // ---------- (v) version / build ----------
-        check("(v) manifest 1.29 / 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"33\"") && manifest.contains("android:versionName=\"1.32\""))
-        check("(v) About fallback 1.29 (UPDATED for v1.29)", home.contains("?: \"1.32\"") && home.contains("} catch (_: Exception) { \"1.32\" }"))
+        check("(v) manifest 1.29 / 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"34\"") && manifest.contains("android:versionName=\"1.33\""))
+        check("(v) About fallback 1.29 (UPDATED for v1.29)", home.contains("?: \"1.33\"") && home.contains("} catch (_: Exception) { \"1.33\" }"))
         check("(v) build.sh 1.29 (UPDATED for v1.29), release v1 signing off, no debug by default",
-            buildSh.contains("VER=1.32") /* UPDATED for v1.30 */ && buildSh.contains("--v1-signing-enabled false") &&
+            buildSh.contains("VER=1.33") /* UPDATED for v1.30 */ && buildSh.contains("--v1-signing-enabled false") &&
                 buildSh.contains("if [ \"\${SKIP_DEBUG:-1}\" != \"1\" ]; then"))
 
         println("== TestV128Model: passed=$passed failed=$failed ==")

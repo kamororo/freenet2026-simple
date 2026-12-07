@@ -439,15 +439,29 @@ object NetworkProfile {
         } catch (_: Exception) {}
     }
 
+    /** v1.33: a fine key's data, else its coarse class's v1.31 data (the
+     *  sweep stamp is NOT inherited — a new fine network is swept once). */
+    private fun dataFor(store: Map<String, NetData>, key: String): NetData? =
+        NetKeyMigratePure.resolve(store, key) { it.copy(lastSweepAt = 0L) }
+
     private fun mutate(ctx: Context, key: String, f: (NetData) -> NetData) {
         val store = loadStore(ctx).toMutableMap()
-        val cur = store[key] ?: NetData()
+        // v1.33: the first write to a fine key starts from its coarse
+        // class's v1.31 data (clean lists, winner) instead of orphaning it.
+        if (NetKeyMigratePure.source(store, key) == "coarse") {
+            try {
+                AppLog.append(ctx, "warp",
+                    "دادهٔ شبکهٔ «${NetKeyMigratePure.coarseOf(key)}» (نسخهٔ قبل) به «$key» منتقل شد.",
+                    "Network data of the v1.31 class “${NetKeyMigratePure.coarseOf(key)}” migrated to the fine key “$key” (clean lists + winner; re-swept once).")
+            } catch (_: Exception) {}
+        }
+        val cur = dataFor(store, key) ?: NetData()
         store[key] = f(cur)
         saveStore(ctx, store)
     }
 
     fun warpCleanList(ctx: Context, key: String): List<String> =
-        loadStore(ctx)[key]?.warpClean ?: emptyList()
+        dataFor(loadStore(ctx), key)?.warpClean ?: emptyList()
 
     fun saveWarpCleanList(ctx: Context, key: String, list: List<String>) {
         val clean = list.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_CLEAN_LIST)
@@ -469,14 +483,14 @@ object NetworkProfile {
     }
 
     fun cfCleanList(ctx: Context, key: String): List<String> =
-        loadStore(ctx)[key]?.cfClean ?: emptyList()
+        dataFor(loadStore(ctx), key)?.cfClean ?: emptyList()
 
     fun saveCfCleanList(ctx: Context, key: String, list: List<String>) {
         val clean = list.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(MAX_CLEAN_LIST)
         mutate(ctx, key) { it.copy(cfClean = clean) }
     }
 
-    fun winner(ctx: Context, key: String): NetData? = loadStore(ctx)[key]
+    fun winner(ctx: Context, key: String): NetData? = dataFor(loadStore(ctx), key)
 
     /** Save a network's winner (gateway + transport +
      *  fragment flag for the CURRENT carrier). Pure
@@ -499,7 +513,7 @@ object NetworkProfile {
      *  it has no winner yet) — the connect path starts
      *  with it. Pure apart from the store read. */
     fun winnerCarrier(ctx: Context, key: String): String =
-        loadStore(ctx)[key]?.winnerCarrier.orEmpty()
+        dataFor(loadStore(ctx), key)?.winnerCarrier.orEmpty()
 
     fun lastSweepAt(ctx: Context, key: String): Long =
         loadStore(ctx)[key]?.lastSweepAt ?: 0L

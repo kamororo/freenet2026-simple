@@ -682,8 +682,22 @@ object PsiphonConnect {
             !ConnectRetryPure.retryAllowed(budgetMs)) {
             return connectOneMethod(ctx, log, budgetMs, exitOverride, methodOverride)
         }
+        // v1.33 (log m6rC): a PINNED CDN provider (Akamai / Fastly / Bunny /
+        // edge) that fails rotates to the other providers and then to the
+        // direct method (OSSH over the WARP leg, only when a WARP record
+        // exists) inside the same tap. Bunny has ONE dialable server; it
+        // handshook, carried 0 bytes, then the Bunny edge answered the meek
+        // relay with 404 — and v1.32 re-dialled that same server until the
+        // user cancelled.
+        val rotating = runMethod == PsiphonMethodsPure.METHOD_CDN && PsiphonRotationPure.isPinnedProvider(provider)
         val t0 = System.currentTimeMillis()
-        val overall = ConnectRetryPure.overallBudget(budgetMs)
+        val overall = if (rotating) PsiphonRotationPure.overallBudget(budgetMs) else ConnectRetryPure.overallBudget(budgetMs)
+        val pinnedDialable = if (rotating) cdnRotationInfo(ctx, exitOverride).counts[provider] ?: -1 else -1
+        if (rotating) {
+            log("Psiphon: pinned CDN provider ${PsiphonMethodsPure.providerDisplayName(provider)} dials first " +
+                "(${pinnedDialable} dialable server${if (pinnedDialable == 1) "" else "s"}) — " +
+                "if it fails, the other CDN providers and then direct (WARP leg) are tried within ${overall / 1000}s")
+        }
         lastAttemptReachedDial = false
         val first = try {
             connectOneMethod(ctx, log, ConnectRetryPure.firstAttemptBudget(overall), exitOverride, methodOverride,
@@ -691,6 +705,27 @@ object PsiphonConnect {
         } catch (t: Throwable) { log("Psiphon: attempt 1 threw ${t.javaClass.simpleName}"); false }
         if (first) return true
         val elapsed = System.currentTimeMillis() - t0
+        if (rotating) {
+            val kind = PsiphonRotationPure.failureKind(try { status(ctx) } catch (_: Exception) { "" })
+            if (SimpleConnect.cancelled) return false
+            if (!PsiphonRotationPure.skipSameProviderRetry(pinnedDialable) &&
+                ConnectRetryPure.shouldRetry(lastAttemptReachedDial, SimpleConnect.cancelled, elapsed, overall)) {
+                log("Psiphon: attempt 1 did not connect (${elapsed / 1000}s) — retrying ${PsiphonMethodsPure.providerDisplayName(provider)} ONCE " +
+                    "with a fresh (IP, SNI) verify (it has $pinnedDialable dialable servers), then rotating")
+                try { statusSink?.invoke(AppLanguage.v2rayT(ctx, "تلاش دوم…", "Second attempt…")) } catch (_: Exception) {}
+                quiesceService(ctx)
+                if (SimpleConnect.cancelled) return false
+                val left = overall - (System.currentTimeMillis() - t0)
+                val ok = try {
+                    connectOneMethod(ctx, log, minOf(left, ConnectRetryPure.FIRST_ATTEMPT_MS), exitOverride, methodOverride,
+                        forceFreshVerify = true, tierMode = true)
+                } catch (t: Throwable) { log("Psiphon: attempt 2 threw ${t.javaClass.simpleName}"); false }
+                log("Psiphon: attempt 2 ${if (ok) "connected" else "failed"} (total ${(System.currentTimeMillis() - t0) / 1000}s)")
+                if (ok) return true
+                if (SimpleConnect.cancelled) return false
+            }
+            return rotateAfterPinnedFailure(ctx, log, provider, pinnedDialable, kind, t0, overall, exitOverride)
+        }
         if (!ConnectRetryPure.shouldRetry(lastAttemptReachedDial, SimpleConnect.cancelled, elapsed, overall)) {
             if (lastAttemptReachedDial && !SimpleConnect.cancelled && runMethod == PsiphonMethodsPure.METHOD_CDN) {
                 // No retry room: the background refresh the first
@@ -711,6 +746,125 @@ object PsiphonConnect {
         log("Psiphon: attempt 2 ${if (ok) "connected" else "failed"} (total ${(System.currentTimeMillis() - t0) / 1000}s)")
         return ok
     }
+
+    /** v1.33: the dialable count of every CDN tier for [exitOverride]'s
+     *  region (auto region when the picked one has no fronted server for
+     *  any CDN), whether the edge tier is covered by the user's edge IPs,
+     *  and whether the all-fronted tier adds entries (the Cloudflare-fronted
+     *  meek entries no specific pick dials). */
+    data class CdnRotationInfo(val counts: Map<String, Int>, val region: String, val edgeCovered: Boolean, val allFrontedAdds: Boolean)
+
+    fun cdnRotationInfo(ctx: Context, exitOverride: String?): CdnRotationInfo {
+        val cdn = PsiphonMethodsPure.METHOD_CDN
+        val all = try { PsiphonConfig.serverEntries(ctx) } catch (_: Exception) { emptyList() }
+        val wanted = exitOverride ?: try { PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx)) } catch (_: Exception) { null } ?: ""
+        fun countsFor(region: String) = CdnFastPathPure.AUTO_TIER_ORDER.associateWith { tier ->
+            try {
+                PsiphonConfigPure.dialableCount(
+                    PsiphonConfigPure.filterEntriesForDial(all, cdn, CdnFastPathPure.providerForTier(tier)), cdn, region)
+            } catch (_: Exception) { -1 }
+        }
+        var region = wanted
+        var counts = countsFor(region)
+        if (region.isNotBlank() && counts.values.all { it == 0 }) { region = ""; counts = countsFor(region) }
+        val pairs = try {
+            PsiphonAutoScanner.filterDemotedPairs(ctx, PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx)))
+        } catch (_: Exception) { emptyList() }
+        val edgeCovered = try {
+            val edgeIps = EdgeStrictPure.edgeOnlyIps(PsiphonOptions.cdnEdgeIpsFor(ctx, PsiphonMethodsPure.CDN_EDGE)) { CdnPools.detect(it) }
+            val edgeCands = PsiphonConfigPure.candidatesForDial(all, cdn, PsiphonMethodsPure.CDN_EDGE, region, null)
+            val keys = PsiphonConfigPure.verifiedPreresolvedCidrs(
+                PsiphonConfigPure.edgeScopedPairs(pairs, edgeIps), EdgeStrictPure.edgeOnlyEntries(edgeCands)).keys
+            EdgeStrictPure.edgeDialEntries(edgeCands, keys).isNotEmpty()
+        } catch (_: Exception) { false }
+        val allFrontedAdds = try {
+            val allFronted = PsiphonConfigPure.candidatesForDial(all, cdn, PsiphonMethodsPure.CDN_AUTO, region, null)
+            val specific = HashSet<String>()
+            for (p in listOf(PsiphonMethodsPure.CDN_AKAMAI, PsiphonMethodsPure.CDN_FASTLY, PsiphonMethodsPure.CDN_BUNNY)) {
+                try { specific += PsiphonConfigPure.candidatesForDial(all, cdn, p, region, null) } catch (_: Exception) {}
+            }
+            allFronted.any { it !in specific }
+        } catch (_: Exception) { false }
+        return CdnRotationInfo(counts, region, edgeCovered, allFrontedAdds)
+    }
+
+    /** v1.33: the rotation after a pinned CDN provider failed (see
+     *  [PsiphonRotationPure.plan]). Every step is logged with what it dials
+     *  and why; the stored pick is never rewritten. */
+    private fun rotateAfterPinnedFailure(
+        ctx: Context,
+        log: (String) -> Unit,
+        pinned: String,
+        pinnedDialable: Int,
+        kind: String,
+        t0: Long,
+        overall: Long,
+        exitOverride: String?,
+    ): Boolean {
+        val info = cdnRotationInfo(ctx, exitOverride)
+        val hasRecord = try { WarpFree.loadAll(ctx).isNotEmpty() } catch (_: Exception) { false }
+        val steps = PsiphonRotationPure.plan(pinned, info.counts, info.edgeCovered, info.allFrontedAdds, hasRecord)
+        log(PsiphonRotationPure.planLine(pinned, pinnedDialable, kind, steps))
+        if (!hasRecord) {
+            log("Psiphon rotation: no WARP record on this device — the direct method (OSSH over the WARP leg) is NOT tried from a CDN tap (a CDN tap never builds WARP)")
+        }
+        val wanted = exitOverride ?: try { PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx)) } catch (_: Exception) { null } ?: ""
+        val exitForSteps = if (info.region.isBlank() && wanted.isNotBlank()) "" else exitOverride
+        if (info.region.isBlank() && wanted.isNotBlank()) {
+            log("Psiphon rotation: the picked exit has no fronted server on any CDN — rotation steps use auto exit")
+        }
+        for ((i, step) in steps.withIndex()) {
+            if (SimpleConnect.cancelled) { log("Psiphon rotation: cancelled"); return false }
+            val left = overall - (System.currentTimeMillis() - t0)
+            val b = PsiphonRotationPure.stepBudgetMs(step, left)
+            if (b <= 0L) {
+                log("Psiphon rotation: tap budget (${overall / 1000}s) spent — not tried: " +
+                    steps.drop(i).joinToString(", ") { PsiphonRotationPure.stepLabel(it) })
+                break
+            }
+            log("Psiphon rotation step ${i + 1}/${steps.size}: ${PsiphonRotationPure.stepLabel(step)}, budget ${b / 1000}s " +
+                "— because ${PsiphonMethodsPure.providerDisplayName(pinned)} failed" +
+                (if (i > 0) " and the previous step(s) failed" else ""))
+            val labelFa = if (step.kind == PsiphonRotationPure.KIND_DIRECT) "مستقیم (از راه وارپ)" else CdnFastPathPure.tierLabelFa(step.provider)
+            tierStatus(ctx, "سایفون: امتحان $labelFa (${i + 1}/${steps.size})…",
+                "Psiphon: trying ${PsiphonRotationPure.stepLabel(step)} (${i + 1}/${steps.size})…")
+            quiesceService(ctx)
+            if (SimpleConnect.cancelled) { log("Psiphon rotation: cancelled"); return false }
+            val s0 = System.currentTimeMillis()
+            val ok = try {
+                if (step.kind == PsiphonRotationPure.KIND_DIRECT) {
+                    connectOneMethod(ctx, log, b, exitForSteps, PsiphonMethodsPure.METHOD_DIRECT, tierMode = true)
+                } else {
+                    connectOneMethod(ctx, log, b, exitForSteps, PsiphonMethodsPure.METHOD_CDN,
+                        providerOverride = CdnFastPathPure.providerForTier(step.provider), tierMode = true)
+                }
+            } catch (t: Throwable) {
+                log("Psiphon rotation: ${PsiphonRotationPure.stepLabel(step)} threw ${t.javaClass.simpleName}")
+                false
+            }
+            val took = (System.currentTimeMillis() - s0) / 1000
+            if (ok) {
+                log("Psiphon rotation: connected via ${PsiphonRotationPure.stepLabel(step)} in ${took}s " +
+                    "(tap total ${(System.currentTimeMillis() - t0) / 1000}s) — your pick stays ${PsiphonMethodsPure.providerDisplayName(pinned)}")
+                lastNoticeUserText = "${PsiphonMethodsPure.providerDisplayName(pinned)} وصل نشد؛ با $labelFa وصل شد (انتخاب شما عوض نشد)"
+                return true
+            }
+            if (SimpleConnect.cancelled) { log("Psiphon rotation: cancelled"); return false }
+            val why = PsiphonRotationPure.failureLabel(PsiphonRotationPure.failureKind(try { status(ctx) } catch (_: Exception) { "" }))
+            log("Psiphon rotation: ${PsiphonRotationPure.stepLabel(step)} did not connect (${took}s) — $why — next")
+        }
+        val userText = "سایفون با ${PsiphonMethodsPure.providerDisplayName(pinned)} و هیچ‌کدام از راه‌های دیگر وصل نشد — «اسکن خودکار» را در تنظیمات سایفون بزن یا شبکهٔ دیگری امتحان کن"
+        log("Psiphon rotation: every step failed (tap total ${(System.currentTimeMillis() - t0) / 1000}s) — one background re-verify for the next tap")
+        lastFailureUserText = userText
+        try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
+        try {
+            if (!SimpleConnect.cancelled) PsiphonAutoScanner.refreshPairsInBackground(ctx, emptyList(), log, verifyFirst = true)
+        } catch (_: Exception) {}
+        return false
+    }
+
+    /** v1.33: how many service-log lines the last wait loop drained. */
+    @Volatile var serviceLogDrainedUpTo: Int = 0
 
     /** v1.28: true once the current attempt started the :psiphon
      *  service (a fail-fast before the dial leaves it false). */
@@ -1656,6 +1810,23 @@ object PsiphonConnect {
             ))
         } catch (_: Exception) {}
         lastAttemptReachedDial = true
+        // v1.33 (log m6rC L97–L208): the previous attempt's service-log
+        // lines are cleared BEFORE this start — the drain below starts at
+        // 0 and used to re-read the old run's whole file (same teardown
+        // marker 1796639202111 logged twice, with new timestamps).
+        try {
+            // Lines the service wrote AFTER the last drain (its teardown,
+            // a notification action) are imported once, then the file goes.
+            val old = serviceLogFile(ctx).let { if (it.exists()) it.readLines().filter { l -> l.isNotBlank() } else emptyList() }
+            for (line in ServiceLogDrainPure.undrainedTail(old, serviceLogDrainedUpTo)) log(line)
+        } catch (_: Exception) {}
+        val svcLogCleared = try {
+            val f = serviceLogFile(ctx); !f.exists() || f.delete()
+        } catch (_: Exception) { false }
+        serviceLogDrainedUpTo = 0
+        val svcLinesBefore = if (svcLogCleared) 0 else try {
+            serviceLogFile(ctx).readLines().count { it.isNotBlank() }
+        } catch (_: Exception) { 0 }
         val ok = startService(ctx, configJson, exitForDial, log, runMethod, provider, invocationId)
         if (!ok) {
             log("Psiphon: could not start the :psiphon service")
@@ -1671,12 +1842,13 @@ object PsiphonConnect {
         // 5 s — then the wait continues, and the timeout line
         // below names the last known state instead of a bare
         // timeout.
-        var drained = 0
+        var drained = ServiceLogDrainPure.startOffset(svcLinesBefore, svcLogCleared)
         var warnedNoHeartbeat = false
         val deadline = System.currentTimeMillis() + budgetMs
         while (System.currentTimeMillis() < deadline) {
             val (lines, next) = drainServiceLog(ctx, drained)
             drained = next
+            serviceLogDrainedUpTo = next
             for (line in lines) log(line)
             val s = status(ctx)
             if (s.startsWith("connected|")) {

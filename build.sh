@@ -1,5 +1,6 @@
 #!/bin/bash
-# FreeNet2026(simple) — v1.32, code 33. Minimal Gradle-free build.
+# FreeNet2026(simple) — v1.33, code 34. Minimal Gradle-free build.
+# v1.33: Psiphon CDN pick rotates to the other CDN providers (and the WARP-chained direct method when a WARP record exists) when the pinned provider fails; single-server fail-fast; coarse→fine network-key fallback; no replayed service-log lines.
 # v1.32: WARP SNI scan (TLS pre-filter + real-traffic pair test), per-network dial memory (gateway + SNI + transport per ISP/carrier), IPv6 gateways with -6, stuck-connect fix.
 # v1.31: WARP is built only on a tap whose method uses WARP; fast clean-IP-first registration (8 s legs), parallel GOOL, two-phase build clock.
 # v1.26: paths adapted to the /workspace sandbox (no $HOME/workspace),
@@ -15,10 +16,10 @@ set -o pipefail
 TOOLS=${TOOLS:-/workspace/tools}
 FB=${FB:-/workspace/work/freenet-build}
 SRC=${SRC:-$(cd "$(dirname "$0")" && pwd)}
-W=${W:-/workspace/work/freenet-132/build}       # scratch, outside the tree
-FINAL=${FINAL:-/workspace/work/freenet-132/out}
-DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-132/debug.keystore}
-VER=1.32
+W=${W:-/workspace/work/freenet-133/build}       # scratch, outside the tree
+FINAL=${FINAL:-/workspace/work/freenet-133/out}
+DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-133/debug.keystore}
+VER=1.33
 JDK=$TOOLS/jdk
 BT=$TOOLS/sdk/build-tools/34.0.0
 ANDROID_JAR=$TOOLS/sdk/platforms/android-34/android.jar

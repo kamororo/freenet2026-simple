@@ -272,10 +272,49 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
     @Volatile private var totalSent: Long = -1L
     @Volatile private var totalReceived: Long = -1L
     @Volatile private var notifTicker: Thread? = null
+    /** v1.33 (user 14:10: the notification stayed after disconnect):
+     *  every notify() and the teardown's removal run under [notifLock];
+     *  once [notifSuppressed] is set by a teardown no tick (2 s stats,
+     *  10 s ping, switch refresh) may post again. */
+    private val notifLock = Any()
+    @Volatile private var notifSuppressed: Boolean = false
+    /** v1.33: true once startForeground succeeded (log m6rC era: the
+     *  manifest type connectedDevice lacked its prerequisite permission on
+     *  Android 14+, startForeground threw, and the live notification was a
+     *  plain notify() that stopForeground could never remove). */
+    @Volatile private var isForegroundNow: Boolean = false
+
+    private fun postNotif(n: Notification) {
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            synchronized(notifLock) {
+                if (NotifPostGatePure.mayPost(notifSuppressed, stopped, trafficVerified)) nm.notify(NOTIF_ID, n)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    /** v1.33: remove this service's notification for good (logged). */
+    private fun removeNotif(why: String) {
+        synchronized(notifLock) { notifSuppressed = true }
+        try { notifTicker?.interrupt() } catch (_: Throwable) {}
+        try {
+            stopForeground(Service.STOP_FOREGROUND_REMOVE)
+        } catch (_: Throwable) {}
+        isForegroundNow = false
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            synchronized(notifLock) { nm.cancel(NOTIF_ID) }
+        } catch (_: Throwable) {}
+        log("Psiphon notification removed ($why) — stopForeground(REMOVE) + cancel $NOTIF_ID; no later tick may re-post it")
+    }
     /** v1.12 (CxkM item 4): network-dial failures in the current
      *  method (fail-fast) + in the whole run (the final reason). */
     private val methodFailures = PsiphonMethodsPure.RungFailureCounter()
+    // v1.33 (log m6rC): ONE candidate in the iterator (a Bunny pick: 475 -> 1)
+    // was re-dialled ~once a second for the whole budget (meek 404 / closed).
+    private val singleServerFailFast = SingleServerFailFastPure()
     @Volatile private var runNetworkFailures: Int = 0
+    @Volatile private var singleServerFailed: Boolean = false
     /** v1.12 (CxkM item 3): the server this run connected to
      *  (library diagnosticID, from the ConnectedServer notice) —
      *  recorded on verify so the next run can check whether the
@@ -338,7 +377,68 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
     @Volatile private var waitingForMethod: Boolean = false
     private val regionLock = Object()
 
+    /** v1.33 (user 14:08: «قطع» / «اتصال مجدد» did nothing on the
+     *  Psiphon notification): the buttons target THIS service — it is the
+     *  running, foreground process the notification belongs to — instead
+     *  of a cold start of VpnActionService in the main process (MIUI /
+     *  Android 14+ could drop that start silently). This service logs the
+     *  tap, forwards it to VpnActionService (main process: the full proven
+     *  disconnect / the reconnect with the home settings) and, for «قطع»,
+     *  stops Psiphon HERE itself when the main process did not within
+     *  [NotifActionPure.DISCONNECT_WATCHDOG_MS] or the forward failed. */
+    private fun notifActionPending(action: String, requestCode: Int): android.app.PendingIntent {
+        val i = Intent(this, PsiphonVpnService::class.java).setAction(action)
+        return android.app.PendingIntent.getService(this, requestCode, i,
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun handleNotifAction(action: String) {
+        val live = trafficVerified || tunFd >= 0 || tunnel != null
+        val label = NotifActionPure.label(action)
+        log("Notification action received in :psiphon: $label (session ${if (live) "live" else "not live"}, foreground=$isForegroundNow)")
+        val forward = NotifActionPure.forwardAction(action)
+        val forwarded = try {
+            val fi = Intent(this, VpnActionService::class.java).setAction(forward)
+                .putExtra(NotifActionPure.EXTRA_SOURCE, NotifActionPure.SOURCE_PSIPHON)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(fi) else startService(fi)
+            true
+        } catch (t: Throwable) {
+            log("Notification action $label: forward to the main process FAILED (${t.javaClass.simpleName}: ${t.message?.take(120)})")
+            false
+        }
+        if (forwarded) log("Notification action $label: forwarded to the main process (VpnActionService $forward)")
+        if (action == NotifActionPure.PSIPHON_NOTIF_DISCONNECT) {
+            if (!forwarded || !live) {
+                localNotifDisconnect(label, if (!forwarded) "the forward failed" else "no live session")
+            } else {
+                Thread({
+                    try { Thread.sleep(NotifActionPure.DISCONNECT_WATCHDOG_MS) } catch (_: InterruptedException) {}
+                    if (NotifActionPure.localStopNeeded(forwarded, stopped)) {
+                        localNotifDisconnect(label, "the main process did not stop Psiphon within ${NotifActionPure.DISCONNECT_WATCHDOG_MS / 1000}s")
+                    }
+                }, "psiphon-notif-watchdog").apply { isDaemon = true }.start()
+            }
+        } else if (!forwarded) {
+            log("Notification action $label: the reconnect needs the main process — opening the app")
+            try {
+                startActivity(Intent(this, SimpleHomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun localNotifDisconnect(label: String, why: String) {
+        log("Notification action $label: stopping Psiphon in :psiphon itself ($why)")
+        try { PsiphonConnect.clearStatus(this) } catch (_: Throwable) {}
+        try { PsiphonConnect.deleteHeartbeat(this) } catch (_: Throwable) {}
+        if (stopped) removeNotif("notification disconnect, nothing left running") else stopPsiphon()
+        try { stopSelf() } catch (_: Throwable) {}
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == NotifActionPure.PSIPHON_NOTIF_DISCONNECT || intent?.action == NotifActionPure.PSIPHON_NOTIF_RECONNECT) {
+            handleNotifAction(intent.action ?: "")
+            return START_NOT_STICKY
+        }
         if (intent?.action == "STOP") {
             // v1.19 (audit BUG-09): a STOP whose gen does not
             // match the run this service started for is STALE —
@@ -541,6 +641,8 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 closeTunFd(leakedFd)
             }
             stopped = false
+            // v1.33: a new run may post its notification again.
+            synchronized(notifLock) { notifSuppressed = false }
             connected = false
             everConnected = false
             bridged = false
@@ -551,6 +653,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // verification, never inherited.
             try { PsiphonConnect.deleteHeartbeat(this) } catch (_: Exception) {}
             runNetworkFailures = 0
+            singleServerFailed = false
             connectedDiagnosticId = ""
             connectedProtocol = ""
             // v1.16 (item 6c): the winner's CDN fields are
@@ -566,6 +669,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             diagnosticIpById.clear()
             regionWaitDone = false
             methodFailures.reset()
+            singleServerFailFast.reset()
             methodResult = METHOD_NONE
             waitingForMethod = false
             currentMethod = ""
@@ -627,7 +731,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
             // v1.28 (item 15): the buttons run in VpnActionService
             // (main process, foreground) — they work with the app closed.
-            val disconnectPending = VpnActionService.pendingIntent(this, VpnActionService.ACTION_DISCONNECT, 11)
+            val disconnectPending = notifActionPending(NotifActionPure.PSIPHON_NOTIF_DISCONNECT, 11)
             val notif = Notification.Builder(this, NOTIF_CHANNEL)
                 .setContentTitle(AppLanguage.v2rayT(this, "سایفون", "Psiphon"))
                 .setContentText(AppLanguage.v2rayT(this, "در حال اتصال…", "Connecting…"))
@@ -637,7 +741,31 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                     AppLanguage.v2rayT(this, NotifTextPure.ACTION_DISCONNECT_FA, "Disconnect"), disconnectPending)
                 .setOngoing(true)
                 .build()
-            startForeground(NOTIF_ID, notif)
+            var lastErr: Throwable? = null
+            for (type in FgsTypePure.psiphonTypeOrder(Build.VERSION.SDK_INT)) {
+                try {
+                    when (type) {
+                        FgsTypePure.TYPE_CONNECTED_DEVICE ->
+                            startForeground(NOTIF_ID, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+                        FgsTypePure.TYPE_SPECIAL_USE ->
+                            startForeground(NOTIF_ID, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                        else -> startForeground(NOTIF_ID, notif)
+                    }
+                    isForegroundNow = true
+                    log("Psiphon notification: foreground service started (type $type)")
+                    lastErr = null
+                    break
+                } catch (t: Throwable) {
+                    lastErr = t
+                    log("Psiphon notification: startForeground type $type refused (${t.javaClass.simpleName}: ${t.message?.take(160)})")
+                }
+            }
+            if (lastErr != null) {
+                Log.w(TAG, "startForeground refused: ${lastErr.message}")
+                log("Psiphon notification: NOT foreground — posted as a plain notification (removed by cancel at teardown)")
+                synchronized(notifLock) { notifSuppressed = false }
+                try { nm.notify(NOTIF_ID, notif) } catch (_: Throwable) {}
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "startForeground refused: ${t.message}")
         }
@@ -685,10 +813,8 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                     val ok = try { quickProbe() } catch (_: Throwable) { false }
                     if (ok) ping = android.os.SystemClock.elapsedRealtime() - t0
                 }
-                try {
-                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                    if (!stopped && trafficVerified) nm.notify(NOTIF_ID, buildLiveNotification(down, up, ping))
-                } catch (_: Throwable) {}
+                if (notifSuppressed || stopped || !trafficVerified) break
+                try { postNotif(buildLiveNotification(down, up, ping)) } catch (_: Throwable) {}
                 try { Thread.sleep(NotifTextPure.TICK_MS) } catch (_: InterruptedException) { break }
             }
         }, "psiphon-notif")
@@ -724,10 +850,10 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             .setOnlyAlertOnce(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel,
                 if (fa) NotifTextPure.ACTION_DISCONNECT_FA else "Disconnect",
-                VpnActionService.pendingIntent(this, VpnActionService.ACTION_DISCONNECT, 11))
+                notifActionPending(NotifActionPure.PSIPHON_NOTIF_DISCONNECT, 11))
             .addAction(android.R.drawable.ic_popup_sync,
                 if (fa) NotifTextPure.ACTION_RECONNECT_FA else "Reconnect",
-                VpnActionService.pendingIntent(this, VpnActionService.ACTION_RECONNECT, 13))
+                notifActionPending(NotifActionPure.PSIPHON_NOTIF_RECONNECT, 13))
             .build()
     }
 
@@ -1086,6 +1212,10 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             "(unreachable / refused / timeout): this network appears to block " +
             "Psiphon servers through the WARP leg; try another method, Wi-Fi or another SIM"
         } else ""
+        if (singleServerFailed) {
+            failRun(myGen, "the only dialable server (single server) kept failing on this CDN path (meek closed / HTTP error) — rotating")
+            return false
+        }
         failRun(myGen, "No Psiphon method connected on this network" +
             (if (egress.isNotBlank()) " with preferred exit $egress (try auto exit)" else "") +
             networkHint +
@@ -1701,6 +1831,16 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 reportMethod(METHOD_EXITED)
             }
         }
+        // v1.33 (log m6rC 13:56:44–13:57:16): a run whose iterator holds a
+        // SINGLE candidate stops after SingleServerFailFastPure.THRESHOLD
+        // failures of it — the main process then rotates to another CDN
+        // provider / method instead of waiting out the budget.
+        if (waitingForMethod && singleServerFailFast.note(message)) {
+            log("Psiphon method $currentMethod: the only candidate server failed ${singleServerFailFast.failures}× " +
+                "(meek closed / HTTP error from the CDN) — single server dead on this path; failing this attempt fast so the tap can rotate")
+            singleServerFailed = true
+            reportMethod(METHOD_EXITED)
+        }
         // v1.12 CxkM item 3 — the connected server's diagnostic
         // ID (and protocol token when the line names one), for
         // the last-verified-server record the next run audits
@@ -2093,6 +2233,9 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             if (stopped) return
             stopped = true
         }
+        // v1.33: from this instant no stats tick may post the notification.
+        synchronized(notifLock) { notifSuppressed = true }
+        try { notifTicker?.interrupt() } catch (_: Throwable) {}
         // v1.19 (audit BUG-05/BUG-07): capture the fd + the
         // teardown start NOW, in the sync part — the worker
         // below closes ONLY this fd, and a connected| verdict
@@ -2176,7 +2319,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // PsiphonConnect.clearConnectingStatus).
             try { PsiphonConnect.clearConnectingStatus(this) } catch (_: Exception) {}
             if (stopService) {
-                try { stopForeground(true) } catch (_: Exception) {}
+                removeNotif("teardown, the connection is stopped")
                 stopSelf()
             }
             // v1.19 (user TOP priority — the icon stays): the
@@ -2276,10 +2419,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 connectedRegionName = PsiphonRegions.name(connectedRegionCode)
             }
             notifResetGen++
-            try {
-                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-                if (!stopped && trafficVerified) nm.notify(NOTIF_ID, buildLiveNotification(-1L, -1L, -1L))
-            } catch (_: Throwable) {}
+            try { postNotif(buildLiveNotification(-1L, -1L, -1L)) } catch (_: Throwable) {}
         } else {
             // The main process revert-dials the old exit; leave
             // the TUN + bridge up for it. Do NOT fail() here —
@@ -2400,6 +2540,12 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             java.io.File(filesDir, "psiphon_service_dead").writeText("${System.currentTimeMillis()}")
         } catch (_: Exception) {}
         stopPsiphon()
+        // v1.33: the service is gone — nothing of it may stay in the shade.
+        try {
+            synchronized(notifLock) { notifSuppressed = true }
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            synchronized(notifLock) { nm.cancel(NOTIF_ID) }
+        } catch (_: Throwable) {}
         super.onDestroy()
     }
 }

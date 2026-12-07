@@ -252,7 +252,8 @@ object TestV125Model {
                 scanner.contains("MeekDemotionPure.keptIpsBySni(groups, failures, System.currentTimeMillis())") &&
                 // UPDATED for v1.27: + the CDN auto ladder's two
                 // reads (before / after its one verify) = 6 sites.
-                connect.split("PsiphonAutoScanner.filterDemotedPairs(ctx,").size - 1 == 6)
+                // UPDATED for v1.33: + the pinned-provider rotation's read (cdnRotationInfo) = 7 sites.
+                connect.split("PsiphonAutoScanner.filterDemotedPairs(ctx,").size - 1 == 7)
         check("(5i) preresolvedForDial stays EXACTLY as v1.23 pinned it (the old V122 pin guards the pair-only gate verbatim)",
             !config.contains("filterDemotedPairs") &&
                 config.contains("PsiphonConfigPure.verifiedPreresolvedCidrs(verifiedPairs, dialEntries)"))

@@ -314,6 +314,9 @@ class VpnClientService : VpnService(), libv2ray.CoreCallbackHandler {
      *  entry must never break connecting. */
     private fun startNotif(kind: String, name: String?, host: String?) {
         stopNotif()
+        // v1.33: a NEW session may post again (stopNotif / a disconnect
+        // closed the gate so no late tick re-posts a removed notification).
+        VpnNotification.allowPosting()
         notifKind = kind
         notifName = name
         notifHost = host
@@ -384,7 +387,7 @@ class VpnClientService : VpnService(), libv2ray.CoreCallbackHandler {
         notifHandler = null
         try { notifThread?.quitSafely() } catch (_: Throwable) {}
         notifThread = null
-        try { stopForeground(true) } catch (_: Throwable) {}
+        try { stopForeground(STOP_FOREGROUND_REMOVE) } catch (_: Throwable) {}
         VpnNotification.showDisconnected(this)
     }
 
