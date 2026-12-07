@@ -92,6 +92,21 @@ object AshaCarrier {
     fun fragmentOnForCarrier(carrierClass: String): Boolean =
         carrierClass != "mci" && carrierClass != "unknown"
 
+    /** v1.32 — the raw operator facts of the active data SIM (simOp,
+     *  netOp, simName, netName) for the fine network key (an Aptel SIM
+     *  on the MCI network classifies "mci" like a plain MCI SIM; its
+     *  operator code / name tells them apart). Never throws. */
+    fun operatorInfo(context: Context): List<String> {
+        val tm = try { resolveActiveTelephony(context) } catch (_: Exception) { null }
+            ?: return listOf("", "", "", "")
+        return listOf(
+            runCatching { tm.simOperator.orEmpty() }.getOrDefault(""),
+            runCatching { tm.networkOperator.orEmpty() }.getOrDefault(""),
+            runCatching { tm.simOperatorName.orEmpty() }.getOrDefault(""),
+            runCatching { tm.networkOperatorName.orEmpty() }.getOrDefault("")
+        )
+    }
+
     private fun checkTelephony(context: Context): String {
         val tm = resolveActiveTelephony(context) ?: return "unknown"
         val simOp = runCatching { tm.simOperator.orEmpty() }.getOrDefault("")

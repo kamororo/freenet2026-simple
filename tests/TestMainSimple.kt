@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"32\""))
-        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.31\""))
+        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"33\""))
+        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.32\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -638,6 +638,11 @@ object TestMainSimple {
             // this app's own releases — UpdateCheckPure is the ONE
             // place a GitHub URL may appear.
             .filterNot { it.startsWith("UpdateCheckPure.kt:") }
+            // UPDATED for v1.32: "github.com" is one of the user's WARP SNI
+            // candidates (a TLS server name sent to Cloudflare gateway IPs —
+            // no request ever goes to GitHub). Only that candidate line in
+            // V132Pure is excepted.
+            .filterNot { it.startsWith("V132Pure.kt:") && it.contains("\"github.com\"") && !it.contains("http") }
         check("zero github.com/api.github.com in kept Kotlin (Tun2proxy JNI package excepted)",
             githubHits.isEmpty())
         if (githubHits.isNotEmpty()) githubHits.forEach { println("  github hit: $it") }
@@ -1238,7 +1243,8 @@ object TestMainSimple {
             warpFree.contains("const val MAX_WARP_REPLACEMENTS = 3"))
         check("the judge no longer draws from the rotation budget — the session-start hunt owns it alone (v1.20 item 1)",
             simple.contains("FreeportPure.RotationBudget(WarpFree.MAX_WARP_REPLACEMENTS)") &&
-                simple.contains("connectWarpHeadlessTunOnce(ctx, cur, budget, excludeGateways = tried, goolWaitCapMs = goolWaitCapMs)") &&
+                // UPDATED for v1.32: the call also passes the network epoch (mid-connect network change)
+                simple.contains("connectWarpHeadlessTunOnce(ctx, cur, budget, excludeGateways = tried, goolWaitCapMs = goolWaitCapMs, netEpochAtStart = netEpochAtStart)") &&
                 simple.contains("if (!budget.tryConsume()) break") &&
                 !simple.contains("TunResult.Slow"))
         check("judge is detached after the green handover (spawned on a daemon thread, never inside the worker)",
@@ -1682,7 +1688,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.29 / code 30 (UPDATED for v1.29)",
-            buildSh.contains("v1.31, code 32"))
+            buildSh.contains("v1.32, code 33"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2750,6 +2756,13 @@ object TestMainSimple {
         // registration with 8 s legs; parallel GOOL; early persist;
         // two-phase build clock; 1.31/32).
         TestV131Model.main(arrayOf())
+
+        // ---------- v1.32 suite ----------
+        // TestV132Model (WARP SNI scan: TLS pre-filter + real-traffic
+        // pair test, per-network dial memory keyed by the fine network
+        // identity, IPv6 gateways with -6, stuck-connect fix, mid-connect
+        // network change; 1.32/33).
+        TestV132Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

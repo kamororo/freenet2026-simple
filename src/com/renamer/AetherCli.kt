@@ -508,21 +508,38 @@ object AetherCli {
     fun peerHostPort(ip: String, port: Int): String =
         if (ip.contains(":")) "[$ip]:$port" else "$ip:$port"
 
+    /** v1.32 — the MASQUE TLS server name every dial sends (H2 AND H3:
+     *  aether's --masque-sni covers both ClientHellos; the CONNECT
+     *  :authority stays cloudflareaccess.com). Set per network by
+     *  WarpDial (the remembered or freshly scanned pair) before a connect
+     *  or a build; the default is aether's own. Log TJsa: every dial sent
+     *  www.cloudflare.com and IPv4 gateways answered connect-ip 400. */
+    @Volatile var dialSni: String = WarpSniPure.DEFAULT_SNI
+
+    /** v1.32 — an IPv6 peer needs "-6" (aether: "scan/connect over IPv6
+     *  only"); start() appends "-4" whenever no IP-version flag is given,
+     *  which made every IPv6 gateway undialable before. */
+    fun ipVersionArgs(gatewayIp: String): List<String> =
+        if (gatewayIp.contains(":")) listOf("-6") else emptyList()
+
     fun buildMasqueArgs(
         socksPort: Int,
         gatewayIp: String,
         gatewayPort: Int,
-        h2: Boolean
+        h2: Boolean,
+        sni: String = dialSni
     ): List<String> {
         require(socksPort in 1024..65535) { "SOCKS port out of range" }
+        val useSni = if (WarpSniPure.isValidSni(sni)) sni.trim().lowercase() else WarpSniPure.DEFAULT_SNI
         val args = mutableListOf(
             "--bind", "127.0.0.1:$socksPort",
             "--protocol", "masque",
             "--log-level", "info",
             "--peer", peerHostPort(gatewayIp, gatewayPort),
-            "--masque-sni", "www.cloudflare.com"
+            "--masque-sni", useSni
         )
         if (h2) args += "--h2"
+        args += ipVersionArgs(gatewayIp)
         return args
     }
 
@@ -558,7 +575,7 @@ object AetherCli {
         )
         if (quickReconnect) args += "--quick-reconnect"
         args += "--masque-sni"
-        args += "www.cloudflare.com"
+        args += if (WarpSniPure.isValidSni(dialSni)) dialSni.trim().lowercase() else WarpSniPure.DEFAULT_SNI
         return args
     }
 
@@ -590,17 +607,20 @@ object AetherCli {
         gatewayIp: String,
         gatewayPort: Int,
         h2: Boolean,
-        goolPeer: String?
+        goolPeer: String?,
+        sni: String = dialSni
     ): List<String> {
         require(socksPort in 1024..65535) { "SOCKS port out of range" }
+        val useSni = if (WarpSniPure.isValidSni(sni)) sni.trim().lowercase() else WarpSniPure.DEFAULT_SNI
         val args = mutableListOf(
             "--bind", "127.0.0.1:$socksPort",
             "--protocol", "gool",
             "--log-level", "info",
             "--peer", peerHostPort(gatewayIp, gatewayPort),
-            "--masque-sni", "www.cloudflare.com"
+            "--masque-sni", useSni
         )
         if (h2) args += "--h2"
+        args += ipVersionArgs(gatewayIp)
         val inner = goolPeer?.trim().orEmpty()
         if (inner.isNotBlank()) {
             args += "--gool-peer"

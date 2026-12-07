@@ -175,8 +175,45 @@ object SimpleConnect {
      *  cancel that arrived after the tap. */
     @Volatile var cancelled: Boolean = false
 
-    fun requestCancel() { cancelled = true }
+    fun requestCancel() { synchronized(cancelLock) { cancelled = true; cancelSeq++ } }
     fun clearCancel() { cancelled = false }
+
+    /** v1.32 (log TJsa L287–L328) — the cancel sequence: bumped by every
+     *  cancel. A tap that finds a cancelled worker still holding the
+     *  connect claim must NOT clear the flag (the v1.31 bug: a connect tap
+     *  0.42 s after a cancel tap cleared it, the old worker never saw its
+     *  cancel, kept the claim through a 12 s verify + a GOOL fallback, and
+     *  every tap was refused "another connect is already starting" until
+     *  the app restarted). The new worker waits for the old one to unwind
+     *  ([awaitPreviousConnectGone]) and clears the flag only if no newer
+     *  cancel landed meanwhile ([clearCancelIfStill]). */
+    private val cancelLock = Any()
+    @Volatile var cancelSeq: Long = 0L
+
+    fun clearCancelIfStill(seqAtTap: Long): Boolean = synchronized(cancelLock) {
+        if (ConnectCancelPure.mayClearCancel(seqAtTap, cancelSeq, isConnectStarting())) {
+            cancelled = false
+            true
+        } else false
+    }
+
+    /** Wait (worker thread) until no connect worker holds the claim. The
+     *  old worker sees the cancel flag (still set) and unwinds; its live
+     *  attempt is stopped so a blocking probe returns at once. */
+    fun awaitPreviousConnectGone(ctx: Context, maxMs: Long = ConnectCancelPure.PREV_WORKER_WAIT_MS): Boolean {
+        if (!isConnectStarting()) return true
+        try {
+            AppLog.append(ctx, "simple",
+                "اتصال قبلی هنوز در حال توقف است؛ منتظر می‌مانیم (حداکثر ${maxMs / 1000} ثانیه).",
+                "A cancelled connect is still unwinding; waiting for it (max ${maxMs / 1000}s) instead of refusing the tap.")
+        } catch (_: Exception) {}
+        try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
+        val deadline = System.currentTimeMillis() + maxMs
+        while (isConnectStarting() && System.currentTimeMillis() < deadline) {
+            try { Thread.sleep(150) } catch (_: Exception) { break }
+        }
+        return !isConnectStarting()
+    }
 
     // ---------- prefs: method + stored pings ----------
 
@@ -1445,16 +1482,24 @@ object SimpleConnect {
         // the session attempts fail with 400).
         try { AetherBridge.clearRefusedMasque() } catch (_: Exception) {}
         val budget = FreeportPure.RotationBudget(WarpFree.MAX_WARP_REPLACEMENTS)
+        // v1.32: the per-network dial (gateway + SNI + transport) — the
+        // network's remembered pair is dialled directly (no scan); a
+        // network with no pair gets the SNI scan first (log TJsa: the
+        // "mci" pair was replayed on "wifi" and refused with 400).
+        var netEpochAtStart = WarpDial.netEpoch
+        var dialPrep = try { WarpDial.prepareForConnect(ctx, rec) { cancelled } } catch (_: Throwable) { null }
+        var dialScanRan = dialPrep?.source == "scan" || dialPrep == null
+        var netRestarts = 0
         // v1.17 item 6(a): the FIRST gateway is the speed scan's
         // winner (recorded speed + fresh latency); the record
         // gateway stays the fallback. The scan runs once per
         // connect, before any session is raised.
-        val firstGw = try {
+        val firstGw = dialPrep?.gw ?: try {
             pickFastestGateway(ctx, rec.gatewayIp) { line ->
                 try { AppLog.append(ctx, "warp", line, line) } catch (_: Exception) {}
             }
         } catch (_: Exception) { rec.gatewayIp }
-        var cur = rec.copy(gatewayIp = firstGw)
+        var cur = WarpDialApply.recFor(rec, firstGw, dialPrep?.carrier)
         val tried = mutableSetOf(firstGw)
         // v1.19 (audit BUG-16): one rung fallback on a HARD
         // session failure — the old code retried only the same
@@ -1471,8 +1516,14 @@ object SimpleConnect {
         var goolWaitCapMs: Long? = null
         while (true) {
             if (cancelled) return false
-            when (connectWarpHeadlessTunOnce(ctx, cur, budget, excludeGateways = tried, goolWaitCapMs = goolWaitCapMs)) {
+            when (connectWarpHeadlessTunOnce(ctx, cur, budget, excludeGateways = tried, goolWaitCapMs = goolWaitCapMs, netEpochAtStart = netEpochAtStart)) {
                 TunResult.Ok -> {
+                    // v1.32: the working pair is THIS network's from now on.
+                    try {
+                        val okGw = try { AetherBridge.lastSessionGateway } catch (_: Exception) { null } ?: cur.gatewayIp
+                        val key = dialPrep?.key ?: NetworkProfile.currentKey(ctx)
+                        WarpDial.remember(ctx, key, okGw, AetherCli.dialSni, cur.alpn, "connected, real traffic")
+                    } catch (_: Exception) {}
                     // v1.17 item 6(a): persist the session's final
                     // gateway on the record when it differs from
                     // the record's (TunOnce saves only its own
@@ -1488,10 +1539,42 @@ object SimpleConnect {
                     return true
                 }
                 TunResult.Failed -> {
+                    if (cancelled) return false
                     val identityError = try { AetherBridge.lastIdentityError } catch (_: Exception) { null }
                     val refused = try {
                         AetherBridge.lastSessionStartRefused
                     } catch (_: Exception) { false }
+                    // v1.32: the network changed mid-connect — restart the
+                    // dial on the NEW network's pair (or scan it), never
+                    // finish on the old network's (log TJsa L285–L305).
+                    if (WarpDial.netEpoch != netEpochAtStart && netRestarts < 1 && identityError == null) {
+                        netRestarts++
+                        netEpochAtStart = WarpDial.netEpoch
+                        try { AetherBridge.clearRefusedMasque() } catch (_: Exception) {}
+                        dialPrep = try { WarpDial.prepareForConnect(ctx, rec) { cancelled } } catch (_: Throwable) { null }
+                        dialScanRan = dialPrep?.source == "scan" || dialPrep == null
+                        val gw2 = dialPrep?.gw ?: rec.gatewayIp
+                        tried.clear(); tried += gw2
+                        cur = WarpDialApply.recFor(rec, gw2, dialPrep?.carrier)
+                        continue
+                    }
+                    // v1.32: a remembered pair that no longer works is
+                    // dropped and THIS network is re-scanned once (SNI +
+                    // gateway) before the rung fallback.
+                    if (!dialScanRan && identityError == null && !refused) {
+                        dialScanRan = true
+                        val key = dialPrep?.key ?: NetworkProfile.currentKey(ctx)
+                        try { WarpDial.forget(ctx, key, "the remembered pair failed") } catch (_: Exception) {}
+                        val again = try { WarpDial.prepareForConnect(ctx, rec) { cancelled } } catch (_: Throwable) { null }
+                        if (cancelled) return false
+                        if (again != null) {
+                            dialPrep = again
+                            try { AetherBridge.clearRefusedMasque() } catch (_: Exception) {}
+                            tried += again.gw
+                            cur = WarpDialApply.recFor(rec, again.gw, again.carrier)
+                            continue
+                        }
+                    }
                     if (!rungFallbackTried && identityError == null && !refused &&
                         (cur.rung == WarpFree.RUNG_AETHER || cur.rung == WarpFree.RUNG_GOOL)) {
                         rungFallbackTried = true
@@ -1812,7 +1895,10 @@ object SimpleConnect {
         rec: WarpFree.WarpRecord,
         budget: FreeportPure.RotationBudget,
         excludeGateways: Set<String> = emptySet(),
-        goolWaitCapMs: Long? = null
+        goolWaitCapMs: Long? = null,
+        // v1.32: the network epoch at the connect's start — a network
+        // change mid-attempt ends this attempt at once.
+        netEpochAtStart: Int = WarpDial.netEpoch
     ): TunResult {
             // The page's warpConnect guards, headless: a
             // live WG tunnel or another section's Xray
@@ -1917,7 +2003,7 @@ object SimpleConnect {
                         // at once; the check after the attempt
                         // stops a session that came up AFTER the
                         // tap from ever reaching the service.
-                        if (cancelled) {
+                        if (cancelled || WarpDial.netEpoch != netEpochAtStart) {
                             try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
                             return TunResult.Failed
                         }
@@ -2063,6 +2149,15 @@ object SimpleConnect {
             var sawHttpAnswer = false
             var proven = false
             while (System.currentTimeMillis() < verifyDeadline) {
+                if (WarpDial.netEpoch != netEpochAtStart && !cancelled) {
+                    try {
+                        AppLog.append(ctx, "warp",
+                            "«${useRec.name}»: شبکه وسط بررسی عوض شد؛ این تلاش متوقف شد.",
+                            "“${LogLang.enSafe(rec.name, "WARP config")}”: the network changed during the verify; this attempt was stopped.")
+                    } catch (_: Exception) {}
+                    stopWarpTunAttempt(ctx, isSessionRung)
+                    return TunResult.Failed
+                }
                 if (cancelled) {
                     try {
                         AppLog.append(ctx, "warp",

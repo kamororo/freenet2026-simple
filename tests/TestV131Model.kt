@@ -215,10 +215,10 @@ object TestV131Model {
             ensure.contains("WARP build budget (\$phase) reached — the connect stops waiting."))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.31 / 32", manifest.contains("android:versionCode=\"32\"") && manifest.contains("android:versionName=\"1.31\""))
-        check("(v) About fallback 1.31", home.contains("?: \"1.31\"") && home.contains("} catch (_: Exception) { \"1.31\" }"))
-        check("(v) build.sh 1.31 header + paths",
-            buildSh.contains("v1.31, code 32") && buildSh.contains("VER=1.31") && buildSh.contains("/workspace/work/freenet-131/out") &&
+        check("(v) manifest 1.32 / 33 (UPDATED for v1.32)", manifest.contains("android:versionCode=\"33\"") && manifest.contains("android:versionName=\"1.32\""))
+        check("(v) About fallback 1.32 (UPDATED for v1.32)", home.contains("?: \"1.32\"") && home.contains("} catch (_: Exception) { \"1.32\" }"))
+        check("(v) build.sh 1.32 header + paths (UPDATED for v1.32)",
+            buildSh.contains("v1.32, code 33") && buildSh.contains("VER=1.32") && buildSh.contains("/workspace/work/freenet-132/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1"))
 
         println("== TestV131Model: passed=$passed failed=$failed ==")

@@ -96,7 +96,9 @@ object NetworkProfile {
         return try {
             val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return "unknown"
-            val net = cm.activeNetwork ?: return "unknown"
+            // v1.32: the UNDERLYING network (our own VPN must never turn
+            // the key into "unknown" mid-connect).
+            val net = underlyingNetwork(ctx) ?: cm.activeNetwork ?: return "unknown"
             val caps = cm.getNetworkCapabilities(net) ?: return "unknown"
             when {
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
@@ -107,11 +109,131 @@ object NetworkProfile {
         } catch (_: Exception) { "unknown" }
     }
 
-    /** The current network's key (carrier + transport). */
+    /** The current network's key. v1.32: the FINE key (NetKeyPure):
+     *  mobile = carrier class + SIM operator code + operator name
+     *  ("mci:43211:mci", an Aptel SIM reads its own); Wi-Fi / ethernet =
+     *  "wifi" / "fixed" + the public-IP ASN once looked up for this
+     *  attached network ("wifi:as58224"). The coarse class (the v1.31 key)
+     *  is [currentCoarseKey]. Non-blocking: the ASN comes from the cache
+     *  ([resolveAsnBlocking] / [prefetchAsn] fill it). */
     fun currentKey(ctx: Context): String {
+        val carrier = runCatching { AshaCarrier.carrierClass(ctx) }.getOrDefault("unknown")
+        val transport = transportOf(ctx)
+        val op = runCatching { AshaCarrier.operatorInfo(ctx) }.getOrDefault(listOf("", "", "", ""))
+        val asn = if (NetKeyPure.needsAsn(transport)) cachedAsn(ctx) else null
+        return NetKeyPure.fineKey(transport, carrier, op[0], op[1], op[2], op[3], asn)
+    }
+
+    /** The v1.31 coarse key ("mci" / "wifi" / …). */
+    fun currentCoarseKey(ctx: Context): String {
         val carrier = runCatching { AshaCarrier.carrierClass(ctx) }.getOrDefault("unknown")
         return networkKeyFor(carrier, transportOf(ctx))
     }
+
+    // ---- v1.32: the underlying network, its ASN, its IPv6 ----
+
+    /** The non-VPN network carrying the device's traffic (the active one
+     *  when it is not a VPN, else the first validated non-VPN network with
+     *  INTERNET). */
+    fun underlyingNetwork(ctx: Context): Network? = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (cm == null) null else {
+            val act = cm.activeNetwork
+            val actCaps = act?.let { cm.getNetworkCapabilities(it) }
+            if (act != null && actCaps != null && !actCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) act
+            else {
+                @Suppress("DEPRECATION")
+                cm.allNetworks.firstOrNull { n ->
+                    val c = cm.getNetworkCapabilities(n)
+                    c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                        c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                } ?: cm.allNetworks.firstOrNull { n ->
+                    val c = cm.getNetworkCapabilities(n)
+                    c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
+                        c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                }
+            }
+        }
+    } catch (_: Exception) { null }
+
+    /** ASN per attached network (by its handle); 0 = looked up, unknown. */
+    private val asnByHandle = java.util.concurrent.ConcurrentHashMap<Long, Pair<Int, Long>>()
+    private const val ASN_NEG_TTL_MS = 10L * 60 * 1000
+    @Volatile var lastAsnOrg: String = ""
+
+    fun cachedAsn(ctx: Context): Int? {
+        val n = underlyingNetwork(ctx) ?: return null
+        val e = asnByHandle[n.networkHandle] ?: return null
+        return e.first.takeIf { it > 0 }
+    }
+
+    private fun httpGetOn(net: Network, url: String, timeoutMs: Int): String? = try {
+        val c = net.openConnection(java.net.URL(url)) as java.net.HttpURLConnection
+        c.connectTimeout = timeoutMs
+        c.readTimeout = timeoutMs
+        c.instanceFollowRedirects = false
+        c.setRequestProperty("User-Agent", "Mozilla/5.0")
+        try {
+            if (c.responseCode in 200..299) c.inputStream.bufferedReader().use { it.readText().take(4096) } else null
+        } finally { try { c.disconnect() } catch (_: Exception) {} }
+    } catch (_: Exception) { null }
+
+    /** Look the public-IP ASN of the underlying network up (two sources in
+     *  parallel — speed.cloudflare.com/meta and ip-api.com — first answer
+     *  wins), bounded by [capMs]. Worker threads only. Cached per network;
+     *  a miss is cached for 10 min so a tap never pays twice. */
+    fun resolveAsnBlocking(ctx: Context, capMs: Long = 2_500L): Int? {
+        val n = underlyingNetwork(ctx) ?: return null
+        val now = System.currentTimeMillis()
+        asnByHandle[n.networkHandle]?.let { (asn, at) ->
+            if (asn > 0 || now - at < ASN_NEG_TTL_MS) return asn.takeIf { it > 0 }
+        }
+        val result = java.util.concurrent.atomic.AtomicReference<Int?>(null)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val t = (capMs - 300).coerceAtLeast(800L).toInt()
+        val jobs = listOf(
+            Runnable {
+                val body = httpGetOn(n, "https://speed.cloudflare.com/meta", t)
+                val asn = body?.let { NetKeyPure.parseCfMetaAsn(it) }
+                if (asn != null && result.compareAndSet(null, asn)) {
+                    lastAsnOrg = NetKeyPure.parseCfMetaOrg(body)
+                    latch.countDown()
+                }
+            },
+            Runnable {
+                val body = httpGetOn(n, "http://ip-api.com/line/?fields=as", t)
+                val asn = body?.let { NetKeyPure.parseAsLine(it) }
+                if (asn != null && result.compareAndSet(null, asn)) {
+                    lastAsnOrg = body.trim().substringAfter(' ', "").take(40)
+                    latch.countDown()
+                }
+            }
+        )
+        for (j in jobs) Thread(j, "asn-lookup").apply { isDaemon = true }.start()
+        try { latch.await(capMs, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+        val asn = result.get()
+        asnByHandle[n.networkHandle] = (asn ?: 0) to System.currentTimeMillis()
+        return asn
+    }
+
+    /** Fire-and-forget ASN lookup (network change) for Wi-Fi / ethernet. */
+    fun prefetchAsn(ctx: Context) {
+        try {
+            if (!NetKeyPure.needsAsn(transportOf(ctx))) return
+            val app = ctx.applicationContext
+            Thread({ try { resolveAsnBlocking(app, 3_000L) } catch (_: Throwable) {} }, "asn-prefetch")
+                .apply { isDaemon = true }.start()
+        } catch (_: Exception) {}
+    }
+
+    /** True when the underlying network has a global IPv6 address. */
+    fun networkHasGlobalV6(ctx: Context): Boolean = try {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val n = underlyingNetwork(ctx)
+        val lp = if (cm != null && n != null) cm.getLinkProperties(n) else null
+        lp != null && NetKeyPure.hasGlobalIpv6(lp.linkAddresses.map { it.address.hostAddress ?: "" })
+    } catch (_: Exception) { false }
 
     /** The carrier class right now (for the fragment
      *  flag on a winner — the key alone cannot tell it
@@ -492,9 +614,29 @@ object NetworkMonitor {
                     cm.registerNetworkCallback(req, object : ConnectivityManager.NetworkCallback() {
                         override fun onAvailable(network: Network) {
                             try {
+                                // v1.32: the ASN of a new Wi-Fi is looked up in
+                                // the background (one small HTTPS request, not a
+                                // WARP scan) so the next tap reads the fine key.
+                                NetworkProfile.prefetchAsn(appCtx)
                                 val key = NetworkProfile.currentKey(appCtx)
                                 val prev = lastKey
                                 lastKey = key
+                                // v1.32 (log TJsa L285: wifi → mci at 12:48:50
+                                // during the verify of a 12:48:41 connect): a
+                                // network change while a connect is starting
+                                // makes the WARP dial restart on the NEW
+                                // network's pair instead of finishing on a
+                                // dead path.
+                                try {
+                                    val act = ConnectCancelPure.midConnectAction(prev, key,
+                                        SimpleConnect.isConnectStarting(), SimpleConnect.isConnected(appCtx))
+                                    if (act == "restart-dial") {
+                                        WarpDial.noteNetworkChanged()
+                                        AppLog.append(appCtx, "warp",
+                                            "شبکه وسط اتصال عوض شد: $prev ← $key؛ اتصال وارپ روی جفتِ شبکهٔ جدید از نو شروع می‌شود.",
+                                            "Network changed mid-connect: ${LogLang.enSafe(prev ?: "", "network")} → ${LogLang.enSafe(key, "network")}; the WARP dial restarts on the new network's pair.")
+                                    }
+                                } catch (_: Exception) {}
                                 // v1.31: no idle background WARP scan — only
                                 // while WARP is in use (a live WARP session,
                                 // a live Psiphon chain over the WARP leg) or

@@ -100,7 +100,12 @@ class VpnActionReceiver : BroadcastReceiver() {
             } catch (_: Throwable) { openVpnActivity(ctx); return false }
             // The cancel flag is cleared BEFORE the connect (v1.3
             // instant-cancel rule) — a stale flag must never abort it.
-            SimpleConnect.clearCancel()
+            // v1.32: never clear it under a cancelled worker that still
+            // holds the claim — wait for it, then clear sequence-checked.
+            if (SimpleConnect.isConnectStarting()) {
+                val seq = SimpleConnect.cancelSeq
+                if (!SimpleConnect.awaitPreviousConnectGone(ctx) || !SimpleConnect.clearCancelIfStill(seq)) return false
+            } else SimpleConnect.clearCancel()
             val ok = try { SimpleConnect.connectHome(ctx) {} } catch (_: Throwable) { false }
             try {
                 AppLog.append(ctx, "simple",

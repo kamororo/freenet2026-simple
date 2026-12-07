@@ -1042,7 +1042,7 @@ object WarpFree {
                     put("network", "masque")
                     put("security", "tls")
                     put("tlsSettings", JSONObject().apply {
-                        put("serverName", WarpIdentity.MASQUE_SNI)
+                        put("serverName", WarpIdentity.masqueSni())
                         put("alpn", JSONArray().put(alpn))
                         put("fingerprint", "chrome")
                         // 1.46 (Q3): "allowInsecure" is a
@@ -1169,7 +1169,7 @@ object WarpFree {
                 sock.connect(InetSocketAddress(gatewayIp, 443), 3000)
                 sock.soTimeout = 3000
                 val params = SSLParameters()
-                params.serverNames = listOf(SNIHostName(WarpIdentity.MASQUE_SNI))
+                params.serverNames = listOf(SNIHostName(WarpIdentity.masqueSni()))
                 sock.sslParameters = params
                 sock.startHandshake()
                 val cert = sock.session.peerCertificates.firstOrNull() as? X509Certificate
@@ -2718,8 +2718,8 @@ object WarpFree {
             idn.ipv4.takeIf { it.isNotBlank() },
             idn.ipv6.takeIf { it.isNotBlank() }
         ).joinToString(", ")
-        wlog(ctx, "مشخصات اتصال: SNI=${WarpIdentity.MASQUE_SNI}؛ ALPN=h3→h2؛ میزبان=${WarpIdentity.MASQUE_HOST}؛ مسیر=${WarpIdentity.MASQUE_PATH}؛ آدرس تونل=$tunnelAddrs؛ اثر انگشت کلید کلاینت=${clientSpkiSha.take(16)}؛ فرگمنت H2=خاموش؛ User-Agent=« » (یک فاصله — آزمایش ۱٫۵۸).",
-            "Dial facts: SNI=${WarpIdentity.MASQUE_SNI}; ALPN=h3→h2; host=${WarpIdentity.MASQUE_HOST}; path=${WarpIdentity.MASQUE_PATH}; tunnel address=$tunnelAddrs; client key fingerprint=${clientSpkiSha.take(16)}; H2 fragment=off; User-Agent=\" \" (single space — 1.58 probe).")
+        wlog(ctx, "مشخصات اتصال: SNI=${WarpIdentity.masqueSni()}؛ ALPN=h3→h2؛ میزبان=${WarpIdentity.MASQUE_HOST}؛ مسیر=${WarpIdentity.MASQUE_PATH}؛ آدرس تونل=$tunnelAddrs؛ اثر انگشت کلید کلاینت=${clientSpkiSha.take(16)}؛ فرگمنت H2=خاموش؛ User-Agent=« » (یک فاصله — آزمایش ۱٫۵۸).",
+            "Dial facts: SNI=${WarpIdentity.masqueSni()}; ALPN=h3→h2; host=${WarpIdentity.MASQUE_HOST}; path=${WarpIdentity.MASQUE_PATH}; tunnel address=$tunnelAddrs; client key fingerprint=${clientSpkiSha.take(16)}; H2 fragment=off; User-Agent=\" \" (single space — 1.58 probe).")
         // 1.52 — STAGE A2, THE WIDE SWEEP (user order:
         // the app must FIND the hole itself): when the seed
         // scan yields fewer than 3 survivors, walk aether's
@@ -2752,16 +2752,29 @@ object WarpFree {
         // PRIORITY_GATEWAYS), then IP order. v1.7: the dead
         // country tiebreak is gone with the picker
         // (selectedCountry always returned "").
-        val ordered = survivors.sortedWith(
+        var ordered = survivors.sortedWith(
             compareBy<HealthyGateway> {
                 AetherRungPlan.PRIORITY_GATEWAYS.indexOf(it.ip)
                     .let { idx -> if (idx < 0) Int.MAX_VALUE else idx }
             }.thenBy { it.ip })
+        // v1.32 — the SNI scan before the ladder (log TJsa: every dial
+        // sent www.cloudflare.com and got connect-ip 400 on IPv4): a TLS
+        // pre-filter over SNI candidates × the top survivors, then a
+        // real-traffic test of the top pairs; the winner's SNI is what
+        // every rung dials with, and its gateway leads the ladder.
+        if (!privateDelivery && !isCancelled()) {
+            val sniWin = try { WarpDial.scanForBuild(ctx, ordered.map { it.ip }, isCancelled) } catch (_: Throwable) { null }
+            if (sniWin != null) {
+                val lead = ordered.firstOrNull { it.ip == sniWin.gw }
+                    ?: HealthyGateway(sniWin.gw, "", "", "", "", sniWin.ms, System.currentTimeMillis())
+                ordered = listOf(lead) + ordered.filter { it.ip != sniWin.gw }
+            }
+        }
         saveHealthy(ctx, survivors.sortedBy { it.ip })
         // 1.52: the freshest scanned survivor is the enroll
         // address from here on (aether provisioning + the
         // next registration both go to a verified-clean IP).
-        ordered.firstOrNull()?.let { AetherBridge.setEnrollAddress(it.ip) }
+        ordered.firstOrNull { !it.ip.contains(':') }?.let { AetherBridge.setEnrollAddress(it.ip) }
         // 1.48: log the EXACT streamSettings the core
         // will dial with (read back from the built
         // outbound) + warp.address vs the registered
@@ -3634,6 +3647,12 @@ object WarpFree {
         saveLadderWin(ctx, rec.rung)
         saveLastWinCarrier(ctx, rec.alpn)
         saveCleanGateway(ctx, rec.gatewayIp)
+        // v1.32: the build's winning pair is THIS network's dial pair
+        // (the identity is shared; the gateway + SNI are per network).
+        if (rec.rung != RUNG_WG) try {
+            WarpDial.remember(ctx, rec.buildNetwork, rec.gatewayIp, AetherCli.dialSni,
+                if (rec.rung == RUNG_AETHER) rec.alpn else "h2", "WARP build winner")
+        } catch (_: Exception) {}
         val lc = loadLastconn(ctx).toMutableList()
         lc.removeAll { it.ip == rec.gatewayIp && it.carrier == rec.rung }
         lc.add(0, LastConn(rec.gatewayIp, rec.rung, pingMs, System.currentTimeMillis()))

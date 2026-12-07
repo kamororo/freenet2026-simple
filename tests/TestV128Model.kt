@@ -250,10 +250,10 @@ object TestV128Model {
                 manifest.contains("android:name=\"com.renamer.VpnActionService\""))
 
         // ---------- (v) version / build ----------
-        check("(v) manifest 1.29 / 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"32\"") && manifest.contains("android:versionName=\"1.31\""))
-        check("(v) About fallback 1.29 (UPDATED for v1.29)", home.contains("?: \"1.31\"") && home.contains("} catch (_: Exception) { \"1.31\" }"))
+        check("(v) manifest 1.29 / 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"33\"") && manifest.contains("android:versionName=\"1.32\""))
+        check("(v) About fallback 1.29 (UPDATED for v1.29)", home.contains("?: \"1.32\"") && home.contains("} catch (_: Exception) { \"1.32\" }"))
         check("(v) build.sh 1.29 (UPDATED for v1.29), release v1 signing off, no debug by default",
-            buildSh.contains("VER=1.31") /* UPDATED for v1.30 */ && buildSh.contains("--v1-signing-enabled false") &&
+            buildSh.contains("VER=1.32") /* UPDATED for v1.30 */ && buildSh.contains("--v1-signing-enabled false") &&
                 buildSh.contains("if [ \"\${SKIP_DEBUG:-1}\" != \"1\" ]; then"))
 
         println("== TestV128Model: passed=$passed failed=$failed ==")

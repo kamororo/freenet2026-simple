@@ -94,6 +94,10 @@ object WarpIdentity {
     // below (chain validation for this DNS name).
     const val MASQUE_SNI = "www.cloudflare.com"
     const val TRACE_SNI = "www.cloudflare.com"
+    /** v1.32 — the SNI the MASQUE dials send right now (the per-network
+     *  pair WarpDial chose; AetherCli.dialSni). MASQUE_SNI stays the
+     *  aether default / the cert name Xray verifies against. */
+    fun masqueSni(): String = AetherCli.dialSni
     const val MASQUE_HOST = "cloudflareaccess.com"
     const val MASQUE_PATH = "/"
     private const val FILE_MAIN = "warp_identity.json"

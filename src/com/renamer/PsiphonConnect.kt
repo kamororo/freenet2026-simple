@@ -1959,7 +1959,10 @@ object PsiphonConnect {
         // v1.17 item 6(a) — the first gateway is the speed scan's
         // winner; a scan failure falls back to the record gateway
         // (never fail the leg for lack of a scan).
-        var gw = try { SimpleConnect.pickFastestGateway(ctx, recordGw, log) } catch (_: Exception) { recordGw }
+        // v1.32: the per-network dial (gateway + SNI) first — the
+        // network's remembered pair, or an SNI scan when it has none.
+        val legDial = try { if (rec != null) WarpDial.prepareForConnect(ctx, rec) { SimpleConnect.cancelled } else null } catch (_: Throwable) { null }
+        var gw = legDial?.gw ?: try { SimpleConnect.pickFastestGateway(ctx, recordGw, log) } catch (_: Exception) { recordGw }
         val rotation = PsiphonMethodsPure.ChainLegRotation()
         // The leg's time cap is half the connect budget (25–60 s)
         // — the Psiphon dial still needs the other half.
@@ -2009,6 +2012,10 @@ object PsiphonConnect {
                 // The working gateway becomes the record's, so the
                 // next run starts from a gateway that actually worked.
                 val finalGw = try { AetherBridge.lastSessionGateway } catch (_: Exception) { null } ?: gw
+                try {
+                    WarpDial.remember(ctx, legDial?.key ?: NetworkProfile.currentKey(ctx), finalGw,
+                        AetherCli.dialSni, legDial?.carrier ?: rec?.alpn ?: "h2", "chain leg connected")
+                } catch (_: Exception) {}
                 if (rec != null && finalGw != rec.gatewayIp) {
                     try { WarpFree.updateRecord(ctx, rec.copy(gatewayIp = finalGw)) } catch (_: Exception) {}
                     log("Chain: WARP record updated to the working gateway $finalGw")

@@ -2626,8 +2626,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.31"
-            } catch (_: Exception) { "1.31" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.32"
+            } catch (_: Exception) { "1.32" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(
@@ -3712,7 +3712,14 @@ class SimpleHomeActivity : Activity() {
         // thread, BEFORE spawning the worker — the worker
         // never clears it (a clear inside the worker would
         // race with a tap and swallow the cancel).
-        SimpleConnect.clearCancel()
+        // v1.32 (log TJsa): EXCEPT while a cancelled worker still
+        // holds the connect claim — clearing then let the old worker
+        // ignore its cancel and every following tap was refused. The
+        // new worker waits for it and clears the flag itself, only if
+        // no newer cancel landed (sequence-checked under the lock).
+        val prevWorkerAlive = SimpleConnect.isConnectStarting()
+        val cancelSeqAtTap = SimpleConnect.cancelSeq
+        if (!prevWorkerAlive) SimpleConnect.clearCancel()
         connectGen++
         val gen = connectGen
         busy = true
@@ -3739,6 +3746,25 @@ class SimpleHomeActivity : Activity() {
             // entry guard in PsiphonConnect is the second line of
             // defence). connectAuto already guards the same way;
             // this covers the single-engine path too.
+            if (prevWorkerAlive) {
+                val gone = SimpleConnect.awaitPreviousConnectGone(this)
+                val cleared = gone && SimpleConnect.clearCancelIfStill(cancelSeqAtTap)
+                if (!cleared) {
+                    try {
+                        AppLog.append(this, "simple",
+                            "اتصال قبلی متوقف نشد؛ این ضربه اجرا نشد — دوباره بزنید.",
+                            "The previous connect did not unwind in time (or a new cancel landed); this tap was not started.")
+                    } catch (_: Exception) {}
+                    statusView.post {
+                        if (gen != connectGen) return@post
+                        busy = false
+                        stopFirstRunPoll()
+                        setStatus(L("اتصال قبلی هنوز در حال توقف است؛ دوباره بزنید", "The previous connect is still stopping; tap again"))
+                        refreshState()
+                    }
+                    return@Thread
+                }
+            }
             val result: SimpleConnect.AutoResult? = try {
                 if (SimpleConnect.isConnected(this)) {
                     SimpleConnect.AutoResult.AlreadyConnected

@@ -1067,7 +1067,7 @@ PASS: (b) currentState: disconnecting wins, then busy = CONNECTING, then a live 
 PASS: (b) refreshState repaints the button from the live engine (green reads reality, not a stored row)
 PASS: (b) the 2 s box tick repaints a dead tunnel at once (no stale green)
 PASS: (c) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (c) build.sh comment stamps v1.31, code 32
+PASS: (UPDATED for v1.29) (c) build.sh comment stamps v1.32, code 33
 PASS: (c) About fallback is "1.29" (UPDATED for v1.29) (the package version is the source; the fallback only matters if PackageManager fails)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (d) a tap while disconnecting is still ignored entirely
@@ -1130,7 +1130,7 @@ PASS: (c) a failed connect shows the provider reason (status line + toast), not 
 PASS: (c) the generic «ناموفق بود» line is still the fallback when there is no specific reason
 PASS: (d) the settings provider picker offers Bunny and stores the tap via setCdnProvider
 PASS: (e) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (e) build.sh comment stamps v1.31, code 32
+PASS: (UPDATED for v1.29) (e) build.sh comment stamps v1.32, code 33
 PASS: (e) About fallback is "1.29" (UPDATED for v1.29)
 PASS: (f) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (f) the v1.20 judge is untouched (measurement-only: green at traffic-verified, no kill)
@@ -1179,7 +1179,7 @@ PASS: (g) the switch dials the same path as the connect (per-method upstream + p
 PASS: (g) the service start line names the real path (chained vs direct dial)
 == TestV121Model: 41 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.31, code 32
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.32, code 33
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1249,7 +1249,7 @@ PASS: (9) the connect fail-fast refreshes the list ONCE for a specific provider 
 PASS: (9) the refreshed file is the one the service reads (same name, cache keyed by its size)
 == TestV122Model: 60 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.31, code 32
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.32, code 33
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1301,7 +1301,7 @@ PASS: (7) a failed CDN dial NEVER silently re-chains (the failure text + the per
 PASS: (7) direct / conduit use the same single-start path (no loop, no target) — the dialEntries for non-cdn are the filtered list as-is
 == TestV123Model: 41 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.31, code 32
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.32, code 33
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1339,7 +1339,7 @@ PASS: (7) verifyDialPairs has NO scanning early-return any more: it always verif
 PASS: (7) runScan / runProviderScan show a VISIBLE status when a scan is already running (never silent) and chain quick -> full
 == TestV124Model: 27 passed, 0 failed ==
 PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.31, code 32
+PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.32, code 33
 PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
@@ -1465,7 +1465,7 @@ PASS: (4) last-good encode/parse round-trip; junk -> null
 PASS: (4) only a real preresolved IPv4 is recorded as a winner
 PASS: (4) early stop: every wanted SNI has N verified
 PASS: (4) known-fast candidates are verified first
-PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 209 ms
+PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 1 ms
 PASS: (4) wiring: the dial files rankedPairs; verify is 8 s + early stop; latencies recorded at every pair write; last-good cached from status part 7
 PASS: (5) every cdn pick has its own isolated datastore (auto -> cdn_auto), all distinct
 PASS: (5) direct / conduit keep the shared datastore
@@ -1719,8 +1719,84 @@ PASS: (E) retry needs ≥ 30 s of the current phase
 PASS: (E) ensureWarpExists uses the phase clock fed by WarpFree.registrationDoneAtElapsed
 PASS: (E) failure log names how long registration took
 PASS: (E) budget line names the phase that ran out
-PASS: (v) manifest 1.31 / 32
-PASS: (v) About fallback 1.31
-PASS: (v) build.sh 1.31 header + paths
+PASS: (v) manifest 1.32 / 33 (UPDATED for v1.32)
+PASS: (v) About fallback 1.32 (UPDATED for v1.32)
+PASS: (v) build.sh 1.32 header + paths (UPDATED for v1.32)
 == TestV131Model: passed=60 failed=0 ==
+PASS: (A) chatgpt.com first, www.oracle.com second
+PASS: (A) the friend's whole tested list is in the candidates
+PASS: (A) consumer-masque.cloudflareclient.com + cdnjs + discord + visa + www.speedtest.net + zula.ir included
+PASS: (A) www.cloudflare.com kept LOW (after every friend-list SNI)
+PASS: (A) candidates are distinct and all valid
+PASS: (A) isValidSni rejects IPs, blanks, ports
+PASS: (A) last-known-good SNI first, no duplicate
+PASS: (A) invalid last-known-good ignored
+PASS: (B) v4 pre-filter gateways: remembered first, deduped, IPv6 dropped, capped at 3
+PASS: (B) IPv6 gateways only when the network has IPv6
+PASS: (B) pre-filter is cheap: 2.5 s handshakes, 8 s cap, 32 threads
+PASS: (B) real test bounded: ≤ 6 pairs, 30 s connect / 40 s build
+PASS: (C) plan follows SNI priority: chatgpt, oracle, grok
+PASS: (C) gateways rotated across the fastest passing ones (chatgpt on 193.1, oracle on 198.2 where it passed)
+PASS: (C) a failed handshake SNI is never planned
+PASS: (C) last-known-good pair is tested FIRST (even if untested)
+PASS: (C) a passing IPv6 gateway is tested before the IPv4 pairs (preferred)
+PASS: (C) at most 6 pairs
+PASS: (C) a pair with a different leaf certificate (interception) is suspect and tested last
+PASS: (C) nothing passed → empty plan (no blind dial)
+PASS: (D) Aptel SIM (MVNO on MCI) ≠ MCI SIM ≠ Irancell
+PASS: (D) mobile key keeps the coarse class first
+PASS: (D) two Wi-Fi ISPs (ASN) differ; Wi-Fi w/o ASN stays "wifi"
+PASS: (D) ethernet → fixed(+ASN); unknown transport → class
+PASS: (D) ASN only needed on Wi-Fi / ethernet
+PASS: (D) speed.cloudflare.com/meta parser
+PASS: (D) ip-api line parser
+PASS: (D) global IPv6 detection ignores link-local / ULA / loopback
+PASS: (E) each network keeps its own pair (Aptel ≠ MCI)
+PASS: (E) a network with no pair gets NONE (never another network's)
+PASS: (E) switching back reuses the remembered pair (round-trip encode/decode)
+PASS: (E) a stale pair (> 14 days) is not used
+PASS: (E) forget drops only that network
+PASS: (E) latest SNI hint = the most recent pair's
+PASS: (E) garbage lines are skipped
+PASS: (F) --masque-sni carries the chosen SNI on H2
+PASS: (F) --masque-sni carries the chosen SNI on H3 too
+PASS: (F) default SNI is AetherCli.dialSni (www.cloudflare.com until a pair is chosen)
+PASS: (F) GOOL and scan args follow dialSni
+PASS: (F) an IPv6 peer is bracketed and gets -6 (start() would otherwise force -4)
+PASS: (F) an IPv4 peer gets no IP flag (start() adds -4 as before)
+PASS: (F) invalid SNI falls back to the aether default
+PASS: (F) no hard-coded www.cloudflare.com left in the MASQUE/GOOL/scan arg lists
+PASS: (F) Xray MASQUE serverName + leaf-pin capture use the chosen SNI
+PASS: (G) a new tap may clear the cancel only when no cancel landed since AND no cancelled worker still runs
+PASS: (G) TJsa replay: the 12:48:51.91 tap (old worker alive) must NOT clear the 12:48:51.49 cancel
+PASS: (G) network change while starting → restart the dial; when connected or unchanged → none
+PASS: (G) SimpleConnect: requestCancel bumps the sequence; clearCancelIfStill + awaitPreviousConnectGone exist
+PASS: (G) Home startConnect: no clear while the previous worker is alive; the worker waits then clears sequence-checked
+PASS: (G) notification reconnect follows the same rule
+PASS: (G) a cancelled TunOnce failure returns at once (no GOOL fallback after a cancel)
+PASS: (G) network change mid-verify stops the attempt; the wrapper restarts on the new network once
+PASS: (H) connect: remembered pair first, scan only without one, pickFastest only as the fallback
+PASS: (H) connect success remembers the pair for THIS network
+PASS: (H) a remembered pair that fails is dropped and the network re-scanned once
+PASS: (H) remembered pair → dialled directly, no scan (fast path unchanged)
+PASS: (H) chain leg (Psiphon direct) uses the same per-network dial
+PASS: (H) build: SNI scan before the ladder, winner leads, build winner remembered
+PASS: (H) a v6 lead never becomes the registration enroll address
+PASS: (H) the identity is shared: the dial store holds only gw/SNI/transport (no keys)
+PASS: (H) pre-filter = real TLS handshake with the SNI, trust-all, ALPN h2, leaf fingerprint
+PASS: (H) real test = aether H2 with the SNI + generate_204, winner kept warm
+PASS: (H) a new SNI clears the in-connect 400 set (those refusals were for the old SNI)
+PASS: (H) no scan while a VPN is up
+PASS: (H) fine key: currentKey = NetKeyPure.fineKey; transport from the UNDERLYING network
+PASS: (H) ASN looked up on the underlying network (two sources, first wins), cached per network
+PASS: (L) the network key + SNI are logged at every WARP dial decision
+PASS: (L) Dial facts line logs the chosen SNI
+PASS: (L) mid-connect network change logged
+PASS: (R) the v1.31 WARP gate is untouched (ensureWarpExists gate + tap flag)
+PASS: (R) v1.31 tap rules still hold
+PASS: (R) the SNI scan never registers (no WarpIdentity.ensure / register call in WarpDial)
+PASS: (v) manifest 1.32 / 33
+PASS: (v) About fallback 1.32
+PASS: (v) build.sh 1.32 header + paths, release-only signing
+== TestV132Model: passed=75 failed=0 ==
 == TestMainSimple DONE: passed=587 failed=0 ==
