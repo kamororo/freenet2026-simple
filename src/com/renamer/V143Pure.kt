@@ -62,10 +62,19 @@ object AutoLadderPure {
     }
 
     /** The user's exact order — never reordered, never filtered by a
-     *  last-winner or demotion store. */
+     *  last-winner or demotion store. v1.44 (bug 5) EXCEPTION: the
+     *  ORDER table itself is never rewritten, but the ladder RUNS
+     *  the step of a usable saved winner first (WINNER_LEADS) —
+     *  the winner is the most likely connect, and a stale one is
+     *  cleared on failure. Without a winner the order above is
+     *  exactly the run order. */
     val ORDER: List<StepKind> = listOf(
         StepKind.WARP_PSIPHON, StepKind.AKAMAI, StepKind.FASTLY, StepKind.BUNNY, StepKind.EDGE)
     const val STEP_COUNT = 5
+
+    /** v1.44 (bug 5): a usable saved winner's step runs first in
+     *  the ladder (the ORDER table above is unchanged). */
+    const val WINNER_LEADS = true
 
     /** One-time extension when the step shows progress (judge running or
      *  live bytes on THIS invocation) — the v1.40 TierLivePure grace. */
@@ -74,8 +83,12 @@ object AutoLadderPure {
     const val WARP_LEG_MS = 12_000L
     /** Step 1: Psiphon over the leg (the cap is the step budget, 34 s). */
     const val CHAIN_PSIPHON_MS = 22_000L
-    /** Step 2 short budget: the pinned SNI has one verified IP, or 0 pairs. */
-    const val AKAMAI_SHORT_MS = 12_000L
+    /** Step 2 short budget: the pinned SNI has one verified IP, or 0 pairs.
+     *  v1.44 (bug 3b): 18 s — the 12 s short budget was shorter than a
+     *  real Akamai dial needs (the SEQb pinned attempt burned 57 s
+     *  across two tries; a dial that is cut at 12 s never proves
+     *  anything). The base budget stays 24 s. */
+    const val AKAMAI_SHORT_MS = 18_000L
     /** Step 5 short budget: no pair at all (bounded last-resort dial). */
     const val EDGE_LAST_RESORT_MS = 10_000L
     /** Psiphon «خودکار» total cap (worst case 34+24+26+12+20 = 116 s + waits). */
@@ -360,7 +373,15 @@ object OwnTeardownPure {
 // ---------------------------------------------------------------------------
 
 object WarpRescanPure {
-    /** How long the in-connect rescan waits for our own session to be gone. */
+    /** v1.44 (Issue 2) RETIRED: how long the in-connect rescan
+     *  waited for our own session to be gone — the old 4 s
+     *  poll checked ONLY isAnyVpnOn, never the aether CLI
+     *  process or the session-start claim, so the rescan ran
+     *  while our own attempt was still up and returned null
+     *  (tap 1 failed, tap 2 worked). The rescan now waits
+     *  for the PROVEN teardown (OwnTeardownPure, 5 s) via
+     *  SimpleConnect.waitOwnTeardown. Kept so the constant
+     *  stays source-visible; nothing reads it anymore. */
     const val OWN_VPN_GONE_WAIT_MS = 4_000L
 
     /** The rung fallback: AETHER ↔ GOOL as before; the H2 / H3 (Xray MASQUE)
@@ -592,6 +613,17 @@ object LastGoodByNetPure {
         m.remove(netKey)
         m[netKey] = encodedLastGood
         return m
+    }
+
+    /** v1.44 (Feature 4): drop THIS network's entry (the winner
+     *  failed, so the retry re-scans). Returns the removed
+     *  encoded value ("" when there was none) so the caller
+     *  can clear the legacy v127 key only when it holds the
+     *  same value. */
+    fun remove(map: Map<String, String>, netKey: String): Pair<Map<String, String>, String> {
+        val m = LinkedHashMap(map)
+        val removed = m.remove(netKey) ?: ""
+        return m to removed
     }
 
     /** Only THIS network's last-good leads; another network's never does. */

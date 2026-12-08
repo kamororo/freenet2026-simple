@@ -144,8 +144,9 @@ object TestV126Model {
                 home.contains("آخرین نسخه را دارید") && home.contains("نصب نسخه جدید"))
 
         // ---------- (2) method dialog icons ----------
-        check("(2) WARP row reload icon + Psiphon row gear (same Psiphon settings page)",
-            home.contains("R.drawable.ic_reload") && home.contains("startWarpRescan(icon)") &&
+        check("(2) WARP row reload icon + Psiphon row gear (same Psiphon settings page) — UPDATED for v1.44 (UI 5d): the WARP row carries the reload + a \"?\" in one thin-bordered box (warpRescanAccessory); the reload still spins via startWarpRescan",
+            home.contains("warpRescanAccessory(ctx)") && home.contains("setImageResource(R.drawable.ic_reload)") &&
+                home.contains("startWarpRescan(this)") && home.contains("roundedOutline(SimpleTheme.accentSoft(ctx), SimpleTheme.accent(ctx)") &&
                 home.contains("showPsiphonSettings(compact = true)") &&
                 File(src(), "res/drawable/ic_reload.xml").isFile)
         check("(2) rescan reuses the shared sweep and leads the next connect",
@@ -158,7 +159,7 @@ object TestV126Model {
                 !manifest.contains("freenet2026(2)"))
         check("(3) package name unchanged", manifest.contains("package=\"com.renamer.simplevpn\""))
         check("(5) versionCode 41 / versionName 1.40 (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+            manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\""))
 
         println("== TestV126Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

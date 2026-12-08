@@ -254,7 +254,12 @@ object TestV127Model {
             // UPDATED for v1.40 (#2a): the always-include set is
             // live-DNS + the USER's IPs (a user-entered pair must
             // never be cut by the top-6/SNI + max-3/IP caps).
-            connect.contains("DialDiversityPure.selectDiversifiedDialPairs(verifiedPairs, lat, lastGood, now, alwaysIncludeIps = alwaysIncludeIps)") &&
+            // UPDATED for v1.44 (Feature 4, winner lock): the
+            // lead argument is leadLastGood — null when the winner
+            // must NOT lead (user values govern, or the winner is
+            // for another provider); orderWinnerFirst then puts
+            // the winner first explicitly.
+            connect.contains("DialDiversityPure.selectDiversifiedDialPairs(verifiedPairs, lat, leadLastGood, now, alwaysIncludeIps = alwaysIncludeIps)") &&
                 connect.contains("val alwaysIncludeIps = liveDns + UserDialPure.alwaysIncludeUserIps(userPairsInDial)") &&
                 connect.contains("verifiedPairs = rankedPairs") &&
                 PsiphonAutoScanner_DIAL_VERIFY_OK(scanner) &&
@@ -335,9 +340,9 @@ object TestV127Model {
         // ---------- (7) version ----------
         // UPDATED for v1.40: the stamps move with the release (1.40 / 41).
         check("(7) versionCode 41 / versionName 1.40; About fallback 1.40; build.sh 1.40 + cert pin (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\"") &&
-                home.contains("versionName ?: \"1.43\"") && build.contains("VER=1.43") /* UPDATED for v1.30 */ &&
-                build.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5") &&
+            manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\"") &&
+                home.contains("versionName ?: \"1.44\"") && build.contains("VER=1.44") /* UPDATED for v1.30 */ &&
+                build.contains("b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7") &&
                 !build.contains("--key-pass file:"))
 
         println("== TestV127Model: passed=$passed failed=$failed ==")

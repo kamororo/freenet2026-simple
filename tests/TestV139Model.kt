@@ -446,12 +446,12 @@ object TestV139Model {
                 !service.contains("TUN created after Psiphon connected (fd="))
 
         // ---------- (v). version stamps ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\""))
         check("(v) build.sh 1.40 / freenet-140 (UPDATED for v1.40)",
-            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
-                buildSh.contains("/workspace/work/freenet-143/build") && buildSh.contains("/workspace/work/freenet-143/debug.keystore"))
+            buildSh.contains("v1.44, code 45") && buildSh.contains("VER=1.44") && buildSh.contains("/workspace/work/freenet-144/out") &&
+                buildSh.contains("/workspace/work/freenet-144/build") && buildSh.contains("/workspace/work/freenet-144/debug.keystore"))
         check("(v) About fallback 1.40 (UPDATED for v1.40)",
-            home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
+            home.contains("?: \"1.44\"") && home.contains("} catch (_: Exception) { \"1.44\" }"))
         check("(v) the v1.39 pure module lists every section (A–K) and the intentional differences kept",
             v139.contains("MahsaPortPure") && v139.contains("FastConnectPure") &&
                 v139.contains("TestedAdmissionPure") && v139.contains("FreeportJudgePure") &&

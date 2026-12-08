@@ -2266,9 +2266,12 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         // v1.12 CxkM item 3 — move-to-front audit: the library
         // reports how many known-good servers it prioritised.
         // 0 while we hold a verified server on record means the
-        // win did not persist across sessions. The datastore is
-        // library-owned (we never delete/reset it) — this line is
-        // the evidence, not a fix.
+        // LIBRARY's iterator did not promote it across sessions
+        // (its datastore is library-owned; we never delete/reset
+        // it). That is NOT our winner being lost: the app's own
+        // last-good winner is kept separately (per network +
+        // provider) and leads the next dial. This line is the
+        // evidence for the library side, not a fix.
         // v1.23: no TargetServerEntry is set any more (the
         // parallel dial hands the whole list to the library),
         // so the ServerEntryIterator.reset notice appears
@@ -2277,8 +2280,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         if (message.contains("ServerEntryIterator.reset") && message.contains("moved-to-front 0")) {
             val last = try { PsiphonConnect.readLastServer(this) } catch (_: Exception) { null }
             if (last != null) {
-                log("Psiphon: iterator moved-to-front 0 but last verified server ${last.id} " +
-                    "is on record — the win did not persist (library datastore owns this)")
+                log("Psiphon: library iterator reset moved-to-front 0 — it did not promote last verified server ${last.id} across sessions (library datastore owns this); the app's own winner is kept separately and leads the next dial")
             }
         }
     }

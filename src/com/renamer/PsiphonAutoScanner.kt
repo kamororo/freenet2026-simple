@@ -1101,11 +1101,59 @@ object PsiphonAutoScanner {
         } catch (_: Exception) {
             emptyList()
         }
-        try { recordPairLatencies(appCtx, verified) } catch (_: Exception) {}
+        // v1.44 (bug 3a): the Akamai session probe — a REAL path
+        // test, not just the edge's HTTP answer. The GET probe
+        // above admits any HTTP status; SEQb showed admitted
+        // pairs (HTTP 400) that then stayed silent after TLS in
+        // the dial. Every Akamai pair that passed the GET probe
+        // gets a meek SESSION probe (a POST with a meek
+        // Content-Type, the shape a real meek client sends); only
+        // pairs whose edge answers like a meek handler (200/400)
+        // are kept. When NO Akamai pair answers as meek, the
+        // GET-admitted pairs are kept as before — the probe never
+        // empties the map. Fastly / Bunny / Edge keep the GET
+        // probe only. The fan-out is parallel and bounded (5 s).
+        // A session-dropped pair is also marked failed in
+        // [outcomes], so the stale-eviction below removes it
+        // from the store (when evictStale is on).
+        val verifiedSession = try {
+            val akamai = verified.filter { it.provider == PsiphonMethodsPure.CDN_AKAMAI }
+            if (akamai.isEmpty()) verified
+            else {
+                val keys = akamai.map { "${it.ip}|${it.sni}" }
+                val okByKey = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+                try {
+                    for (p in akamai) {
+                        pool.submit {
+                            val st = try { PsiphonAutoScannerPure.meekSessionProbe(p.ip, p.sni) } catch (_: Exception) { null }
+                            okByKey["${p.ip}|${p.sni}"] = AkamaiSessionProbePure.meekSessionOk(st)
+                        }
+                    }
+                    pool.shutdown()
+                    try { pool.awaitTermination(AkamaiSessionProbePure.SESSION_PROBE_FANOUT_BUDGET_MS, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: Exception) {}
+                } finally {
+                    pool.shutdownNow()
+                }
+                val kept = AkamaiSessionProbePure.filterSessionProven(keys, okByKey)
+                val keptSet = kept.toSet()
+                val dropped = akamai.filter { "${it.ip}|${it.sni}" !in keptSet }
+                if (dropped.isNotEmpty()) {
+                    try { log("Psiphon pair verify: Akamai session probe — ${akamai.size - dropped.size}/${akamai.size} pair(s) answered as a meek handler; ${dropped.size} dropped (${dropped.joinToString(", ") { "${it.ip} ${it.sni}" }})") } catch (_: Exception) {}
+                    for (d in dropped) {
+                        try { outcomes[StalePairEvictionPure.key(d.ip, d.provider)] = false } catch (_: Exception) {}
+                    }
+                } else {
+                    try { log("Psiphon pair verify: Akamai session probe — ${akamai.size}/${akamai.size} pair(s) answered as a meek handler (or the probe found none, so the GET-admitted pairs were kept)") } catch (_: Exception) {}
+                }
+                verified.filter { it.provider != PsiphonMethodsPure.CDN_AKAMAI || "${it.ip}|${it.sni}" in keptSet }
+            }
+        } catch (_: Exception) { verified }
+        try { recordPairLatencies(appCtx, verifiedSession) } catch (_: Exception) {}
         try {
-            log("Psiphon pair verify: ${verified.size} pairs verified in ${System.currentTimeMillis() - t0} ms " +
+            log("Psiphon pair verify: ${verifiedSession.size} pairs verified in ${System.currentTimeMillis() - t0} ms " +
                 "(budget ${budgetMs / 1000}s${if (earlyStop) ", early stop at ${CdnFastPathPure.EARLY_STOP_PAIRS_PER_SNI}/SNI" else ""}; " +
-                "fastest ${verified.firstOrNull()?.let { "${it.ip} ${it.latencyMs} ms" } ?: "—"})")
+                "fastest ${verifiedSession.firstOrNull()?.let { "${it.ip} ${it.latencyMs} ms" } ?: "—"})")
         } catch (_: Exception) {}
         // v1.40 (#2a): user pairs LEAD the returned list (the
         // dial attempts them first); the store merge writes
@@ -1113,7 +1161,7 @@ object PsiphonAutoScanner {
         // persisted as "verified", so its provenance survives
         // (the J-flow re-derives it from the user store at
         // every dial instead of trusting the store).
-        val scannedPairs = PsiphonAutoScannerPure.pairsFromVerified(verified)
+        val scannedPairs = PsiphonAutoScannerPure.pairsFromVerified(verifiedSession)
         val pairs = UserDialPure.mergeUserPairsFirst(userPairs, scannedPairs)
         // v1.24 (Bug 2): the pair-store read-merge-write is
         // serialised on storeLock (a scan's merge and this
@@ -1858,13 +1906,16 @@ object PsiphonAutoScanner {
                 val firstSni = verified.filter { it.provider == p }
                     .sortedBy { it.latencyMs }.firstOrNull()?.sni?.trim().orEmpty()
                 if (firstSni.isNotEmpty() && PsiphonOptionsPure.isValidSniHost(firstSni)) {
+                    // v1.44 (bug 4): fills a BLANK SNI only — and
+                    // records it as app-added, so a later user
+                    // edit is never overwritten by a scan.
                     when (p) {
                         PsiphonMethodsPure.CDN_AKAMAI ->
-                            if (akamai.isBlank()) PsiphonOptions.setAkamaiSni(appCtx, firstSni)
+                            if (akamai.isBlank()) PsiphonOptions.setSniFromScan(appCtx, p, firstSni)
                         PsiphonMethodsPure.CDN_FASTLY ->
-                            if (fastly.isBlank()) PsiphonOptions.setFastlySni(appCtx, firstSni)
+                            if (fastly.isBlank()) PsiphonOptions.setSniFromScan(appCtx, p, firstSni)
                         PsiphonMethodsPure.CDN_BUNNY ->
-                            if (bunny.isBlank()) PsiphonOptions.setBunnySni(appCtx, firstSni)
+                            if (bunny.isBlank()) PsiphonOptions.setSniFromScan(appCtx, p, firstSni)
                     }
                 }
             }
@@ -2086,10 +2137,13 @@ object PsiphonAutoScanner {
         }
         // Write ONLY this provider's verified values.
         try {
+            // v1.44 (bug 4): the scan never overwrites a
+            // user-entered SNI — setSniFromScan skips it (and
+            // the skip is logged below by the caller).
             when (provider) {
-                PsiphonMethodsPure.CDN_AKAMAI -> outcome.sni?.let { PsiphonOptions.setAkamaiSni(appCtx, it) }
-                PsiphonMethodsPure.CDN_FASTLY -> outcome.sni?.let { PsiphonOptions.setFastlySni(appCtx, it) }
-                PsiphonMethodsPure.CDN_BUNNY -> outcome.sni?.let { PsiphonOptions.setBunnySni(appCtx, it) }
+                PsiphonMethodsPure.CDN_AKAMAI -> outcome.sni?.let { PsiphonOptions.setSniFromScan(appCtx, provider, it) }
+                PsiphonMethodsPure.CDN_FASTLY -> outcome.sni?.let { PsiphonOptions.setSniFromScan(appCtx, provider, it) }
+                PsiphonMethodsPure.CDN_BUNNY -> outcome.sni?.let { PsiphonOptions.setSniFromScan(appCtx, provider, it) }
             }
             if (outcome.edgeIps.isNotEmpty()) {
                 PsiphonOptions.setCdnEdgeIpsForProvider(appCtx, provider, outcome.edgeIps.joinToString("\n"))
@@ -2257,11 +2311,14 @@ object PsiphonAutoScanner {
         if (isCancelled()) return ScanReport(verifiedAnything = false, error = "cancelled")
         // Write ONLY the verified fields; anything unverified keeps
         // its previous value (never overwritten with an unverified one).
+        // v1.44 (bug 4): the scan never overwrites a user-entered
+        // SNI — setSniFromScan skips it; the user's value is
+        // replaced only by his own edit or the v1.39 prompt flow.
         try {
-            outcome.meekSni?.let { PsiphonOptions.setMeekSni(appCtx, it) }
-            outcome.akamaiSni?.let { PsiphonOptions.setAkamaiSni(appCtx, it) }
-            outcome.fastlySni?.let { PsiphonOptions.setFastlySni(appCtx, it) }
-            verifiedBunny?.let { PsiphonOptions.setBunnySni(appCtx, it) }
+            outcome.meekSni?.let { PsiphonOptions.setSniFromScan(appCtx, "meek", it) }
+            outcome.akamaiSni?.let { PsiphonOptions.setSniFromScan(appCtx, PsiphonMethodsPure.CDN_AKAMAI, it) }
+            outcome.fastlySni?.let { PsiphonOptions.setSniFromScan(appCtx, PsiphonMethodsPure.CDN_FASTLY, it) }
+            verifiedBunny?.let { PsiphonOptions.setSniFromScan(appCtx, PsiphonMethodsPure.CDN_BUNNY, it) }
             if (outcome.cdnEdgeIps.isNotEmpty()) {
                 PsiphonOptions.setCdnEdgeIps(appCtx, outcome.cdnEdgeIps.joinToString("\n"))
             }

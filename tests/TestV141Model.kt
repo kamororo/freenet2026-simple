@@ -155,10 +155,10 @@ object TestV141Model {
             })
 
         // ---------- (7) version + signing ----------
-        check("(7) manifest 1.42 / 43 (UPDATED for v1.42)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
-        check("(7) build.sh VER=1.42 (UPDATED for v1.42), Hark key cert pin da2f011b…, v1 signing off, no debug by default",
-            buildSh.contains("VER=1.43") &&
-                buildSh.contains("WANT_CERT=\${WANT_CERT:-da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5}") &&
+        check("(7) manifest 1.42 / 43 (UPDATED for v1.42)", manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\""))
+        check("(7) build.sh VER=1.44 (UPDATED for v1.44), Muse key cert pin b6dbf8cb…, v1 signing off, no debug by default",
+            buildSh.contains("VER=1.44") &&
+                buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("\${SKIP_DEBUG:-1}"))
 
         println("== TestV141Model: $passed passed, $failed failed ==")

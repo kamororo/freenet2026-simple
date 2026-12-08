@@ -14,16 +14,84 @@ import java.util.Locale
  *  The log is a plain readable list; anything
  *  copied out of it must stay safe to share. */
 object AppLog {
+    /** v1.44 (Issue 1): the store is FILE-backed now
+     *  (AppLogFilePure: one file per connection,
+     *  "conn-<epochMs>.txt" in filesDir/applog, 1 MiB per
+     *  file, last 10 files / ~4 MiB total). The old
+     *  SharedPreferences store ("renamer_applog" /
+     *  "lines") was capped at 500 lines — every export
+     *  was exactly 499 lines and the tap start (WARP
+     *  attempt, ladder start, Akamai tier) was lost
+     *  before anyone read it. The prefs store is kept
+     *  ONLY as the one-shot migration source
+     *  ([migrateOnce]); nothing writes to it anymore.
+     *  v1.44 (bug 1): each tap starts a NEW session file
+     *  ([beginConnection]) and the view/export collapses
+     *  CONSECUTIVE duplicate lines ("… (×N)") — the Gpr8
+     *  log was 37% duplicates. The raw files keep every
+     *  line (the evidence); only the view collapses. */
     private const val PREFS = "renamer_applog"
     private const val KEY = "lines"
-    const val CAP = 500
+    private const val STORE_DIR = "applog"
 
     // 2.22 (M7/U-M5): ONE shared lock for all three
-    // writers to the "lines" store (append, appendSync,
+    // writers to the log store (append, appendSync,
     // flushMirrored) — the same pattern as AppLogMirror's
     // synchronized(lock). Without it, two threads
-    // interleaving read-modify-write lose lines.
+    // interleaving appends lose lines (v1.44: the file
+    // append is O_APPEND-safe across processes, but the
+    // rotation check-then-rename is not — the lock
+    // guards it in-process). The :psiphon process holds
+    // the same lock for its own appends; a cross-process
+    // rotation race can at worst lose one rotation, never
+    // a line (each append writes its own bytes).
     private val lock = Any()
+
+    /** v1.44: the file store directory, or null when
+     *  filesDir is unavailable (a failed append is
+     *  silent, as before). */
+    private fun storeDir(ctx: Context): java.io.File? = try {
+        java.io.File(ctx.filesDir, STORE_DIR)
+    } catch (_: Exception) { null }
+
+    // v1.44: one-shot migration of the old prefs lines
+    // into the file store, on the first write/read after
+    // an upgrade. Runs once per process; the prefs key
+    // is cleared after a successful move so a later run
+    // never re-imports the same lines.
+    @Volatile private var migrated = false
+
+    private fun migrateOnce(ctx: Context) {
+        if (migrated) return
+        migrated = true
+        try {
+            val dir = storeDir(ctx) ?: return
+            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val old = sp.getString(KEY, "") ?: ""
+            if (old.isBlank()) return
+            AppLogFilePure.migrate(dir, old)
+            sp.edit().remove(KEY).apply()
+        } catch (_: Exception) {}
+    }
+
+    /** v1.44 (bug 1): start a NEW session file for a tap
+     *  (one file per connection, last 10 kept) and write
+     *  the session header line into it, so the export
+     *  shows where each tap starts. Called once per tap
+     *  from the connect entry points (connectSingleBody
+     *  and connectAuto) — never from retries inside a
+     *  tap (they belong to the same session). Never
+     *  throws; a failed begin leaves logging on the
+     *  current file. */
+    fun beginConnection(ctx: Context, label: String) {
+        try { synchronized(lock) {
+            migrateOnce(ctx)
+            val dir = storeDir(ctx) ?: return
+            AppLogFilePure.beginSession(dir)
+            val line = "[${stamp()}] [simple] ===== connection: ${label.trim()} ====="
+            AppLogFilePure.append(dir, line)
+        } } catch (_: Exception) {}
+    }
 
     /** v1.9 LOGS — centisecond stamps (0.01 s). The old "HH:mm"
      *  stamp could not time a race that kills a tunnel in 507 ms
@@ -45,40 +113,35 @@ object AppLog {
         try { synchronized(lock) {
             val text = LogLang.logText(AppLanguage.lang(ctx), fa, en, ru) { f, e -> AppLanguage.t(ctx, f, e) }
             val line = "[${stamp()}] [$section] " + text
-            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val old = sp.getString(KEY, "") ?: ""
-            val lines = (if (old.isBlank()) mutableListOf() else old.lines().toMutableList())
-            lines += line
-            while (lines.size > CAP) lines.removeAt(0)
-            sp.edit().putString(KEY, lines.joinToString("\n")).apply()
+            migrateOnce(ctx)
+            val dir = storeDir(ctx) ?: return
+            AppLogFilePure.append(dir, line)
         } } catch (_: Exception) {}
     }
 
-    /** 2.01 — SYNCHRONOUS append (commit()) for the
-     *  crash handler ONLY. append() uses apply(): async,
-     *  so a crash line written from the uncaught-
-     *  exception handler may never flush before the
-     *  process dies — the 19:18–19:23 device log had
-     *  two version lines (two processes) and NO crash
-     *  line, which is exactly what a lost async write
-     *  looks like. commit() blocks until the write
-     *  lands, so the record survives the death. Used
+    /** 2.01 — SYNCHRONOUS append (fsync) for the
+     *  crash handler ONLY. append() returns after the
+     *  write() lands in the OS, so a crash line written
+     *  from the uncaught-exception handler may never
+     *  reach disk before the process dies — the
+     *  19:18–19:23 device log had two version lines
+     *  (two processes) and NO crash line, which is
+     *  exactly what a lost async write looks like.
+     *  v1.44: the file store's append(sync = true)
+     *  fsyncs, so the record survives the death. Used
      *  ONLY by CrashCatcher — every other caller keeps
-     *  append() (a disk write on the UI thread would
+     *  append() (a disk sync on the UI thread would
      *  jank; the crashing thread is dying anyway). */
     fun appendSync(ctx: Context, section: String, fa: String, en: String, ru: String = "") {
         try { synchronized(lock) {
             // 2.01 (ITEM 8) — same log-language rule as
             // append() (LogLang); only the write differs
-            // (commit(), see above).
+            // (fsync, see above).
             val text = LogLang.logText(AppLanguage.lang(ctx), fa, en, ru) { f, e -> AppLanguage.t(ctx, f, e) }
             val line = "[${stamp()}] [$section] " + text
-            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val old = sp.getString(KEY, "") ?: ""
-            val lines = (if (old.isBlank()) mutableListOf() else old.lines().toMutableList())
-            lines += line
-            while (lines.size > CAP) lines.removeAt(0)
-            sp.edit().putString(KEY, lines.joinToString("\n")).commit()
+            migrateOnce(ctx)
+            val dir = storeDir(ctx) ?: return
+            AppLogFilePure.append(dir, line, sync = true)
         } } catch (_: Exception) {}
     }
 
@@ -87,7 +150,7 @@ object AppLog {
      *  and OvpnEngine.addLog have no Context where they log,
      *  so they call [appendMirror] (no Context needed): the
      *  line is recorded in [AppLogMirror] and flushed here
-     *  into the same prefs store [append] writes, in the same
+     *  into the same file store [append] writes, in the same
      *  "[HH:mm] [section] text" shape. The Context is the
      *  APPLICATION context (never an Activity): it is held
      *  for the process lifetime, so holding it cannot leak a
@@ -129,12 +192,9 @@ object AppLog {
         val lines = AppLogMirror.peek()
         if (lines.isEmpty()) return
         try { synchronized(lock) {
-            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val old = sp.getString(KEY, "") ?: ""
-            val stored = (if (old.isBlank()) mutableListOf() else old.lines().toMutableList())
-            stored += lines
-            while (stored.size > CAP) stored.removeAt(0)
-            sp.edit().putString(KEY, stored.joinToString("\n")).apply()
+            migrateOnce(ctx)
+            val dir = storeDir(ctx) ?: return
+            AppLogFilePure.appendAll(dir, lines)
         } } catch (_: Exception) {
             // The lines stay queued — a failed flush must not
             // crash the logger that called us, and must not lose
@@ -144,8 +204,14 @@ object AppLog {
         AppLogMirror.drain(lines.size)
     }
 
+    /** v1.44: the whole stored log, oldest first — every
+     *  session file in order, consecutive duplicates
+     *  collapsed ("… (×N)") — so an export includes the
+     *  tap start, not just the last 499 lines. */
     fun text(ctx: Context): String = try {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "") ?: ""
+        migrateOnce(ctx)
+        val dir = storeDir(ctx) ?: return ""
+        AppLogFilePure.readAll(dir)
     } catch (_: Exception) { "" }
 
     /** 1.98 — the app version, once per process, at startup
@@ -174,7 +240,8 @@ object AppLog {
 
     /** 1.61 — one stored log line's kind, for
      *  RENDER-time styling only. The stored format
-     *  stays "[HH:mm] [section] text" (CAP 500) —
+     *  stays "[HH:mm] [section] text" (file-backed
+     *  since v1.44, no line cap) —
      *  nothing here changes what is stored; other
      *  sections read it as before. Pure, so the JVM
      *  test asserts it on real 1.60 log lines.
@@ -272,26 +339,23 @@ object AppLog {
         }
     }
 
+    /** v1.44: delete the whole file store (both files). */
     fun clear(ctx: Context) {
         try {
-            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
+            val dir = storeDir(ctx) ?: return
+            AppLogFilePure.clear(dir)
         } catch (_: Exception) {}
     }
 
     /** 1.52 — remove ONLY the lines matching [pred] (the
      *  [warp]/wireguard lines for the WG log dialog's Clear
-     *  button). clear() deletes the WHOLE key — every
+     *  button). clear() deletes the WHOLE store — every
      *  section's lines — so it must never be called for a
      *  per-section clear. */
     fun clearMatching(ctx: Context, pred: (String) -> Boolean) {
         try {
-            val sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val old = sp.getString(KEY, "") ?: ""
-            if (old.isBlank()) return
-            val kept = old.lines().filter { !pred(it) }
-            if (kept.size == old.lines().size) return
-            if (kept.isEmpty()) sp.edit().remove(KEY).apply()
-            else sp.edit().putString(KEY, kept.joinToString("\n")).apply()
+            val dir = storeDir(ctx) ?: return
+            AppLogFilePure.clearMatching(dir, pred)
         } catch (_: Exception) {}
     }
 

@@ -858,10 +858,13 @@ class SimpleHomeActivity : Activity() {
     }
 
     /** The exit box's value line: «عادی» for warp's "normal",
-     *  «خودکار» for "auto", flag + name for a country code. */
+     *  «خودکار» for "auto", flag + name for a country code.
+     *  v1.44 (UI 5b/5c): «عادی» carries "(آی پی ایران)" and
+     *  «خودکار» carries "(پیشنهادی)" — the same suffixes as
+     *  the picker rows below, so the box and the list agree. */
     private fun exitLabel(exit: String): String = when (exit) {
-        HOME_EXIT_NORMAL -> L("عادی", "Normal")
-        HOME_EXIT_AUTO -> L("خودکار", "Automatic")
+        HOME_EXIT_NORMAL -> L("عادی (آی پی ایران)", "Normal (Iran IP)")
+        HOME_EXIT_AUTO -> L("خودکار (پیشنهادی)", "Automatic (recommended)")
         else -> {
             val flag = try { PsiphonRegions.flag(exit) } catch (_: Exception) { "" }
             val name = try { PsiphonRegions.name(exit) } catch (_: Exception) { exit }
@@ -901,10 +904,12 @@ class SimpleHomeActivity : Activity() {
         val items = ArrayList<String>()
         val keys = ArrayList<String>()
         if (method == SimpleConnect.METHOD_WARP) {
-            items += L("عادی", "Normal")
+            // v1.44 (UI 5b): «عادی» carries "(آی پی ایران)".
+            items += L("عادی (آی پی ایران)", "Normal (Iran IP)")
             keys += HOME_EXIT_NORMAL
         } else {
-            items += L("خودکار", "Automatic")
+            // v1.44 (UI 5c): «خودکار» carries "(پیشنهادی)".
+            items += L("خودکار (پیشنهادی)", "Automatic (recommended)")
             keys += HOME_EXIT_AUTO
         }
         for (code in codes) {
@@ -1646,15 +1651,18 @@ class SimpleHomeActivity : Activity() {
         // the SAME showPsiphonSettings the Settings row opens).
         val accessory = { index: Int, dlg: AlertDialog ->
             when (keys[index]) {
-                SimpleConnect.METHOD_WARP -> methodRowIcon(ctx, R.drawable.ic_reload,
-                    L("اسکن دوبارهٔ آی‌پی وارپ", "Rescan WARP IPs")) { icon -> startWarpRescan(icon) }
+                // v1.44 (UI 5d): the WARP row carries the reload
+                // icon + a "?" on the same line, left of it, in
+                // one thin-bordered box (warpRescanAccessory).
+                SimpleConnect.METHOD_WARP -> warpRescanAccessory(ctx)
                 // v1.39 (I) — the Psiphon row carries TWO icons:
-                // the MANUAL scan (ic_reload — the same scan the
-                // settings row runs) and the settings gear. The
-                // scan is an explicit tap only; nothing auto-runs.
+                // the MANUAL scan (ic_search, v1.44 — the
+                // magnifying glass, not the reload) and the
+                // settings gear. The scan is an explicit tap
+                // only; nothing auto-runs.
                 SimpleConnect.METHOD_PSIPHON -> LinearLayout(ctx).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    addView(methodRowIcon(ctx, R.drawable.ic_reload,
+                    addView(methodRowIcon(ctx, R.drawable.ic_search,
                         L("اسکن خودکار سایفون", "Auto-scan Psiphon")) { _ -> runManualPsiphonScan() })
                     addView(methodRowIcon(ctx, R.drawable.ic_settings,
                         L("تنظیمات سایفون", "Psiphon settings")) { _ -> showPsiphonSettings(compact = true) })
@@ -1780,6 +1788,69 @@ class SimpleHomeActivity : Activity() {
             isClickable = true
             setOnClickListener { onTap(this) }
         }
+
+    /** v1.44 (UI 5d) — the WARP row's accessory: the reload icon
+     *  (rescan the existing WARP's endpoint IPs) PLUS a "?" on
+     *  the SAME line, on the LEFT side, next to the reload —
+     *  both wrapped in ONE thin-bordered box so the "?" clearly
+     *  belongs to the reload. The icons inside the box carry no
+     *  individual background (the box is the background); the
+     *  box keeps methodRowIcon's physical margins. */
+    private fun warpRescanAccessory(ctx: Context): View {
+        val box = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = SimpleTheme.roundedOutline(SimpleTheme.accentSoft(ctx), SimpleTheme.accent(ctx), 10, ctx)
+            setPadding(SimpleTheme.dp(ctx, 4), SimpleTheme.dp(ctx, 4), SimpleTheme.dp(ctx, 4), SimpleTheme.dp(ctx, 4))
+            val rtl = !AppLanguage.isLtr(ctx)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = SimpleTheme.dp(ctx, if (rtl) 10 else 8)
+                rightMargin = SimpleTheme.dp(ctx, if (rtl) 8 else 10)
+            }
+        }
+        val help = SimpleTheme.textView(ctx, 16f, SimpleTheme.accent(ctx), true).apply {
+            text = "?"
+            gravity = Gravity.CENTER
+            contentDescription = L("این دکمه چیست؟", "What is this button?")
+            val pad = SimpleTheme.dp(ctx, 6)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(SimpleTheme.dp(ctx, 30), SimpleTheme.dp(ctx, 30))
+            isClickable = true
+            setOnClickListener { showWarpRescanHelp() }
+        }
+        val reload = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_reload)
+            contentDescription = L("اسکن دوبارهٔ آی‌پی وارپ", "Rescan WARP IPs")
+            try { setColorFilter(Color.parseColor(SimpleTheme.accent(ctx))) } catch (_: Exception) {}
+            val pad = SimpleTheme.dp(ctx, 6)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(SimpleTheme.dp(ctx, 30), SimpleTheme.dp(ctx, 30))
+            isClickable = true
+            setOnClickListener { startWarpRescan(this) }
+        }
+        box.addView(help)
+        box.addView(reload)
+        return box
+    }
+
+    /** v1.44 (UI 5d) — the small in-page explanation the "?"
+     *  opens: what the WARP reload icon does. Brief, Persian
+     *  first; no navigation, no new page. Wording (bug 7):
+     *  Hark's proposal, unchanged — after the bug-7 fix the
+     *  rescan winner IS kept for the next connect (it becomes
+     *  the remembered pair), so the wording is exactly true. */
+    private fun showWarpRescanHelp() {
+        val ctx: Context = this
+        themedDialog(ctx)
+            .setTitle(L("دکمهٔ اسکن وارپ", "WARP rescan button"))
+            .setMessage(L(
+                "آی‌پی‌های وارپ رو روی اینترنت فعلیت تست می‌کنه و سریع‌ترین رو برای اتصال بعدی نگه می‌داره.",
+                "It tests the WARP IPs on your current network and keeps the fastest one for the next connection."))
+            .setPositiveButton(L("باشه", "OK"), null)
+            .show()
+    }
 
     /** v1.26 (item 2) — the WARP reload icon: rescan the existing
      *  WARP identity's endpoint IPs (SimpleConnect.rescanWarpGateways
@@ -2085,7 +2156,7 @@ class SimpleHomeActivity : Activity() {
                     when {
                         v.isEmpty() -> L("خالی نباشد", "Must not be empty")
                         !PsiphonOptionsPure.isValidSniHost(v) -> L("نام میزبان معتبر نیست", "Not a valid hostname")
-                        else -> { PsiphonOptions.setMeekSni(ctx, v); refreshRows(); null }
+                        else -> { PsiphonOptions.setSniFromUser(ctx, "meek", v); refreshRows(); null }
                     }
                 }
             }
@@ -2095,7 +2166,7 @@ class SimpleHomeActivity : Activity() {
                     val v = raw.trim()
                     if (v.isNotEmpty() && !PsiphonOptionsPure.isValidSniHost(v))
                         L("نام میزبان معتبر نیست", "Not a valid hostname")
-                    else { PsiphonOptions.setAkamaiSni(ctx, v); refreshRows(); null }
+                    else { PsiphonOptions.setSniFromUser(ctx, PsiphonMethodsPure.CDN_AKAMAI, v); refreshRows(); null }
                 }
             }
             optRow("fastlysni", L("Fastly SNI", "Fastly SNI"), { PsiphonOptions.fastlySni(ctx).ifBlank { "—" } }) {
@@ -2104,7 +2175,7 @@ class SimpleHomeActivity : Activity() {
                     val v = raw.trim()
                     if (v.isNotEmpty() && !PsiphonOptionsPure.isValidSniHost(v))
                         L("نام میزبان معتبر نیست", "Not a valid hostname")
-                    else { PsiphonOptions.setFastlySni(ctx, v); refreshRows(); null }
+                    else { PsiphonOptions.setSniFromUser(ctx, PsiphonMethodsPure.CDN_FASTLY, v); refreshRows(); null }
                 }
             }
             // v1.15 (item 6) — Bunny SNI: the scanner fills it
@@ -2118,7 +2189,7 @@ class SimpleHomeActivity : Activity() {
                     val v = raw.trim()
                     if (v.isNotEmpty() && !PsiphonOptionsPure.isValidSniHost(v))
                         L("نام میزبان معتبر نیست", "Not a valid hostname")
-                    else { PsiphonOptions.setBunnySni(ctx, v); refreshRows(); null }
+                    else { PsiphonOptions.setSniFromUser(ctx, PsiphonMethodsPure.CDN_BUNNY, v); refreshRows(); null }
                 }
             }
             // v1.16 (item 8): the row shows a COUNT, not the
@@ -2706,6 +2777,12 @@ class SimpleHomeActivity : Activity() {
             .setMessage(fa)
             .setPositiveButton(L("اسکن خودکار", "Auto scan")) { _, _ ->
                 Thread({
+                    // v1.44 (bug 4): the user CONSENTED to the
+                    // replacement — clear this provider's SNI
+                    // provenance first, so the scan may write its
+                    // verified SNI over the user's dead one. The
+                    // scan itself never clears provenance.
+                    try { PsiphonOptions.clearSniSource(ctx, provider) } catch (_: Exception) {}
                     try { PsiphonAutoScanner.scanAndFillSync(ctx) } catch (_: Exception) {}
                     try { PsiphonConnect.replaceUserValuesWithScan(ctx, provider) } catch (_: Exception) {}
                     runOnUiThread {
@@ -2846,8 +2923,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.43"
-            } catch (_: Exception) { "1.43" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.44"
+            } catch (_: Exception) { "1.44" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(

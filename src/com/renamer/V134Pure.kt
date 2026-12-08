@@ -62,8 +62,12 @@ object PsiphonMethodPickerPure {
     /** Step 1 keys, in display order: مستقیم, Cdn fronting. */
     val STEP1_KEYS: List<String> = listOf(PsiphonMethodsPure.METHOD_DIRECT, PsiphonMethodsPure.METHOD_CDN)
 
+    /** v1.44 (UI 5a): «مستقیم» carries "(پیشنهادی)" /
+     *  "(recommended)" — direct is the suggested Psiphon
+     *  method (it works; the CDN methods are the ones
+     *  being fixed). */
     fun step1Labels(english: Boolean): List<String> =
-        listOf(if (english) "Direct" else "مستقیم", "Cdn fronting")
+        listOf(if (english) "Direct (recommended)" else "مستقیم (پیشنهادی)", "Cdn fronting")
 
     /** Step 2 keys: the CDN providers, auto first (the default). */
     val STEP2_KEYS: List<String> = PsiphonMethodsPure.ALL_CDN_PROVIDERS

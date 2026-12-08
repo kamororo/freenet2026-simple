@@ -286,12 +286,25 @@ object PsiphonConfig {
         // mixed IPs verified with other names. Only the pairs
         // verified WITH the pin feed the map (the shadowed
         // verifiedPairs below); every other provider is unchanged.
+        // v1.44: the pin is USED only with >= 2 IPs behind it —
+        // a 1-IP pin is lifted and ALL verified Akamai pairs
+        // feed the map (the dial spreads instead of collapsing
+        // onto the one edge the verify just dropped).
         val akamaiPlan = if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN)
             AkamaiSniPure.plan(cdnProvider, PsiphonOptions.akamaiSni(opts), verifiedPairs, dialEntries)
         else AkamaiSniPure.Plan(null, verifiedPairs, 0)
         @Suppress("NAME_SHADOWING") val verifiedPairs = akamaiPlan.pairs
-        val preresolved = if (akamaiPlan.pin != null) AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
-            else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
+        // v1.44: an Akamai dial ALWAYS files through
+        // preresolvedWithPin — with no pin (a lifted 1-IP pin)
+        // it files EVERY verified Akamai pair under the
+        // provider ID; the stock map files nothing for the
+        // well-known SNIs (a248.e.akamai.net fails the
+        // entries' regex), so falling back to it would
+        // empty the map. Other providers unchanged.
+        val preresolved = if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN &&
+            PsiphonMethodsPure.sanitizeCdnProvider(cdnProvider) == PsiphonMethodsPure.CDN_AKAMAI)
+            AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
+        else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
         // v1.43 (S11): a dial whose map holds ONE verified IP (e.g. the
         // Akamai pin on a single edge) uses a smaller worker pool — 12
         // workers on one edge is self-inflicted throttling.
@@ -464,12 +477,25 @@ object PsiphonConfig {
         // mixed IPs verified with other names. Only the pairs
         // verified WITH the pin feed the map (the shadowed
         // verifiedPairs below); every other provider is unchanged.
+        // v1.44: the pin is USED only with >= 2 IPs behind it —
+        // a 1-IP pin is lifted and ALL verified Akamai pairs
+        // feed the map (the dial spreads instead of collapsing
+        // onto the one edge the verify just dropped).
         val akamaiPlan = if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN)
             AkamaiSniPure.plan(cdnProvider, PsiphonOptions.akamaiSni(opts), verifiedPairs, dialEntries)
         else AkamaiSniPure.Plan(null, verifiedPairs, 0)
         @Suppress("NAME_SHADOWING") val verifiedPairs = akamaiPlan.pairs
-        val preresolved = if (akamaiPlan.pin != null) AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
-            else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
+        // v1.44: an Akamai dial ALWAYS files through
+        // preresolvedWithPin — with no pin (a lifted 1-IP pin)
+        // it files EVERY verified Akamai pair under the
+        // provider ID; the stock map files nothing for the
+        // well-known SNIs (a248.e.akamai.net fails the
+        // entries' regex), so falling back to it would
+        // empty the map. Other providers unchanged.
+        val preresolved = if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN &&
+            PsiphonMethodsPure.sanitizeCdnProvider(cdnProvider) == PsiphonMethodsPure.CDN_AKAMAI)
+            AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
+        else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
         // v1.43 (S11): same single-IP pool rule as buildConfigJson.
         val poolSize = WorkerPoolPure.forDial(
             if (PsiphonOptions.optimizedMode(opts)) PsiphonConfigPure.OPTIMIZED_WORKER_POOL_SIZE else PsiphonConfigPure.CONNECTION_WORKER_POOL_SIZE,

@@ -1,5 +1,6 @@
 #!/bin/bash
-# FreeNet2026(simple) — v1.43, code 44. Minimal Gradle-free build.
+# FreeNet2026(simple) — v1.44, code 45. Minimal Gradle-free build.
+# v1.44: Issue 1 — file-backed log, one file per connection (conn-<epochMs>.txt, last 10 / ~4 MiB; the 500-line SharedPreferences cap truncated every export to 499 lines) + consecutive duplicates collapsed in the view ("… (×N)"; Gpr8 was 37% duplicates); Issue 2 — WARP first tap: the 120 s deadline covers the CONNECT test only (the pre-connect scan, up to 30 s, no longer eats it — the watchdog starts its clock when the scan finishes) + the rescan after a forgotten remembered pair waits for the PROVEN teardown (waitOwnTeardown) + one bounded retry (the tap-2 path, on tap 1); Issue 3 — Akamai: a thin stored set is JOINED (bounded 8 s) before the dial, a 1-IP SNI pin is lifted (all verified Akamai pairs feed the map), Akamai joins the HTTP-80 seed, the Akamai step gets a real meek SESSION probe (POST, 200/400 = a meek handler) and its short budget is 18 s (was 12 s); the "15 s library timeout" is refuted (EstablishTunnelTimeoutSeconds is 0 — never timeout); Feature 4 — winner lock: the winner SNI is the DIAL host (not the transformed wire SNI), winner slots are per (network, provider), the usable winner's step runs FIRST in the ladder, a failed winner is cleared and the retry re-scans, user values are never touched; bugs 4/7/8 — SNI provenance (user-entered SNIs are never overwritten by the scan; the v1.39 Confirm clears provenance first), the manual WARP rescan winner BECOMES the remembered pair, the remote-list refresh resumes on the next live connection; UI 5 — «مستقیم (پیشنهادی)», «عادی (آی پی ایران)», «خودکار (پیشنهادی)», WARP row reload + "?" in a thin-bordered box (Hark's wording), Psiphon row scan (magnifying-glass) icon. Signed with the Muse release key (cert b6dbf8cb…) — NOT Hark's da2f011b…: phones on Hark's v1.43 must uninstall once.
 # v1.43 (Hark build, audit-v142 §5): ONE fixed Psiphon auto ladder WARP+Psiphon → Akamai → Fastly → Bunny → Edge (34/24/26/12/20 s, +15 s on progress, cap 150 s; no reorder, no demotion, every step tried, in-service redial — TUN + notification kept between steps); global «خودکار»: no location = WARP (20 s hard) then the ladder, first verified connection wins; a location = the ladder to that country (step 1 = WARP→Psiphon chain), plain WARP never adopted; bugs B1–B19 fixed; S1–S9, S11, S12 (udpgw with TCP-only fallback). Signed with the Hark key da2f011b…d1a5.
 # v1.42 (Hark build, log sC3C): Akamai pins ONE verified SNI (a248.e.akamai.net / a.akamaized.net / stored / generated a*.akamai.net — TransformHostNameProbability=1.0) and files only pairs verified with it; pinned Akamai/Bunny dial TLS 443 only (+ protocols the provider has won with — Fastly keeps port-80 HTTP); a stored pair whose IP failed this verify is dropped; edge dials the fronted entries when the list has no edge-fronted entry (bundled: 0 of 17); Bunny single-server failure says plainly it is server-side; remote server list refreshed through the tunnel after a verified connection. Signed with the Hark key da2f011b…d1a5.
 # v1.41 (Hark build, log 6RyQ): false-DEAD judge fix — the judge look's own deadline governs SOCKS connect / TLS handshake / reads (v1.39–v1.40 used a fixed 1 s handshake timeout and treated a 1 s read timeout as EOF, so every fronted-meek tunnel was judged DEAD and its working edge demoted); a completed TLS handshake through the tunnel is proof; a tunnel whose library-counted port-forward bytes reach 8 KiB is never DEAD/demoted (judge + heartbeat); onBytesTransferred deltas are accumulated into real totals (notification/widget speeds). Signed with the Hark-held key (cert da2f011b…d1a5) — NOT the Muse key b6dbf8cb… used for v1.34–v1.40: phones on a Muse build must uninstall once.
@@ -23,10 +24,10 @@ set -o pipefail
 TOOLS=${TOOLS:-/workspace/tools}
 FB=${FB:-/workspace/work/freenet-build}
 SRC=${SRC:-$(cd "$(dirname "$0")" && pwd)}
-W=${W:-/workspace/work/freenet-143/build}       # scratch, outside the tree
-FINAL=${FINAL:-/workspace/work/freenet-143/out}
-DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-143/debug.keystore}
-VER=1.43
+W=${W:-/workspace/work/freenet-144/build}       # scratch, outside the tree
+FINAL=${FINAL:-/workspace/work/freenet-144/out}
+DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-144/debug.keystore}
+VER=1.44
 JDK=$TOOLS/jdk
 BT=$TOOLS/sdk/build-tools/34.0.0
 ANDROID_JAR=$TOOLS/sdk/platforms/android-34/android.jar
@@ -142,7 +143,10 @@ if [ "${SKIP_RELEASE:-0}" != "1" ]; then
   $BT/apksigner verify --print-certs $REL_APK | grep -E "Signer #1 certificate (DN|SHA-256)"
   # v1.27: the release cert MUST be the key on the user's phone.
   # v1.34: the NEW key (generated for v1.34; the v1.33 cert is retired).
-  WANT_CERT=${WANT_CERT:-da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5}
+  # v1.44: the Muse release key again (b6dbf8cb…) — Hark's v1.41–v1.43
+  # were signed with the OLD key (da2f011b…); v1.44's cert check
+  # requires the Muse key, so a Hark-signed APK fails the build.
+  WANT_CERT=${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}
   $BT/apksigner verify --print-certs $REL_APK | grep -q "Signer #1 certificate SHA-256 digest: $WANT_CERT" \
     || { echo "BUILD FAIL: release cert SHA-256 is not $WANT_CERT"; exit 1; }
   echo "release cert SHA-256 OK ($WANT_CERT)"

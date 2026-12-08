@@ -177,6 +177,15 @@ object PsiphonConnect {
     @Volatile
     var lastAttemptUserPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList()
 
+    /** v1.44 (Feature 4, winner lock) — true when the last
+     *  attempt's dial was LED by the saved winner (the winner
+     *  was first in the map). Read by [clearWinnerIfLed]:
+     *  a winner-led dial that fails clears the winner for
+     *  this network so the retry re-scans. False when user
+     *  values governed the dial (the winner never led). */
+    @Volatile
+    var lastAttemptWinnerLed: Boolean = false
+
     /** v1.39 (J/c) — Confirm: the scan's result for [provider]
      *  (the scan store) REPLACES the user's entered values for
      *  that section. Called by the activity AFTER it ran the
@@ -1266,7 +1275,39 @@ object PsiphonConnect {
                     PsiphonConfigPure.filterEntriesForDial(all, cdn, kind.provider), cdn, r)
             }
         } catch (_: Exception) { -1 }
-        val steps = AutoLadderPure.steps(r)
+        val steps = run {
+            val fixed = AutoLadderPure.steps(r)
+            // v1.44 (bug 5): the saved winner's step runs FIRST.
+            // The v1.43 fixed order ("never reordered") meant a
+            // winner could only lead WITHIN its own step — a
+            // Fastly winner still waited behind the 34 s chain
+            // step and the 24 s Akamai step. A usable winner
+            // (traffic-verified, < 24 h) for this network is the
+            // most likely connect, so its step leads; on failure
+            // it is cleared (clearWinnerIfLed) and the retry
+            // re-scans. Without a winner the fixed order is
+            // untouched. Edge has no frontingProviderID, so an
+            // Edge winner never reorders (it still leads inside
+            // its own step via the fast path).
+            try {
+                val winners = PsiphonOptions.lastGoodWinners(ctx)
+                val usableIds = WinnerLockPure.usableWinnerProviders(winners, System.currentTimeMillis())
+                if (usableIds.isEmpty()) fixed
+                else {
+                    val lead = fixed.firstOrNull { st ->
+                        st.kind != AutoLadderPure.StepKind.WARP_PSIPHON &&
+                            PsiphonConfigPure.frontingProviderIdFor(st.kind.provider) in usableIds
+                    }
+                    if (lead == null) fixed
+                    else {
+                        val id = PsiphonConfigPure.frontingProviderIdFor(lead.kind.provider)
+                        val lg = try { CdnFastPathPure.parseLastGood(winners[id] ?: "") } catch (_: Exception) { null }
+                        log(WinnerLockPure.winnerStepFirstLogLine(lead.kind.provider, lg))
+                        listOf(lead) + fixed.filter { it != lead }
+                    }
+                }
+            } catch (_: Exception) { fixed }
+        }
         val skipReasons = steps.associate { st -> st.n to AutoLadderPure.skipReason(st.kind, hasWarpRecord, dialable(st.kind), r) }
         log(AutoLadderPure.ladderStartLine(mode, r,
             steps.mapNotNull { st -> skipReasons[st.n]?.let { "${st.n} ${st.kind.label}: $it" } }, capMs))
@@ -1308,7 +1349,24 @@ object PsiphonConnect {
             var akamaiPinIps = -1
             var pairNote = ""
             if (kind != AutoLadderPure.StepKind.WARP_PSIPHON) {
-                waitLadderVerify(verifies, kind.provider)
+                // v1.44 (Issue 3): the Akamai step waits the 8 s
+                // join bound for its parallel verify when its
+                // stored set is thin (< 3 pairs or < 2 IPs) —
+                // the SEQb shape: a thin set dialled while its
+                // only IP was being dropped. Thick sets keep 3 s.
+                val thinAkamai = try {
+                    if (kind.provider != PsiphonMethodsPure.CDN_AKAMAI) false
+                    else {
+                        val storedBefore = PsiphonAutoScanner.filterDemotedPairs(ctx,
+                            PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx)))
+                        val entriesBefore = PsiphonConfigPure.candidatesForDial(all, cdn, kind.provider, r, null)
+                        val jsons = AkamaiSniPure.akamaiEntryJsons(entriesBefore)
+                        val akPairs = storedBefore.filter { AkamaiSniPure.isAkamaiSni(it.sni, PsiphonOptions.akamaiSni(ctx), jsons) }
+                        AkamaiThinJoinPure.isThinStoredSet(akPairs)
+                    }
+                } catch (_: Exception) { false }
+                if (thinAkamai) log("AutoLadder: thin stored set for Akamai — the step waits up to ${AkamaiThinJoinPure.JOIN_WAIT_MS / 1000}s for its verify instead of ${AutoLadderPure.PAIR_WAIT_MS / 1000}s (SEQb: the pin's only IP was dropped by the verify the dial never waited for)")
+                waitLadderVerify(verifies, kind.provider, AkamaiThinJoinPure.ladderWaitMs(thinAkamai, AutoLadderPure.PAIR_WAIT_MS))
                 try {
                     val pairsNow = PsiphonAutoScanner.filterDemotedPairs(ctx,
                         PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx)))
@@ -1430,11 +1488,14 @@ object PsiphonConnect {
     }
 
     /** v1.43 (S2): a step waits at most 3 s for its provider's verify
-     *  (edge: for all of them, 3 s in total), then dials what is stored. */
-    private fun waitLadderVerify(verifies: Map<String, Thread>, provider: String) {
+     *  (edge: for all of them, 3 s in total), then dials what is stored.
+     *  v1.44 (Issue 3): the caller passes the 8 s join bound when the
+     *  stored set for the Akamai step is thin — the same SEQb shape
+     *  as the first-attempt join. */
+    private fun waitLadderVerify(verifies: Map<String, Thread>, provider: String, waitMs: Long = AutoLadderPure.PAIR_WAIT_MS) {
         val threads = if (provider == PsiphonMethodsPure.CDN_EDGE) verifies.values.toList()
             else listOfNotNull(verifies[provider])
-        val until = System.currentTimeMillis() + AutoLadderPure.PAIR_WAIT_MS
+        val until = System.currentTimeMillis() + waitMs
         for (t in threads) {
             val left = until - System.currentTimeMillis()
             if (left <= 0) break
@@ -1454,6 +1515,22 @@ object PsiphonConnect {
             if (SimpleConnect.cancelled) break
             try { Thread.sleep(100) } catch (_: InterruptedException) { break }
         }
+    }
+
+    /** v1.44 (Feature 4, winner lock): a winner-led dial that
+     *  FAILED clears the winner for this network, so the retry
+     *  re-scans (the B5 verify join) instead of re-dialling the
+     *  dead winner. Never on a cancel (a cancelled dial proves
+     *  nothing about the winner) and never when user values
+     *  governed the dial (the winner was not leading then).
+     *  Called at the wait loop's two failure exits (failed|
+     *  verdict, budget timeout) — NOT at the cancel exit. */
+    private fun clearWinnerIfLed(ctx: Context, log: (String) -> Unit, provider: String) {
+        if (!WinnerLockPure.onWinnerDialFailed(lastAttemptWinnerLed, SimpleConnect.cancelled, lastAttemptUsedUserValues)) return
+        val winner = try { CdnFastPathPure.parseLastGood(PsiphonOptions.lastGoodPair(ctx, provider)) } catch (_: Exception) { null }
+        try { PsiphonOptions.clearLastGoodPair(ctx, provider) } catch (_: Exception) {}
+        lastAttemptWinnerLed = false
+        if (winner != null) log(WinnerLockPure.winnerClearedLogLine(winner))
     }
 
     /** One Psiphon connect with ONE concrete method — the body
@@ -1863,9 +1940,14 @@ object PsiphonConnect {
                 // M8F4) — say so; the background re-verify below
                 // refreshes it for the next tap instead of this dial
                 // waiting for it.
-                if (!forceFreshVerify && storedPairs.isNotEmpty() && PsiphonAutoScanner.preresolveFresh(ctx) &&
+                // v1.44 (Issue 3): the same condition, evaluated ONCE
+                // — the thin join below reuses it instead of
+                // re-testing the fresh/cover/network rule a third
+                // time (the skip branch above already tested it).
+                val thinIneligible = !forceFreshVerify && storedPairs.isNotEmpty() && PsiphonAutoScanner.preresolveFresh(ctx) &&
                     PsiphonConfigPure.pairsCoverDialSnis(storedPairs, cdnCandidates) &&
-                    PsiphonAutoScanner.preresolveNetworkMatches(ctx)) {
+                    PsiphonAutoScanner.preresolveNetworkMatches(ctx)
+                if (thinIneligible) {
                     log(FreshSkipPure.ineligibleLogLine(storedPairs.size, FreshSkipPure.distinctIpCount(storedPairs)))
                 }
                 // v1.39 (B/FastConnectPure): the pair verify runs
@@ -1883,6 +1965,11 @@ object PsiphonConnect {
                 // thread writes the pair store for the NEXT tap;
                 // that is the background refresh's job, not this
                 // dial's.
+                // v1.44 (Issue 3): ONE exception to never-join —
+                // a THIN stored set is joined (bounded 8 s) below.
+                // The v1.39 shape dialled the stale thin set while
+                // the verify dropped its only IP (SEQb); thick
+                // sets still never join.
                 // v1.43 (B5, log SEQb 17:06:18): the in-tap RETRY
                 // (forceFreshVerify) used to dial the stale pair the
                 // fresh verify dropped 8 s later. Now the retry JOINS a
@@ -1913,10 +2000,40 @@ object PsiphonConnect {
                     bgVerifyStartedMs = System.currentTimeMillis()
                     bgVerifyThread = th
                     th.apply { isDaemon = true; start() }
+                    // v1.44 (Issue 3, SEQb 17:06:18–17:06:26): a
+                    // THIN stored set is JOINED (bounded 8 s) before
+                    // the dial — the v1.39 never-join shape dialled
+                    // the stale set while the verify dropped its
+                    // only IP (the pin a854.w7.akamai.net on
+                    // 23.44.201.139 was hammered 24 times after the
+                    // verify proved it dead). Thick sets keep the
+                    // never-join fast path — the join fires only
+                    // when the set is thin, which in practice is
+                    // the Akamai shape (Fastly/Bunny hold ~100
+                    // pairs). The dial uses the join's output via
+                    // pairResult[0]; a timeout falls back to the
+                    // store re-read, as the B5 retry join does.
+                    // thinIneligible (above) already proved the set
+                    // fresh, covering and on this network — the
+                    // join adds only the thinness test
+                    // (AkamaiThinJoinPure.shouldJoinThinVerify is
+                    // the same decision in pure form, pinned by
+                    // TestV144Model).
+                    val thinJoin = thinIneligible && AkamaiThinJoinPure.isThinStoredSet(storedPairs)
                     if (RetryVerifyPure.joinsVerify(forceFreshVerify)) {
                         try { th.join(RetryVerifyPure.JOIN_VERIFY_MAX_MS) } catch (_: InterruptedException) {}
                         log("Psiphon pair verify (retry): joined ${if (th.isAlive) "— still running after ${RetryVerifyPure.JOIN_VERIFY_MAX_MS / 1000}s, dialling the store re-read" else "— the retry dials its output (${pairResult[0]?.size ?: 0} pairs)"}")
                         if (th.isAlive) pairResult[0] = null
+                        null
+                    } else if (thinJoin) {
+                        log(AkamaiThinJoinPure.joinLogLine(PsiphonMethodsPure.providerDisplayName(provider), storedPairs.size, FreshSkipPure.distinctIpCount(storedPairs)))
+                        try { th.join(AkamaiThinJoinPure.JOIN_WAIT_MS) } catch (_: InterruptedException) {}
+                        if (th.isAlive) {
+                            log("Psiphon pair verify: thin join timed out after ${AkamaiThinJoinPure.JOIN_WAIT_MS / 1000}s — dialling the stored pairs as before")
+                            pairResult[0] = null
+                        } else {
+                            log("Psiphon pair verify: thin join finished — the dial uses its output (${pairResult[0]?.size ?: 0} pairs; dropped pairs are gone)")
+                        }
                         null
                     } else th
                 }
@@ -2102,6 +2219,11 @@ object PsiphonConnect {
         lastAttemptUsedUserValues = userPairsInDial.isNotEmpty()
         lastAttemptProvider = if (runMethod == PsiphonMethodsPure.METHOD_CDN) provider else ""
         lastAttemptUserPairs = userPairsInDial
+        // v1.44 (Feature 4): reset every dial — the fast path
+        // below sets it only when the winner actually leads;
+        // a stale true from an earlier dial would clear a
+        // winner that never led this one.
+        lastAttemptWinnerLed = false
         var dialCandidates: List<String> = cdnCandidates
         // v1.39 (G/B9) — the 0-byte demotion bites IMMEDIATELY, in
         // THIS tap: demoted IPs are removed from the candidate list
@@ -2171,7 +2293,26 @@ object PsiphonConnect {
                     val now = System.currentTimeMillis()
                     val lat = CdnFastPathPure.latencyIndex(
                         CdnFastPathPure.parseLatencies(PsiphonOptions.pairLatencies(ctx)), now)
-                    val lastGood = CdnFastPathPure.parseLastGood(PsiphonOptions.lastGoodPair(ctx))
+                    val lastGood = CdnFastPathPure.parseLastGood(PsiphonOptions.lastGoodPair(ctx, provider))
+                    // v1.44 (Feature 4, winner lock): the winner
+                    // leads ONLY when it is usable, belongs to THIS
+                    // provider, the dial is CDN and no user-entered
+                    // values govern it (WinnerLockPure.shouldLead).
+                    // In particular a user-governed dial passes null
+                    // — rankPairs would otherwise put the last-good
+                    // ahead of the user pairs ordered first above —
+                    // and a cross-provider winner never leads (the
+                    // v1.44 store holds one slot per (network,
+                    // provider); the stored ID is the Psiphon
+                    // provider ID, a legacy cdnPart also matches).
+                    val winnerLeads = WinnerLockPure.shouldLead(
+                        CdnFastPathPure.lastGoodUsable(lastGood, now),
+                        lastGood == null || lastGood.providerId.isBlank() ||
+                            lastGood.providerId == PsiphonConfigPure.frontingProviderIdFor(provider) ||
+                            lastGood.providerId.equals(provider, ignoreCase = true),
+                        runMethod == PsiphonMethodsPure.METHOD_CDN,
+                        lastAttemptUsedUserValues)
+                    val leadLastGood = if (winnerLeads) lastGood else null
                     // v1.35 (item A): the diversified pick — top 6/SNI
                     // AND at most 3 pairs per single IP, with the
                     // live-DNS anycast IPs always included.
@@ -2181,10 +2322,14 @@ object PsiphonConnect {
                     // user-entered pair.
                     val liveDns = try { DialDiversityPure.parseLiveDnsIps(PsiphonOptions.liveDnsIps(ctx)) } catch (_: Exception) { emptySet() }
                     val alwaysIncludeIps = liveDns + UserDialPure.alwaysIncludeUserIps(userPairsInDial)
-                    val picked = DialDiversityPure.selectDiversifiedDialPairs(verifiedPairs, lat, lastGood, now, alwaysIncludeIps = alwaysIncludeIps)
+                    val picked = WinnerLockPure.orderWinnerFirst(
+                        DialDiversityPure.selectDiversifiedDialPairs(verifiedPairs, lat, leadLastGood, now, alwaysIncludeIps = alwaysIncludeIps),
+                        leadLastGood, now)
                     val lead = picked.firstOrNull()
-                    val leadIsLastGood = lead != null && CdnFastPathPure.lastGoodUsable(lastGood, now) &&
-                        lead.ip == lastGood?.ip && lead.sni.equals(lastGood.sni, ignoreCase = true)
+                    val leadIsLastGood = lead != null && CdnFastPathPure.lastGoodUsable(leadLastGood, now) &&
+                        lead.ip == leadLastGood?.ip && lead.sni.equals(leadLastGood.sni, ignoreCase = true)
+                    lastAttemptWinnerLed = leadIsLastGood
+                    if (leadIsLastGood && lastGood != null) log(WinnerLockPure.winnerLeadLogLine(lastGood))
                     log("Psiphon fast path: ${picked.size} of ${verifiedPairs.size} verified pairs enter the map " +
                         "(top ${CdnFastPathPure.DIAL_PAIRS_PER_SNI}/SNI, max ${DialDiversityPure.MAX_PAIRS_PER_IP}/IP by measured latency" +
                         (if (liveDns.isNotEmpty()) "; live-DNS ${liveDns.size} IP(s) always included" else "") +
@@ -2469,13 +2614,30 @@ object PsiphonConnect {
                 persistLiveRunMethod(ctx, runMethod)
                 if (runMethod == PsiphonMethodsPure.METHOD_CDN) {
                     activeCdnProvider = provider
-                    if (CdnFastPathPure.isRecordableWinner(cdnPreIp, cdnSni)) {
+                    // v1.44 (Feature 4, winner lock): the winner
+                    // SNI is the DIAL host (parts[4], the
+                    // meekDialAddress — the SNI the pair was
+                    // verified and filed with), NOT the wire SNI
+                    // (parts[5], meekSNIServerName — the library
+                    // may have transformed it into a random
+                    // hostname, e.g. www.penmassagesave.net in
+                    // Gpr8, that matches no verified pair and no
+                    // entry's dial, so rankPairs never found it
+                    // and the "winner" never led the next dial).
+                    // And the winner is saved ONLY from an
+                    // AUTOMATIC dial — never when user-entered
+                    // values governed it (maySaveWinner); the
+                    // save writes only the last-good keys, never
+                    // the user's edge-IP/SNI prefs.
+                    val winnerSni = WinnerLockPure.dialSniForWinner(cdnIp, cdnSni)
+                    if (WinnerLockPure.maySaveWinner(lastAttemptUsedUserValues) &&
+                        CdnFastPathPure.isRecordableWinner(cdnPreIp, winnerSni)) {
                         try {
                             val providerId = PsiphonConfigPure.frontingProviderIdFor(provider) ?: cdnPart
                             PsiphonOptions.setLastGoodPair(ctx, CdnFastPathPure.encodeLastGood(
-                                CdnFastPathPure.LastGood(cdnPreIp.replace("\\", "").trim(), cdnSni.trim(),
-                                    providerId, System.currentTimeMillis())))
-                            log("Psiphon fast path: last-good pair cached — ${cdnPreIp.trim()} ($cdnSni, ${cdnPart.ifBlank { provider }})")
+                                CdnFastPathPure.LastGood(cdnPreIp.replace("\\", "").trim(), winnerSni,
+                                    providerId, System.currentTimeMillis())), provider)
+                            log("Psiphon winner lock: winner saved — ${cdnPreIp.trim()} ($winnerSni, ${cdnPart.ifBlank { provider }}) leads the next dial on this network")
                         } catch (_: Exception) {}
                     }
                 } else {
@@ -2597,6 +2759,10 @@ object PsiphonConnect {
                 if (chained) {
                     try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
                 }
+                // v1.44 (Feature 4): a winner-led dial that failed
+                // clears the winner for this network — the retry
+                // re-scans instead of re-dialling it.
+                clearWinnerIfLed(ctx, log, provider)
                 return false
             }
             if (SimpleConnect.cancelled) {
@@ -2638,6 +2804,11 @@ object PsiphonConnect {
             log("Psiphon: ladder step give-up — service kept (TUN + notification) for the next step's in-place redial")
             if (chained) pendingLegStop = true
             lastStepHeld = true
+            // v1.44 (Feature 4): the step's dial was winner-led
+            // and gave up — the winner is cleared for this
+            // network (the next tap re-scans); the next tier
+            // is a different provider, so it never led there.
+            clearWinnerIfLed(ctx, log, provider)
             return false
         }
         // v1.11 (3bFt L855): the 60 s timeout returned WITHOUT
@@ -2658,6 +2829,10 @@ object PsiphonConnect {
         if (runMethod == PsiphonMethodsPure.METHOD_CDN && usedCachedPairs && !SimpleConnect.cancelled && !tierMode) {
             try { PsiphonAutoScanner.refreshPairsInBackground(ctx, cdnCandidates, log, verifyFirst = true) } catch (_: Exception) {}
         }
+        // v1.44 (Feature 4): a winner-led dial that timed out
+        // clears the winner for this network — the retry
+        // re-scans instead of re-dialling it.
+        clearWinnerIfLed(ctx, log, provider)
         return false
     }
 
@@ -3248,7 +3423,7 @@ object PsiphonConnect {
                     val liveDns = try { DialDiversityPure.parseLiveDnsIps(PsiphonOptions.liveDnsIps(ctx)) } catch (_: Exception) { emptySet() }
                     DialDiversityPure.selectDiversifiedDialPairs(switchPairs,
                         CdnFastPathPure.latencyIndex(CdnFastPathPure.parseLatencies(PsiphonOptions.pairLatencies(ctx)), now),
-                        CdnFastPathPure.parseLastGood(PsiphonOptions.lastGoodPair(ctx)), now,
+                        CdnFastPathPure.parseLastGood(PsiphonOptions.lastGoodPair(ctx, switchProvider)), now,
                         alwaysIncludeIps = liveDns)
                 } catch (_: Exception) { switchPairs },
                 dialEntries = switchCandidates,

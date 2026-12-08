@@ -46,13 +46,13 @@ object TestV143Model {
             AutoLadderPure.StepKind.WARP_PSIPHON.method == "direct" && AutoLadderPure.StepKind.AKAMAI.provider == "akamai" && AutoLadderPure.StepKind.FASTLY.provider == "fastly" &&
                 AutoLadderPure.StepKind.BUNNY.provider == "bunny" && AutoLadderPure.StepKind.EDGE.provider == "cdnedge" &&
                 listOf(AutoLadderPure.StepKind.AKAMAI, AutoLadderPure.StepKind.FASTLY, AutoLadderPure.StepKind.BUNNY, AutoLadderPure.StepKind.EDGE).all { it.method == "cdn" })
-        check("(A) no reorder and no demotion: constants off, the ladder function never reads a last winner or a demotion store",
-            !AutoLadderPure.REORDERS && !AutoLadderPure.DEMOTES &&
-                !ladderFn.contains("lastAutoTier") && !ladderFn.contains("reorder(") &&
+        check("(A) no demotion and no tier-memory reorder — UPDATED for v1.44 (bug 5): the ORDER table is fixed, but a usable winner's step runs first (WINNER_LEADS); the ladder function reads the winner store only for that lead",
+            !AutoLadderPure.REORDERS && !AutoLadderPure.DEMOTES && AutoLadderPure.WINNER_LEADS &&
+                !ladderFn.contains("lastAutoTier") &&
                 !ladderFn.contains("ProviderDemotionPure") && !ladderFn.contains("recordProviderDemotion") &&
                 !connect.contains("AutoTierMemoryPure.reorder(") && !connect.contains("recordProviderDemotion(ctx, CdnFastPathPure"))
-        check("(A) the steps run in a plain for-loop over the fixed list (no filter, no sort)",
-            ladderFn.contains("val steps = AutoLadderPure.steps(r)") && ladderFn.contains("for (step in steps) {") &&
+        check("(A) the steps run in a plain for-loop over the list (no sort, no filter) — UPDATED for v1.44 (bug 5): the list is the fixed order, except the usable winner's step moved first",
+            ladderFn.contains("val fixed = AutoLadderPure.steps(r)") && ladderFn.contains("for (step in steps) {") &&
                 !ladderFn.contains("sortedBy") && !ladderFn.contains("for (step in runnable)") &&
                 ladderFn.contains("val runnable = steps.filter { skipReasons[it.n] == null }") /* used only for the hold decision */)
         check("(A) with a location every step carries it, upper-cased; never re-targeted to the auto exit",
@@ -68,8 +68,8 @@ object TestV143Model {
             AutoLadderPure.budgetMs(AutoLadderPure.StepKind.WARP_PSIPHON) == 34_000L && AutoLadderPure.budgetMs(AutoLadderPure.StepKind.AKAMAI, 3) == 24_000L &&
                 AutoLadderPure.budgetMs(AutoLadderPure.StepKind.FASTLY) == 26_000L && AutoLadderPure.budgetMs(AutoLadderPure.StepKind.BUNNY) == 12_000L &&
                 AutoLadderPure.budgetMs(AutoLadderPure.StepKind.EDGE) == 20_000L)
-        check("(B) short budgets: Akamai 12 s with a single-IP pin or 0 pairs; Edge 10 s with 0 pairs",
-            AutoLadderPure.budgetMs(AutoLadderPure.StepKind.AKAMAI, 1) == 12_000L && AutoLadderPure.budgetMs(AutoLadderPure.StepKind.AKAMAI, -1, zeroPairs = true) == 12_000L &&
+        check("(B) short budgets: Akamai 18 s with a single-IP pin or 0 pairs (UPDATED for v1.44, bug 3b: 12 s was shorter than a real Akamai dial needs); Edge 10 s with 0 pairs",
+            AutoLadderPure.budgetMs(AutoLadderPure.StepKind.AKAMAI, 1) == 18_000L && AutoLadderPure.budgetMs(AutoLadderPure.StepKind.AKAMAI, -1, zeroPairs = true) == 18_000L &&
                 AutoLadderPure.budgetMs(AutoLadderPure.StepKind.EDGE, zeroPairs = true) == 10_000L && AutoLadderPure.budgetMs(AutoLadderPure.StepKind.FASTLY, zeroPairs = true) == 26_000L)
         check("(B) +15 s progress extension (the v1.40 judge / live-bytes grace, once per step)",
             AutoLadderPure.PROGRESS_EXTENSION_MS == 15_000L && TierLivePure.JUDGE_GRACE_MS == AutoLadderPure.PROGRESS_EXTENSION_MS &&
@@ -183,12 +183,14 @@ object TestV143Model {
                 simple.contains("if (!isConnected(ctx)) waitOwnTeardown(ctx, \"location switch\")") &&
                 simple.contains("!OwnTeardownPure.mayForgetPair(attemptStartMs, lastOwnTeardownMs)") &&
                 simple.indexOf("!OwnTeardownPure.mayForgetPair(attemptStartMs, lastOwnTeardownMs)") < simple.indexOf("WarpDial.forget(ctx, key, \"the remembered pair failed\")"))
-        check("(B7) the in-connect rescan waits for our own VPN to be gone; H2/H3 rungs get the AETHER fallback",
+        check("(B7) the in-connect rescan waits for our own VPN to be gone; H2/H3 rungs get the AETHER fallback — UPDATED for v1.44 (Issue 2): the rescan waits for the PROVEN teardown (waitOwnTeardown: CLI + Psiphon + VPN transport, not just isAnyVpnOn) and retries once after a second teardown when the first rescan came back empty while our own session was still up; the 4 s isAnyVpnOn poll (OWN_VPN_GONE_WAIT_MS) is retired",
             WarpRescanPure.rungFallback("masque-h2") == "aether-masque" && WarpRescanPure.rungFallback("masque-h3") == "aether-masque" &&
                 WarpRescanPure.rungFallback("aether-masque") == "gool" && WarpRescanPure.rungFallback("gool") == "aether-masque" &&
                 WarpRescanPure.rungFallback("wireguard-udp") == null &&
                 warpFree.contains("const val RUNG_H2 = \"${WarpRescanPure.RUNG_H2}\"") && warpFree.contains("const val RUNG_AETHER = \"${WarpRescanPure.RUNG_AETHER}\"") &&
-                simple.contains("WarpRescanPure.OWN_VPN_GONE_WAIT_MS") && simple.contains("WarpRescanPure.rungFallback(cur.rung) != null"))
+                simple.contains("waitOwnTeardown(ctx, \"WARP rescan after forgotten pair\")") &&
+                simple.contains("WarpRescanRetryPure.shouldRetryRescan(") &&
+                !simple.contains("WarpRescanPure.OWN_VPN_GONE_WAIT_MS") && simple.contains("WarpRescanPure.rungFallback(cur.rung) != null"))
         check("(B8) a tap during a location switch = cancel the switch (one action); the previous session is killed only when it was cancelled",
             PowerTapPure.branch(false, true, false, true) == PowerTapPure.Branch.CANCEL_SWITCH &&
                 PowerTapPure.branch(true, true, true, true) == PowerTapPure.Branch.IGNORED_DISCONNECTING &&
@@ -233,9 +235,9 @@ object TestV143Model {
                 AkamaiSniPure.choosePin("", listOf(pair("1.1.1.1", "x.akamai.net"), pair("1.1.1.1", "x.akamai.net"), pair("2.2.2.2", "y.akamai.net"))) == "x.akamai.net" &&
                 AkamaiSniPure.pinLogLine(AkamaiSniPure.Plan("a248.e.akamai.net", listOf(pair("1.1.1.1", "a248.e.akamai.net")), 1), emptyList()).contains("single verified IP") &&
                 ladderFn.contains("akamaiPinIps = AkamaiSniPure.plan(PsiphonMethodsPure.CDN_AKAMAI,"))
-        check("(B13/S2) one verify pool per provider, started at ladder start in parallel; a step waits <= 3 s for its own",
+        check("(B13/S2) one verify pool per provider, started at ladder start in parallel; a step waits <= 3 s for its own — UPDATED for v1.44 (Issue 3): the Akamai step waits the 8 s thin bound when its stored set is thin (ladderWaitMs), 3 s otherwise",
             AutoLadderPure.PAIR_WAIT_MS == 3_000L && ladderFn.contains("val verifies = startLadderVerifies(ctx, all, r, log)") &&
-                ladderFn.contains("waitLadderVerify(verifies, kind.provider)") &&
+                ladderFn.contains("waitLadderVerify(verifies, kind.provider, AkamaiThinJoinPure.ladderWaitMs(thinAkamai, AutoLadderPure.PAIR_WAIT_MS))") &&
                 connect.contains("\"ladder-verify-\$p\"") && connect.contains("evictStale = false, mergeLiveDns = true"))
         check("(B14) teardown markers carry the run's invocation; a marker from another run never proves this stop; onDestroy runs once",
             TeardownMarkerPure.invocationOf(TeardownMarkerPure.format(1000L, true, 5, true, 42L)) == 42L &&
@@ -267,7 +269,7 @@ object TestV143Model {
             <a href="/kamororo/freenet2026-simple/releases/download/v1.43/FreeNet2026-simple-1.43.apk.sha256">y</a>
             <a href="/kamororo/freenet2026-simple/archive/refs/tags/v1.43.zip">z</a>"""
         check("(B18) update check: versioned User-Agent; a 403/429 falls back to the releases page (tag redirect + expanded assets)",
-            UpdateFallbackPure.userAgent("1.43") == "FreeNet2026-simple-updater/1.43 (Android)" &&
+            UpdateFallbackPure.userAgent("1.44") == "FreeNet2026-simple-updater/1.44 (Android)" &&
                 UpdateFallbackPure.apiRefused(403) && UpdateFallbackPure.apiRefused(429) && !UpdateFallbackPure.apiRefused(404) &&
                 UpdateFallbackPure.isRateLimited(403, "0") && !UpdateFallbackPure.isRateLimited(403, "12") &&
                 UpdateFallbackPure.tagFromLatestRedirect("https://github.com/kamororo/freenet2026-simple/releases/tag/v1.43") == "v1.43" &&
@@ -298,11 +300,12 @@ object TestV143Model {
                 !AutoLadderPure.bunnyFailFast(AutoLadderPure.StepKind.BUNNY, "ConnectingServer: {}") &&
                 connect.contains("lines.any { AutoLadderPure.bunnyFailFast(ladder.step.kind, it) }"))
         val lg = LastGoodByNetPure.put(LastGoodByNetPure.put(emptyMap(), "wifi:as1", "A"), "mci", "B")
-        check("(S8) the last-good pair is per network key (another network's winner never leads)",
+        check("(S8) the last-good pair is per network key (another network's winner never leads) — UPDATED for v1.44 (bug 6): the store is per (network, provider) in psiphon_last_good_by_net_provider_v144; the v143 map stays as the legacy migration source",
             LastGoodByNetPure.forKey(lg, "wifi:as1") == "A" && LastGoodByNetPure.forKey(lg, "mci") == "B" &&
                 LastGoodByNetPure.forKey(lg, "mtn") == "" &&
                 LastGoodByNetPure.decode(LastGoodByNetPure.encode(lg)) == lg &&
-                options.contains("psiphon_last_good_by_net_v143"))
+                options.contains("psiphon_last_good_by_net_v143") &&
+                options.contains("psiphon_last_good_by_net_provider_v144"))
         check("(S9) a warm WARP session is reused as the chain leg ONLY after a live traffic check; else a fresh leg",
             WarmLegPure.useWarm(true, 204) && WarmLegPure.useWarm(true, 200) && !WarmLegPure.useWarm(true, -1) &&
                 !WarmLegPure.useWarm(false, 204) &&
@@ -337,17 +340,17 @@ object TestV143Model {
         check("(H) v1.42 Akamai SNI pin kept (TransformHostNameProbability pin, pin-aware map, both builders)",
             config.split("AkamaiSniPure.plan(cdnProvider, PsiphonOptions.akamaiSni(opts), verifiedPairs, dialEntries)").size - 1 == 2 &&
                 AkamaiSniPure.ALT_SNIS == listOf("a248.e.akamai.net", "a.akamaized.net"))
-        check("(H) WARP SNI scan + per-network memory kept; picker sheets kept",
+        check("(H) WARP SNI scan + per-network memory kept; picker sheets kept — UPDATED for v1.44 (UI 5a): «مستقیم» carries (پیشنهادی)",
             simple.contains("WarpDial.prepareForConnect(ctx, rec) { cancelled }") && simple.contains("WarpDial.remember(ctx, key, okGw, AetherCli.dialSni, cur.alpn, \"connected, real traffic\")") &&
-                PsiphonMethodPickerPure.step1Labels(false) == listOf("مستقیم", "Cdn fronting"))
+                PsiphonMethodPickerPure.step1Labels(false) == listOf("مستقیم (پیشنهادی)", "Cdn fronting"))
 
         // ---------- (I) version + signing ----------
-        check("(I) manifest 1.43 / 44 and About fallback 1.43",
-            manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\"") &&
-                home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
-        check("(I) build.sh: VER=1.43, freenet-143 paths, Hark cert pin, v1 off, no debug by default, password via file:",
-            buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
-                buildSh.contains("WANT_CERT=\${WANT_CERT:-da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5}") &&
+        check("(I) manifest 1.44 / 45 and About fallback 1.44 — UPDATED for v1.44",
+            manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\"") &&
+                home.contains("?: \"1.44\"") && home.contains("} catch (_: Exception) { \"1.44\" }"))
+        check("(I) build.sh: VER=1.44, freenet-144 paths, Muse cert pin, v1 off, no debug by default, password via file: — UPDATED for v1.44",
+            buildSh.contains("VER=1.44") && buildSh.contains("/workspace/work/freenet-144/out") &&
+                buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("\${SKIP_DEBUG:-1}") &&
                 buildSh.contains("--ks-pass file:"))
 

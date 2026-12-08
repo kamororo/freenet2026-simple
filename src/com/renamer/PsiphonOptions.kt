@@ -158,6 +158,53 @@ object PsiphonOptions {
         prefs(ctx).getString(PsiphonOptionsPure.PREF_MEEK_SNI, PsiphonOptionsPure.DEFAULT_MEEK_SNI) ?: PsiphonOptionsPure.DEFAULT_MEEK_SNI
     fun setMeekSni(ctx: Context, v: String) =
         prefs(ctx).edit().putString(PsiphonOptionsPure.PREF_MEEK_SNI, v).apply()
+
+    // ---------- v1.44 (bug 4): SNI provenance ----------
+    /** Who wrote this provider's stored SNI ("user" / "auto" /
+     *  "" = written before v1.44, unknown). Provider: "akamai" /
+     *  "fastly" / "bunny" / anything else = meek. */
+    fun sniSource(ctx: Context, provider: String): String =
+        prefs(ctx).getString(PsiphonOptionsPure.sniSourcePrefKey(provider), "") ?: ""
+
+    /** Write an SNI from the AUTO SCAN — never overwrites a
+     *  user-entered value (returns false, value untouched, and
+     *  logs nothing here; the caller logs the skip). Writes the
+     *  value + marks it app-added. Provider as in [sniSource]. */
+    fun setSniFromScan(ctx: Context, provider: String, v: String): Boolean {
+        if (!SniProvenancePure.mayScanOverwrite(sniSource(ctx, provider))) return false
+        prefs(ctx).edit()
+            .putString(PsiphonOptionsPure.sniPrefKey(provider), v)
+            .putString(PsiphonOptionsPure.sniSourcePrefKey(provider), SniProvenancePure.AUTO)
+            .apply()
+        return true
+    }
+
+    /** Write an SNI the USER typed in the CDN editor — always
+     *  overwrites (it is his value) and marks it user-entered,
+     *  so no later scan replaces it. Provider as in [sniSource]. */
+    fun setSniFromUser(ctx: Context, provider: String, v: String) {
+        prefs(ctx).edit()
+            .putString(PsiphonOptionsPure.sniPrefKey(provider), v)
+            .putString(PsiphonOptionsPure.sniSourcePrefKey(provider), SniProvenancePure.USER)
+            .apply()
+    }
+
+    /** Clear a provider's SNI provenance (the value itself is
+     *  untouched). Called ONLY from the v1.39 user-values
+     *  dialog's Confirm branch — the user consented to the
+     *  auto-scan replacing his values, so the scan may write
+     *  this SNI again. Never called by the scan itself. */
+    fun clearSniSource(ctx: Context, provider: String) {
+        prefs(ctx).edit().remove(PsiphonOptionsPure.sniSourcePrefKey(provider)).apply()
+    }
+
+    // ---------- v1.44 (bug 8): remote-list refresh resume ----------
+    /** The URL index the next remote-list refresh resumes at
+     *  (0 = from the top). Same prefs file, new key. */
+    fun remoteListResumeIndex(ctx: Context): Int =
+        prefs(ctx).getInt("psiphon_remote_list_resume_v144", 0)
+    fun setRemoteListResumeIndex(ctx: Context, i: Int) =
+        prefs(ctx).edit().putInt("psiphon_remote_list_resume_v144", i).apply()
     // v1.40 (#2b): the user SNI for one provider — the
     // per-provider SNI the user typed in the CDN editor
     // (akamai / fastly / bunny only; auto / edge have no
@@ -228,19 +275,98 @@ object PsiphonOptions {
     // one network (Wi-Fi) never leads the dial on another (a SIM).
     // The v1.27 global key is still written (older readers), but the
     // dial reads only the current network's entry.
-    fun lastGoodPair(ctx: Context): String {
+    // v1.44 (bug 6): the winner is PER NETWORK AND PER PROVIDER —
+    // one slot per (network, provider) in
+    // "psiphon_last_good_by_net_provider_v144", keyed by
+    // WinnerLockPure.slotKey(netKey, providerId). A Bunny win no
+    // longer clobbers a Fastly win. The v1.43 single-slot map is
+    // read as a legacy fallback (migrated into the v144 slot when
+    // its stored provider matches) and then left alone.
+    fun lastGoodPair(ctx: Context, provider: String): String {
         val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
-        return LastGoodByNetPure.forKey(
+        val providerId = PsiphonConfigPure.frontingProviderIdFor(provider) ?: provider.trim().lowercase()
+        val map = LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_provider_v144", ""))
+        val slot = LastGoodByNetPure.forKey(map, WinnerLockPure.slotKey(key, providerId))
+        if (slot.isNotBlank()) return slot
+        // Legacy v1.43 single slot: migrate it when its stored
+        // provider matches this provider (or it has none).
+        val legacy = LastGoodByNetPure.forKey(
             LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_v143", "")), key)
+        if (legacy.isBlank()) return ""
+        return try {
+            val parsed = CdnFastPathPure.parseLastGood(legacy)
+            if (parsed == null || parsed.providerId.isBlank() ||
+                parsed.providerId == providerId || parsed.providerId.equals(provider, ignoreCase = true)) {
+                try {
+                    val migrated = LastGoodByNetPure.put(map, WinnerLockPure.slotKey(key, providerId), legacy)
+                    prefs(ctx).edit().putString("psiphon_last_good_by_net_provider_v144", LastGoodByNetPure.encode(migrated)).apply()
+                } catch (_: Exception) {}
+                legacy
+            } else ""
+        } catch (_: Exception) { "" }
     }
-    fun setLastGoodPair(ctx: Context, v: String) {
+    fun setLastGoodPair(ctx: Context, v: String, provider: String) {
         val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+        val providerId = PsiphonConfigPure.frontingProviderIdFor(provider) ?: provider.trim().lowercase()
         val map = LastGoodByNetPure.put(
-            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_v143", "")), key, v)
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_provider_v144", "")),
+            WinnerLockPure.slotKey(key, providerId), v)
         prefs(ctx).edit()
             .putString("psiphon_last_good_pair_v127", v)
-            .putString("psiphon_last_good_by_net_v143", LastGoodByNetPure.encode(map))
+            .putString("psiphon_last_good_by_net_provider_v144", LastGoodByNetPure.encode(map))
             .apply()
+    }
+
+    /** All usable winners on THIS network, providerId -> encoded
+     *  LastGood (v1.44 slots; the v1.43 legacy slot is included
+     *  under its stored provider when no v144 slot has it). */
+    fun lastGoodWinners(ctx: Context): Map<String, String> {
+        val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+        val out = WinnerLockPure.winnersForNet(
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_provider_v144", "")), key).toMutableMap()
+        val legacy = LastGoodByNetPure.forKey(
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_v143", "")), key)
+        if (legacy.isNotBlank()) {
+            try {
+                val parsed = CdnFastPathPure.parseLastGood(legacy)
+                if (parsed != null && parsed.providerId.isNotBlank() && !out.containsKey(parsed.providerId)) {
+                    out[parsed.providerId] = legacy
+                }
+            } catch (_: Exception) {}
+        }
+        return out
+    }
+
+    /** v1.44 (Feature 4, winner lock): drop THIS network's
+     *  winner for THIS provider (it just failed, so the retry
+     *  re-scans). Other providers' winners are untouched.
+     *  The legacy v127 key is cleared only when it holds
+     *  the same value — another network's winner must
+     *  never be touched. User edge-IP/SNI prefs are never
+     *  written here. */
+    fun clearLastGoodPair(ctx: Context, provider: String) {
+        val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+        val providerId = PsiphonConfigPure.frontingProviderIdFor(provider) ?: provider.trim().lowercase()
+        val (map, removed) = LastGoodByNetPure.remove(
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_provider_v144", "")),
+            WinnerLockPure.slotKey(key, providerId))
+        val edit = prefs(ctx).edit().putString("psiphon_last_good_by_net_provider_v144", LastGoodByNetPure.encode(map))
+        // The v1.43 single slot: remove it only when its stored
+        // provider matches this provider (another provider's
+        // legacy winner must survive for its own migration).
+        val legacyMap = LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_v143", ""))
+        val legacy = LastGoodByNetPure.forKey(legacyMap, key)
+        if (legacy.isNotBlank()) {
+            val legacyProvider = try { CdnFastPathPure.parseLastGood(legacy)?.providerId.orEmpty() } catch (_: Exception) { "" }
+            if (legacyProvider.isBlank() || legacyProvider == providerId || legacyProvider.equals(provider, ignoreCase = true)) {
+                val (m2, _) = LastGoodByNetPure.remove(legacyMap, key)
+                edit.putString("psiphon_last_good_by_net_v143", LastGoodByNetPure.encode(m2))
+            }
+        }
+        if (removed.isNotEmpty() && prefs(ctx).getString("psiphon_last_good_pair_v127", "") == removed) {
+            edit.remove("psiphon_last_good_pair_v127")
+        }
+        edit.apply()
     }
 
     // ---------- v1.35 (item A): live-DNS anycast IPs ----------

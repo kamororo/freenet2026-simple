@@ -220,8 +220,8 @@ object TestV135Model {
         // UPDATED for v1.40 (#2a): the always-include set is
         // live-DNS + the USER's IPs (a user-entered pair must
         // never be cut by the top-6/SNI + max-3/IP caps).
-        check("(W) the connect dial picks diversified pairs with the live-DNS + user set (not the plain top-6) (UPDATED for v1.40)",
-            psiphon.contains("DialDiversityPure.selectDiversifiedDialPairs(verifiedPairs, lat, lastGood, now, alwaysIncludeIps = alwaysIncludeIps)") &&
+        check("(W) the connect dial picks diversified pairs with the live-DNS + user set (not the plain top-6) (UPDATED for v1.40; UPDATED for v1.44, Feature 4: the lead argument is leadLastGood — null when the winner must not lead)",
+            psiphon.contains("DialDiversityPure.selectDiversifiedDialPairs(verifiedPairs, lat, leadLastGood, now, alwaysIncludeIps = alwaysIncludeIps)") &&
                 psiphon.contains("DialDiversityPure.parseLiveDnsIps(PsiphonOptions.liveDnsIps(ctx))") &&
                 psiphon.contains("val alwaysIncludeIps = liveDns + UserDialPure.alwaysIncludeUserIps(userPairsInDial)"))
         check("(W) the switch dial files the same diversified map as the connect",
@@ -276,12 +276,12 @@ object TestV135Model {
                 v134.contains("object AwgNativePure") && v134.contains("NATIVE_LIB: String = \"awg-go\""))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.44\"") && home.contains("} catch (_: Exception) { \"1.44\" }"))
         check("(v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.34, no new key) (UPDATED for v1.40)",
-            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
+            buildSh.contains("v1.44, code 45") && buildSh.contains("VER=1.44") && buildSh.contains("/workspace/work/freenet-144/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
-                buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
+                buildSh.contains("b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7"))
 
         println("== TestV135Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

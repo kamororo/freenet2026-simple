@@ -81,11 +81,23 @@ object PsiphonRemoteList {
         } catch (_: Exception) {
             emptyList()
         }
-        for ((index, entry) in urls.withIndex()) {
+        // v1.44 (bug 8): RESUME — a short connection cannot
+        // finish the 45 s refresh, and restarting from URL #1
+        // on the next live connection re-ate the budget on the
+        // same slow first URL. The next untried index is
+        // persisted, so this run continues where the last one
+        // stopped (wrapping around); a success resets to 0.
+        val startIndex = try { PsiphonOptions.remoteListResumeIndex(ctx) } catch (_: Exception) { 0 }
+        val order = RemoteListResumePure.orderedIndices(urls.size, startIndex)
+        var tried = 0
+        for (index in order) {
+            val entry = urls[index]
             if (System.currentTimeMillis() - startedAt > PsiphonRemoteListPure.REFRESH_BUDGET_MS) {
-                log("Psiphon remote list: refresh budget (${PsiphonRemoteListPure.REFRESH_BUDGET_MS / 1000}s) exhausted — stopping")
+                log("Psiphon remote list: refresh budget (${PsiphonRemoteListPure.REFRESH_BUDGET_MS / 1000}s) exhausted — stopping; the next live connection resumes at URL ${RemoteListResumePure.nextStartIndex(tried, urls.size, startIndex) + 1}/${urls.size}")
+                try { PsiphonOptions.setRemoteListResumeIndex(ctx, RemoteListResumePure.nextStartIndex(tried, urls.size, startIndex)) } catch (_: Exception) {}
                 return 0
             }
+            tried++
             val bytes = try {
                 fetchUrl(entry.url, proxy)
             } catch (t: Throwable) {
@@ -105,10 +117,12 @@ object PsiphonRemoteList {
                 log("Psiphon remote list: could not write the list file — refresh failed")
                 return 0
             }
+            try { PsiphonOptions.setRemoteListResumeIndex(ctx, 0) } catch (_: Exception) {}
             log("Psiphon remote list: refreshed from ${entry.url} (${lines.size} entries)" +
                 if (index > 0) " — S3/the earlier mirror(s) failed" else "")
             return lines.size
         }
+        try { PsiphonOptions.setRemoteListResumeIndex(ctx, RemoteListResumePure.nextStartIndex(tried, urls.size, startIndex)) } catch (_: Exception) {}
         log("Psiphon remote list: all ${urls.size} URLs failed — list not refreshed")
         return 0
     }

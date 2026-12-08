@@ -86,6 +86,14 @@ object PsiphonOptionsPure {
     const val PREF_FASTLY_SNI = "psiphon_fastly_sni"
     const val PREF_BUNNY_SNI = "psiphon_bunny_sni"
     const val PREF_MEEK_SNI = "psiphon_meek_sni"           // UAC cdnjs default
+    // v1.44 (bug 4) — SNI provenance: who wrote the stored SNI
+    // (SniProvenancePure.USER / AUTO). The scan never overwrites
+    // a user-entered value; values written before v1.44 carry
+    // no source (treated as app-added). Same prefs file, new keys.
+    const val PREF_SNI_SOURCE_AKAMAI = "psiphon_sni_source_akamai"
+    const val PREF_SNI_SOURCE_FASTLY = "psiphon_sni_source_fastly"
+    const val PREF_SNI_SOURCE_BUNNY = "psiphon_sni_source_bunny"
+    const val PREF_SNI_SOURCE_MEEK = "psiphon_sni_source_meek"
     /** v1.23 — the TLS-verified (ip, SNI) pairs ("ip|sni" one
      *  per line): the preresolved map's ONLY input. Written
      *  by the scanner whenever it TLS-verifies and by the
@@ -186,6 +194,15 @@ object PsiphonOptionsPure {
         PsiphonMethodsPure.CDN_FASTLY -> PREF_FASTLY_SNI
         PsiphonMethodsPure.CDN_BUNNY -> PREF_BUNNY_SNI
         else -> PREF_MEEK_SNI
+    }
+
+    /** v1.44 (bug 4) — the provenance pref key for a provider's
+     *  SNI (same provider mapping as [sniPrefKey]). */
+    fun sniSourcePrefKey(provider: String): String = when (provider) {
+        PsiphonMethodsPure.CDN_AKAMAI -> PREF_SNI_SOURCE_AKAMAI
+        PsiphonMethodsPure.CDN_FASTLY -> PREF_SNI_SOURCE_FASTLY
+        PsiphonMethodsPure.CDN_BUNNY -> PREF_SNI_SOURCE_BUNNY
+        else -> PREF_SNI_SOURCE_MEEK
     }
 
     // v1.19 (audit BUG-56): cleanIpProvidersSummary DELETED — zero

@@ -431,22 +431,6 @@ object PsiphonAutoScannerPure {
         }
     }
 
-    /**
-     * v1.39 (D) — the real meek-protocol / HTTPS probe: an HTTPS
-     * GET to the edge IP with the fronting SNI as the TLS SNI and
-     * the Host header. Returns the HTTP status code, or null when
-     * the edge does not answer as the fronted host. A bare GET to
-     * a fronted meek endpoint returns a 404/403 — that IS a valid
-     * meek response (the server answered AS the fronted host);
-     * what matters is that the edge answered at all on the meek
-     * path. Bare-TLS alone never admits a pair any more (see
-     * [TestedAdmissionPure]): BA26's 151.101.130.107 was
-     * TLS-verified and then carried 0 bytes. A tunnel that
-     * carried bytes both ways is the other admission path (the
-     * connect side records it, [TestedAdmissionPure]).
-     */
-    const val MEEK_PROBE_TIMEOUT_MS = 5_000
-
     fun meekProbe(ip: String, sni: String, timeoutMs: Int = MEEK_PROBE_TIMEOUT_MS): Int? {
         if (!PsiphonOptionsPure.isValidIpOrCidr(ip) || ip.contains('/')) return null
         if (!PsiphonOptionsPure.isValidSniHost(sni)) return null
@@ -480,6 +464,71 @@ object PsiphonAutoScannerPure {
             null
         }
     }
+
+    /** v1.44 (bug 3a) — the REAL path test for an Akamai pair:
+     *  the meek-probe (TLS + GET /) proves only that the
+     *  edge answers HTTP; it never proves a Psiphon tunnel can
+     *  be established through it (SEQb: pairs admitted with
+     *  HTTP 400 then stayed silent after TLS in the dial). This
+     *  sends the request shape a real meek client sends at
+     *  session start — a POST with a meek Content-Type — and
+     *  returns the edge's HTTP status. A meek handler answers
+     *  200 (session accepted) or 400 (payload rejected by the
+     *  meek handler); a non-meek host answers 404 / 405 / 403 /
+     *  502 or nothing. Null = no answer. See
+     *  AkamaiSessionProbePure.meekSessionOk for the admit set. */
+    fun meekSessionProbe(ip: String, sni: String, timeoutMs: Int = MEEK_PROBE_TIMEOUT_MS): Int? {
+        if (!PsiphonOptionsPure.isValidIpOrCidr(ip) || ip.contains('/')) return null
+        if (!PsiphonOptionsPure.isValidSniHost(sni)) return null
+        val raw = Socket(Proxy.NO_PROXY)
+        return try {
+            raw.use {
+                raw.connect(InetSocketAddress(InetAddress.getByName(ip), 443), timeoutMs)
+                raw.soTimeout = timeoutMs
+                (tlsFactory.createSocket(raw, sni, 443, true) as SSLSocket).use { s ->
+                    s.sslParameters = s.sslParameters.apply {
+                        serverNames = listOf(SNIHostName(sni))
+                    }
+                    s.startHandshake()
+                    val out = s.outputStream
+                    val body = ByteArray(16) // a malformed meek payload — the handler's answer is the signal
+                    out.write(
+                        ("POST / HTTP/1.1\r\nHost: $sni\r\nContent-Type: application/octet-stream\r\n" +
+                            "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n")
+                            .toByteArray(Charsets.US_ASCII),
+                    )
+                    out.write(body)
+                    out.flush()
+                    val buf = ByteArray(256)
+                    val n = s.inputStream.read(buf)
+                    if (n <= 0) null else {
+                        val first = String(buf, 0, n, Charsets.US_ASCII)
+                            .lineSequence().firstOrNull() ?: ""
+                        Regex("HTTP/\\S+\\s+(\\d{3})").find(first)
+                            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * v1.39 (D) — the real meek-protocol / HTTPS probe: an HTTPS
+     * GET to the edge IP with the fronting SNI as the TLS SNI and
+     * the Host header. Returns the HTTP status code, or null when
+     * the edge does not answer as the fronted host. A bare GET to
+     * a fronted meek endpoint returns a 404/403 — that IS a valid
+     * meek response (the server answered AS the fronted host);
+     * what matters is that the edge answered at all on the meek
+     * path. Bare-TLS alone never admits a pair any more (see
+     * [TestedAdmissionPure]): BA26's 151.101.130.107 was
+     * TLS-verified and then carried 0 bytes. A tunnel that
+     * carried bytes both ways is the other admission path (the
+     * connect side records it, [TestedAdmissionPure]).
+     */
+    const val MEEK_PROBE_TIMEOUT_MS = 5_000
 
     // ---------- candidate pool + verification fan-out ----------
 

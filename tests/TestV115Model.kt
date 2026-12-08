@@ -160,9 +160,9 @@ object TestV115Model {
                 home.contains("private fun showCdnIpEditor(") &&
                 home.contains("CdnEditorPure.editIps") &&
                 home.contains("CdnEditorPure.EditOp.Reset"))
-        check("Bunny SNI is editable text (validated like the other SNIs)",
+        check("Bunny SNI is editable text (validated like the other SNIs) — UPDATED for v1.44 (bug 4): the editor write marks it user-entered via setSniFromUser",
             psiphonPage.contains("PsiphonOptions.bunnySni(ctx)") &&
-                psiphonPage.contains("PsiphonOptions.setBunnySni(ctx, v)"))
+                psiphonPage.contains("PsiphonOptions.setSniFromUser(ctx, PsiphonMethodsPure.CDN_BUNNY, v)"))
         // v1.16 (item 10): the clean-IP-providers row is
         // DELETED at the user's order; v1.19 (audit BUG-56)
         // deletes the derived function too.

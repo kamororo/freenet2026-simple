@@ -273,7 +273,10 @@ object TestV125Model {
                 // UPDATED for v1.33: + the pinned-provider rotation's read (cdnRotationInfo) = 7 sites.
                 // UPDATED for v1.35: + the fresh-skip re-read after
                 // the live-DNS top-up = 8 sites.
-                connect.split("PsiphonAutoScanner.filterDemotedPairs(ctx,").size - 1 == 8)
+                // UPDATED for v1.44 (Issue 3): + the ladder step's
+                // pre-wait thin read (the Akamai step's stored set
+                // is checked BEFORE its verify wait) = 9 sites.
+                connect.split("PsiphonAutoScanner.filterDemotedPairs(ctx,").size - 1 == 9)
         check("(5i) preresolvedForDial stays EXACTLY as v1.23 pinned it (the old V122 pin guards the pair-only gate verbatim)",
             !config.contains("filterDemotedPairs") &&
                 config.contains("PsiphonConfigPure.verifiedPreresolvedCidrs(verifiedPairs, dialEntries)"))

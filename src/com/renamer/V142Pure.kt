@@ -145,7 +145,8 @@ object AkamaiSniPure {
      *  most IPs (ties: the earlier one — the pairs arrive ranked by
      *  latency) when that one has >= 2; else (every SNI has <= 1 IP) the
      *  stored SNI when it has a pair, else the best. Null = no verified
-     *  Akamai pair (no pin; the dial is the last resort). */
+     *  Akamai pair (no pin; the dial is the last resort). Unchanged
+     *  in v1.44 — [plan] decides whether the chosen pin is USED. */
     fun choosePin(stored: String, akamaiPairs: List<PsiphonConfigPure.VerifiedSniPair>): String? {
         if (akamaiPairs.isEmpty()) return null
         val st = stored.trim()
@@ -167,16 +168,28 @@ object AkamaiSniPure {
     }
 
     data class Plan(
-        /** The wire TLS SNI for every Akamai HTTPS dial (null = no pin). */
+        /** The wire TLS SNI for every Akamai HTTPS dial (null = no pin).
+         *  v1.44: a pin needs >= [MIN_PIN_IPS] IPs behind it — a pin
+         *  on ONE IP is a single point of failure (log SEQb: the
+         *  1-IP pin's edge was dropped by the verify mid-dial while
+         *  the dial hammered it 24 times). Below that, NO pin and
+         *  ALL verified Akamai pairs feed the map (the dial spreads
+         *  instead of collapsing onto one edge). */
         val pin: String?,
-        /** The pairs the dial's preresolved map may use (only the pin's). */
+        /** The pairs the dial's preresolved map may use: only the
+         *  pin's when pinned, ALL verified Akamai pairs when not. */
         val pairs: List<PsiphonConfigPure.VerifiedSniPair>,
-        /** How many distinct IPs back the pin. */
+        /** Distinct IPs the returned pairs cover (the pin's IPs
+         *  when pinned) — the ladder's short-budget signal. */
         val pinIps: Int,
     )
 
     /** The Akamai dial plan. Not Akamai / no SNI-bearing Akamai entry
-     *  = unchanged pairs, no pin. */
+     *  = unchanged pairs, no pin. v1.44: the pin is USED only when
+     *  >= [MIN_PIN_IPS] IPs back it; a 1-IP pin is dropped (pin
+     *  null) and the full verified Akamai set is kept — the dial
+     *  spreads across every verified edge instead of hammering
+     *  the one the verify just dropped. */
     fun plan(
         provider: String,
         stored: String,
@@ -189,7 +202,9 @@ object AkamaiSniPure {
         val ak = pairs.filter { isAkamaiSni(it.sni, stored, jsons) }
         val pin = choosePin(stored, ak) ?: return Plan(null, pairs, 0)
         val kept = ak.filter { it.sni.trim().equals(pin, ignoreCase = true) }
-        return Plan(pin, kept, kept.map { it.ip.trim() }.distinct().size)
+        val pinIps = kept.map { it.ip.trim() }.distinct().size
+        if (pinIps < MIN_PIN_IPS) return Plan(null, ak, ak.map { it.ip.trim() }.distinct().size)
+        return Plan(pin, kept, pinIps)
     }
 
     /** The preresolved map with the pin honoured: the stock
@@ -197,14 +212,20 @@ object AkamaiSniPure {
      *  set, every pair verified WITH the pin filed under each
      *  SNI-bearing Akamai entry's provider ID (with the pin every
      *  Akamai HTTPS dial sends exactly that SNI, whatever a*.akamai.net
-     *  name the library draws for the DNS step). */
+     *  name the library draws for the DNS step).
+     *  v1.44: with NO pin (a 1-IP pin was lifted by [plan]) EVERY
+     *  given pair is filed the same way — the stock map files
+     *  NOTHING for the well-known SNIs (a248.e.akamai.net fails
+     *  the entries' regex), so falling back to it would empty
+     *  the map. All given pairs passed the tested-only gate,
+     *  so filing them under the provider ID is the same
+     *  mechanism as the pin filing, only wider. */
     fun preresolvedWithPin(
         pairs: List<PsiphonConfigPure.VerifiedSniPair>,
         entryLines: List<String>,
         pin: String?,
     ): Map<String, List<String>> {
         val base = PsiphonConfigPure.verifiedPreresolvedCidrs(pairs, entryLines)
-        if (pin.isNullOrBlank()) return base
         val out = LinkedHashMap<String, MutableList<String>>()
         for ((k, v) in base) out[k] = v.toMutableList()
         for (line in entryLines) {
@@ -212,7 +233,7 @@ object AkamaiSniPure {
             if (!isAkamaiEntry(json)) continue
             val pid = PsiphonConfigPure.frontingProviderIdOfEntryJson(json) ?: continue
             for (p in pairs) {
-                if (!p.sni.trim().equals(pin.trim(), ignoreCase = true)) continue
+                if (!pin.isNullOrBlank() && !p.sni.trim().equals(pin.trim(), ignoreCase = true)) continue
                 val cidr = if (p.ip.contains(':')) "${p.ip.trim()}/128" else "${p.ip.trim()}/32"
                 val list = out.getOrPut(pid) { ArrayList() }
                 if (cidr !in list) list += cidr
@@ -223,7 +244,10 @@ object AkamaiSniPure {
 
     fun pinLogLine(plan: Plan, verifiedSnis: List<String>): String =
         if (plan.pin == null)
-            "Psiphon Akamai SNI: no verified Akamai (IP, SNI) pair — no SNI pin (tested: ${verifiedSnis.joinToString(", ").ifBlank { "—" }})"
+            if (plan.pairs.isEmpty())
+                "Psiphon Akamai SNI: no verified Akamai (IP, SNI) pair — no SNI pin (tested: ${verifiedSnis.joinToString(", ").ifBlank { "—" }})"
+            else
+                "Psiphon Akamai SNI: no SNI has >= $MIN_PIN_IPS verified IPs — NO pin; all ${plan.pairs.size} verified Akamai pair(s) on ${plan.pinIps} IP(s) feed the map instead of collapsing onto one edge (v1.44; SEQb: the 1-IP pin's edge was dropped by the verify mid-dial)"
         else
             "Psiphon Akamai SNI: pinned ${plan.pin} on ${plan.pinIps} verified IP(s) — every Akamai HTTPS dial sends this SNI " +
                 "(TransformHostNameProbability=1.0; v1.41 sent a random SNI on ~half the dials); only pairs verified with it feed the map" +
@@ -239,8 +263,21 @@ object CdnPinProtocolsPure {
     /** Evidence seed: Fastly's last verified win before v1.42 was
      *  lUkWvBBj (JP) over FRONTED-MEEK-HTTP-OSSH (sC3C: "last verified
      *  server lUkWvBBj (JP, FRONTED-MEEK-HTTP-OSSH, method cdn)"; 6RyQ:
-     *  lUkWvBBj is the Fastly tunnel that carried 95917 B). */
-    val SEED_WON: Map<String, Set<String>> = mapOf(PsiphonMethodsPure.CDN_FASTLY to setOf(HTTP))
+     *  lUkWvBBj is the Fastly tunnel that carried 95917 B).
+     *  v1.44: Akamai joins the HTTP seed. The sC3C "all 30 Akamai
+     *  HTTP/QUIC dials failed" that justified TLS-only was
+     *  CONFOUNDED: those dials all went through the collapsed
+     *  single-IP map (SEQb attempt 1: every dial to ONE IP,
+     *  23.194.190.134) — the IPs were silent on every protocol,
+     *  which proves nothing about HTTP. Port-80 meek sends NO
+     *  TLS SNI, so SNI-keyed post-handshake blackholing (the
+     *  v1.42 inference for the Akamai silence) cannot touch it.
+     *  QUIC stays out (sC3C: dialQUIC context deadline on every
+     *  attempt). A learned win still narrows it per provider. */
+    val SEED_WON: Map<String, Set<String>> = mapOf(
+        PsiphonMethodsPure.CDN_FASTLY to setOf(HTTP),
+        PsiphonMethodsPure.CDN_AKAMAI to setOf(HTTP),
+    )
 
     fun appliesTo(provider: String): Boolean = when (PsiphonMethodsPure.sanitizeCdnProvider(provider)) {
         PsiphonMethodsPure.CDN_AKAMAI, PsiphonMethodsPure.CDN_FASTLY, PsiphonMethodsPure.CDN_BUNNY -> true

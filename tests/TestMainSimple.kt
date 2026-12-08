@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\""))
-        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.43\""))
+        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"45\""))
+        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.44\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1692,7 +1692,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.40 / code 41 (UPDATED for v1.40)",
-            buildSh.contains("v1.43, code 44"))
+            buildSh.contains("v1.44, code 45"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2021,8 +2021,8 @@ object TestMainSimple {
         check("v1.11 contract: preResolve resolves over direct DNS and writes the edge IPs",
             autoScanner.contains("resolveHostViaDns") &&
                 autoScanner.contains("PsiphonOptions.setCdnEdgeIps"))
-        check("v1.11 scanner: writes ONLY verified values (setters behind the verified outcome)",
-            autoScanner.contains("outcome.meekSni?.let { PsiphonOptions.setMeekSni") &&
+        check("v1.11 scanner: writes ONLY verified values (setters behind the verified outcome) — UPDATED for v1.44 (bug 4): the SNI writes go through setSniFromScan (provenance-guarded), the meek value is still written only behind a verified outcome",
+            autoScanner.contains("outcome.meekSni?.let { PsiphonOptions.setSniFromScan(appCtx, \"meek\", it) }") &&
                 autoScanner.contains("outcome.cleanIps.isNotEmpty()") &&
                 autoScanner.contains("nothing verified — previous values kept"))
         check("v1.11 settings (UPDATED for v1.39): auto-scan row runs ONLY on the explicit tap (the first-open auto-run is deleted); the scanned-once flag still exists",
@@ -2391,9 +2391,9 @@ object TestMainSimple {
                 !psiphonSvc.contains("private fun startTrafficVerify()"))
         check("v1.12 service: the region rewrite is gated on trafficVerified (no green before the probe)",
             psiphonSvc.contains("if (connected && trafficVerified)"))
-        check("v1.12 service: fail-fast + move-to-front audit in the diagnostic hub",
+        check("v1.12 service: fail-fast + move-to-front audit in the diagnostic hub — UPDATED for v1.44 (bug 1): the audit no longer says 'the win did not persist'; it names the library iterator reset and the app's own winner",
             psiphonSvc.contains("failing this method fast") &&
-                psiphonSvc.contains("moved-to-front 0 but last verified server") &&
+                psiphonSvc.contains("library iterator reset moved-to-front 0") &&
                 psiphonSvc.contains("PsiphonConnect.recordLastServer"))
         check("v1.12 service: teardown proves the TUN close (or that no TUN was up)",
             psiphonSvc.contains("Psiphon teardown — no TUN was up (nothing to close)") &&
@@ -2884,6 +2884,13 @@ object TestMainSimple {
         // in-service redial; global auto B / C; B1–B19; S1–S9, S11, S12;
         // 1.43/44, Hark key).
         TestV143Model.main(arrayOf())
+
+        // ---------- v1.44 suite ----------
+        // TestV144Model (Issue 1 file-backed log; Issue 2 WARP first
+        // tap — proven teardown + one rescan retry; Issue 3 Akamai
+        // thin join, 1-IP pin lift, HTTP seed; Feature 4 winner lock;
+        // UI 5 labels + icons; 1.44/45, Muse key).
+        TestV144Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

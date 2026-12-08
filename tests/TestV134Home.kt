@@ -39,13 +39,13 @@ object TestV134Home {
 
         // ---------- (a). version stamps ----------
         check("(a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"44\"") &&
-                manifest.contains("android:versionName=\"1.43\""))
+            manifest.contains("android:versionCode=\"45\"") &&
+                manifest.contains("android:versionName=\"1.44\""))
         check("(a) build.sh comment stamps v1.41, code 42 (UPDATED for v1.40)",
-            buildSh.contains("v1.43, code 44"))
+            buildSh.contains("v1.44, code 45"))
         check("(a) About fallback \"1.40\" (UPDATED for v1.40)",
-            home.contains("?: \"1.43\"") &&
-                home.contains("} catch (_: Exception) { \"1.43\" }"))
+            home.contains("?: \"1.44\"") &&
+                home.contains("} catch (_: Exception) { \"1.44\" }"))
 
         // ---------- (b). the home method picker is unchanged except the Psiphon branch ----------
         val picker = home.substringAfter("private fun showMethodPicker()")
@@ -53,12 +53,13 @@ object TestV134Home {
         check("(b) showMethodPicker: exactly the three options (خودکار / وارپ / سایفون) — no «وارپ+سایفون» option",
             picker.contains("arrayOf(L(\"خودکار\", \"Automatic\"), \"وارپ\", \"سایفون\")") &&
                 !picker.contains("وارپ+سایفون"))
-        check("(b) the Psiphon row keeps its gear accessory (the full Psiphon settings stay reachable) + gains the manual-scan icon (UPDATED for v1.39, I)",
+        check("(b) the Psiphon row keeps its gear accessory (the full Psiphon settings stay reachable) + gains the manual-scan icon (UPDATED for v1.39, I; UPDATED for v1.44, UI 5e: the scan icon is the magnifying glass ic_search, not the reload)",
             picker.contains("SimpleConnect.METHOD_PSIPHON -> LinearLayout(ctx).apply {") &&
-                picker.contains("methodRowIcon(ctx, R.drawable.ic_reload,") &&
+                picker.contains("methodRowIcon(ctx, R.drawable.ic_search,") &&
                 picker.contains("methodRowIcon(ctx, R.drawable.ic_settings,") &&
                 picker.contains("runManualPsiphonScan()") &&
-                picker.contains("showPsiphonSettings(compact = true)"))
+                picker.contains("showPsiphonSettings(compact = true)") &&
+                File(src(), "res/drawable/ic_search.xml").isFile)
         check("(b) auto / وارپ keep the one-tap path with the connected-defer toast (BUG-29)",
             picker.contains("setHomeMethod(ctx, keys[which])") &&
                 picker.contains("Toast.makeText(ctx, L(\"از اتصال بعدی اعمال می‌شود\", \"Applies from the next connection\"), Toast.LENGTH_SHORT).show()"))

@@ -96,6 +96,10 @@ object TestV142Model {
         check("(3) Akamai plan: pin a248.e.akamai.net on 2 IPs; only the pin's pairs remain (no Fastly, no other Akamai SNI)",
             plan.pin == "a248.e.akamai.net" && plan.pinIps == 2 &&
                 plan.pairs == listOf(pair("1.1.1.1", "a248.e.akamai.net"), pair("2.2.2.2", "a248.e.akamai.net")))
+        check("(3) UPDATED for v1.44: a pin on ONE IP is LIFTED — no pin, ALL verified Akamai pairs kept (the dial spreads instead of collapsing onto the one edge the verify just dropped); pinIps counts the spread",
+            AkamaiSniPure.plan("akamai", "", listOf(pair("1.1.1.1", "a248.e.akamai.net"), pair("3.3.3.3", "a313.dscr.akamai.net")), akamaiEntries).let {
+                it.pin == null && it.pairs.size == 2 && it.pinIps == 2
+            })
         check("(3) other providers are untouched (no pin, same pairs)",
             AkamaiSniPure.plan("fastly", "", pairs, fastlyEntries) == AkamaiSniPure.Plan(null, pairs, 0) &&
                 AkamaiSniPure.plan("auto", "", pairs, akamaiEntries).pin == null &&
@@ -111,8 +115,9 @@ object TestV142Model {
         val pinned = AkamaiSniPure.preresolvedWithPin(plan.pairs, akamaiEntries, plan.pin)
         check("(4) stock map files NOTHING for a248 pairs (regex mismatch) — the pin-aware map files them under Akamai",
             stock.isEmpty() && pinned[AK] == listOf("1.1.1.1/32", "2.2.2.2/32") && pinned.size == 1)
-        check("(4) without a pin the map is exactly the stock map",
-            AkamaiSniPure.preresolvedWithPin(pairs, akamaiEntries, null) == PsiphonConfigPure.verifiedPreresolvedCidrs(pairs, akamaiEntries))
+        check("(4) without a pin the map files EVERY given Akamai pair under Akamai (UPDATED for v1.44: a lifted 1-IP pin must not fall back to the stock map — it files nothing for a248; the builder passes Akamai-only pairs, so the check uses them)",
+            AkamaiSniPure.preresolvedWithPin(pairs.take(3), akamaiEntries, null)[AK] == listOf("3.3.3.3/32", "1.1.1.1/32", "2.2.2.2/32") &&
+                AkamaiSniPure.preresolvedWithPin(pairs.take(3), akamaiEntries, null).size == 1)
         check("(4) the pure builder emits the pin as the wire SNI (TransformHostNameProbability=1.0 + exact regex)",
             PsiphonConfigPure.buildConfigJson("/tmp", sniPin = "a248.e.akamai.net").let {
                 it.contains("\"TransformHostNameProbability\":1.0") && it.contains("\"CustomHostNameProbability\":1.0") &&
@@ -135,24 +140,24 @@ object TestV142Model {
         // ---------- (6) protocols per pinned provider ----------
         val ALL = CdnProtocolPure.ALL
         val TLS = "FRONTED-MEEK-OSSH"; val HTTP = "FRONTED-MEEK-HTTP-OSSH"; val QUIC = "FRONTED-MEEK-QUIC-OSSH"
-        check("(6) Akamai / Bunny pins dial TLS 443 only (sC3C: all 13 port-80 + 17 QUIC Akamai dials failed)",
-            CdnPinProtocolsPure.limitFor("akamai", ALL, emptyMap()) == listOf(TLS) &&
+        check("(6) Akamai / Bunny pins dial TLS 443 only (sC3C: all 13 port-80 + 17 QUIC Akamai dials failed) — UPDATED for v1.44: Akamai joins the HTTP seed (the sC3C basis was confounded by the collapsed single-IP map; port-80 meek sends no TLS SNI). Bunny stays TLS-only",
+            CdnPinProtocolsPure.limitFor("akamai", ALL, emptyMap()) == listOf(TLS, HTTP) &&
                 CdnPinProtocolsPure.limitFor("bunny", ALL, emptyMap()) == listOf(TLS))
         check("(6) Fastly keeps the port-80 variant it won with (lUkWvBBj, FRONTED-MEEK-HTTP-OSSH) next to TLS",
             CdnPinProtocolsPure.limitFor("fastly", ALL, emptyMap()) == listOf(TLS, HTTP))
         check("(6) auto / edge / all keep the full set",
             CdnPinProtocolsPure.limitFor("auto", ALL, emptyMap()) == ALL &&
                 CdnPinProtocolsPure.limitFor("cdnedge", ALL, emptyMap()) == ALL)
-        check("(6) a learned win re-opens that protocol for that provider only",
-            CdnPinProtocolsPure.limitFor("akamai", ALL, mapOf("akamai" to setOf(QUIC))) == listOf(TLS, QUIC) &&
+        check("(6) a learned win re-opens that protocol for that provider only — UPDATED for v1.44: the Akamai HTTP seed is already in, so a learned QUIC win adds QUIC next to it",
+            CdnPinProtocolsPure.limitFor("akamai", ALL, mapOf("akamai" to setOf(QUIC))) == listOf(TLS, HTTP, QUIC) &&
                 CdnPinProtocolsPure.limitFor("bunny", ALL, mapOf("akamai" to setOf(QUIC))) == listOf(TLS))
         check("(6) a user-chosen subset is kept exactly (the user's toggles win)",
             CdnPinProtocolsPure.limitFor("akamai", listOf(HTTP), emptyMap()) == listOf(HTTP) &&
                 CdnPinProtocolsPure.limitFor("akamai", listOf(TLS, QUIC), emptyMap()) == listOf(TLS, QUIC))
-        check("(6) forDial: non-cdn limits (direct OSSH set, null) pass through untouched",
+        check("(6) forDial: non-cdn limits (direct OSSH set, null) pass through untouched — UPDATED for v1.44: the Akamai cdn limit is now [TLS, HTTP] (HTTP seed)",
             CdnPinProtocolsPure.forDial("akamai", null, emptyMap()) == null &&
                 CdnPinProtocolsPure.forDial("auto", listOf("OSSH", "QUIC-OSSH"), emptyMap()) == listOf("OSSH", "QUIC-OSSH") &&
-                CdnPinProtocolsPure.forDial("akamai", PsiphonConfigPure.cdnLimitProtocols("cdn"), emptyMap()) == listOf(TLS))
+                CdnPinProtocolsPure.forDial("akamai", PsiphonConfigPure.cdnLimitProtocols("cdn"), emptyMap()) == listOf(TLS, HTTP))
         check("(6) won store: record / parse round-trip, junk ignored",
             CdnPinProtocolsPure.parseWon(CdnPinProtocolsPure.recordWon(CdnPinProtocolsPure.recordWon("", "akamai", QUIC), "fastly", HTTP)) ==
                 mapOf("akamai" to setOf(QUIC), "fastly" to setOf(HTTP)) &&
@@ -268,17 +273,17 @@ object TestV142Model {
         check("(12) v1.41 judge fix kept (library evidence verdict, bounded look)",
             JudgeEvidencePure.verdict(null, null, 95_917L) == JudgeEvidencePure.Verdict.CARRIES_LIBRARY &&
                 connVerify.contains("JudgeEvidencePure"))
-        check("(12) picker sheets kept (مستقیم / Cdn fronting, then the providers, خودکار first)",
-            PsiphonMethodPickerPure.step1Labels(false) == listOf("مستقیم", "Cdn fronting") &&
+        check("(12) picker sheets kept (مستقیم / Cdn fronting, then the providers, خودکار first) — UPDATED for v1.44 (UI 5a): «مستقیم» carries (پیشنهادی)",
+            PsiphonMethodPickerPure.step1Labels(false) == listOf("مستقیم (پیشنهادی)", "Cdn fronting") &&
                 PsiphonMethodPickerPure.STEP2_KEYS.first() == PsiphonMethodsPure.CDN_AUTO)
 
         // ---------- (13) version + signing ----------
-        check("(13) manifest 1.42 / 43 and About fallback 1.42",
-            manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\"") &&
-                home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
-        check("(13) build.sh: VER=1.42, freenet-142 paths, Hark cert pin, v1 off, no debug by default",
-            buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
-                buildSh.contains("WANT_CERT=\${WANT_CERT:-da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5}") &&
+        check("(13) manifest 1.44 / 45 and About fallback 1.44 — UPDATED for v1.44",
+            manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\"") &&
+                home.contains("?: \"1.44\"") && home.contains("} catch (_: Exception) { \"1.44\" }"))
+        check("(13) build.sh: VER=1.44, freenet-144 paths, Muse cert pin, v1 off, no debug by default — UPDATED for v1.44 (the Hark da2f011b… cert is retired; v1.44 signs with the Muse key b6dbf8cb…)",
+            buildSh.contains("VER=1.44") && buildSh.contains("/workspace/work/freenet-144/out") &&
+                buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("\${SKIP_DEBUG:-1}") &&
                 buildSh.contains("--ks-pass file:"))
 

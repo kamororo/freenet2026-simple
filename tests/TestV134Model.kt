@@ -75,9 +75,9 @@ object TestV134Model {
         // ---------- (B) the two-step picker (pure rules) ----------
         check("(B) step 1 keys: direct, cdn — in that order",
             PsiphonMethodPickerPure.STEP1_KEYS == listOf(PsiphonMethodsPure.METHOD_DIRECT, PsiphonMethodsPure.METHOD_CDN))
-        check("(B) step 1 labels: مستقیم / Cdn fronting (fa), Direct / Cdn fronting (en)",
-            PsiphonMethodPickerPure.step1Labels(false) == listOf("مستقیم", "Cdn fronting") &&
-                PsiphonMethodPickerPure.step1Labels(true) == listOf("Direct", "Cdn fronting"))
+        check("(B) step 1 labels: مستقیم (پیشنهادی) / Cdn fronting (fa), Direct (recommended) / Cdn fronting (en) — UPDATED for v1.44 (UI 5a)",
+            PsiphonMethodPickerPure.step1Labels(false) == listOf("مستقیم (پیشنهادی)", "Cdn fronting") &&
+                PsiphonMethodPickerPure.step1Labels(true) == listOf("Direct (recommended)", "Cdn fronting"))
         check("(B) step 2 keys: the CDN providers, auto first (the default)",
             PsiphonMethodPickerPure.STEP2_KEYS == PsiphonMethodsPure.ALL_CDN_PROVIDERS &&
                 PsiphonMethodPickerPure.STEP2_KEYS.first() == AU)
@@ -171,12 +171,12 @@ object TestV134Model {
             awg.contains("loads \"wg-go\"") && awg.contains("live ONLY in") && awg.contains("libawg-go.so"))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.44\"") && home.contains("} catch (_: Exception) { \"1.44\" }"))
         check("(v) build.sh 1.40 header + paths, release-only signing, NEW key (UPDATED for v1.40)",
-            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
+            buildSh.contains("v1.44, code 45") && buildSh.contains("VER=1.44") && buildSh.contains("/workspace/work/freenet-144/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
-                buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
+                buildSh.contains("b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7"))
 
         println("== TestV134Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

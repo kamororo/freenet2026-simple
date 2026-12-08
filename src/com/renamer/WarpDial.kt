@@ -47,6 +47,13 @@ object WarpDial {
     @Volatile var netEpoch: Int = 0
     fun noteNetworkChanged() { netEpoch++ }
 
+    /** v1.44 (Issue 2): set by [scan] — true when the last scan
+     *  was SKIPPED because a VPN was up, false when a scan
+     *  actually ran. The rescan retry in SimpleConnect reads
+     *  it: a skipped scan means our own attempt was still up
+     *  when the rescan ran (the tap-1 failure mode). */
+    @Volatile var lastScanSkipped: Boolean = false
+
     data class Prepared(val key: String, val gw: String, val carrier: String, val sni: String, val source: String)
     data class ScanWin(val gw: String, val sni: String, val carrier: String, val ms: Long)
 
@@ -254,9 +261,11 @@ object WarpDial {
         val t0 = System.currentTimeMillis()
         val deadline = t0 + budgetMs
         if (try { WarpIdentity.isAnyVpnOn(ctx) } catch (_: Exception) { false }) {
+            lastScanSkipped = true
             log(ctx, "اسکن SNI انجام نشد: یک VPN روشن است.", "SNI scan skipped: a VPN is up (the handshakes would measure the tunnel).")
             return null
         }
+        lastScanSkipped = false
         val hasV6 = NetworkProfile.networkHasGlobalV6(ctx)
         val v4 = WarpSniPure.prefilterV4Gateways(sources)
         val v6 = WarpSniPure.prefilterV6Gateways(WarpFree.GATEWAYS, hasV6)

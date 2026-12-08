@@ -1539,6 +1539,9 @@ object SimpleConnect {
         // rest of THIS connect (AetherBridge records them as
         // the session attempts fail with 400).
         try { AetherBridge.clearRefusedMasque() } catch (_: Exception) {}
+        // v1.44 (bug 2): the pre-connect scan starts now — the
+        // watchdog's 120 s starts when it finishes.
+        warpPreConnectScanDone = false
         val budget = FreeportPure.RotationBudget(WarpFree.MAX_WARP_REPLACEMENTS)
         // v1.32: the per-network dial (gateway + SNI + transport) — the
         // network's remembered pair is dialled directly (no scan); a
@@ -1557,6 +1560,11 @@ object SimpleConnect {
                 try { AppLog.append(ctx, "warp", line, line) } catch (_: Exception) {}
             }
         } catch (_: Exception) { rec.gatewayIp }
+        // v1.44 (bug 2): the pre-connect scan is done (or was
+        // skipped — a remembered pair needs no scan). The
+        // watchdog's 120 s starts from here; the dial gets its
+        // full budget on the FIRST tap, not the scan's leftovers.
+        warpPreConnectScanDone = true
         var cur = WarpDialApply.recFor(rec, firstGw, dialPrep?.carrier)
         val tried = mutableSetOf(firstGw)
         // v1.19 (audit BUG-16): one rung fallback on a HARD
@@ -1645,20 +1653,49 @@ object SimpleConnect {
                         dialScanRan = true
                         val key = dialPrep?.key ?: NetworkProfile.currentKey(ctx)
                         try { WarpDial.forget(ctx, key, "the remembered pair failed") } catch (_: Exception) {}
-                        // v1.43 (B7, log SEQb 17:10:03): the rescan was skipped
-                        // because OUR OWN VPN was still up — stop our own
-                        // attempt and wait (bounded) for it to be gone first.
+                        // v1.44 (Issue 2): the old code waited here
+                        // only for isAnyVpnOn (<= 4 s) — never for the
+                        // aether CLI process or the session-start
+                        // claim — so the rescan ran while OUR OWN
+                        // attempt was still up: scan() refused with
+                        // "SNI scan skipped: a VPN is up" (or every
+                        // realTest refused with "a session start is
+                        // in flight") and the rescan returned null —
+                        // tap 1 failed. Tap 2 worked because the pair
+                        // was already forgotten, so the scan ran FIRST,
+                        // with nothing up and nothing in flight. Tap 1
+                        // takes the tap-2 path now: wait for the PROVEN
+                        // teardown first.
                         try { stopWarpTunAttempt(ctx, cur.rung == WarpFree.RUNG_AETHER || cur.rung == WarpFree.RUNG_GOOL) } catch (_: Exception) {}
-                        run {
-                            val until = System.currentTimeMillis() + WarpRescanPure.OWN_VPN_GONE_WAIT_MS
-                            while (System.currentTimeMillis() < until && !cancelled &&
-                                (try { WarpIdentity.isAnyVpnOn(ctx) } catch (_: Exception) { false })) {
-                                try { Thread.sleep(150) } catch (_: InterruptedException) { break }
+                        waitOwnTeardown(ctx, "WARP rescan after forgotten pair")
+                        if (cancelled) return false
+                        var again = try { WarpDial.prepareForConnect(ctx, rec) { cancelled } } catch (_: Throwable) { null }
+                        if (cancelled) return false
+                        if (again == null) {
+                            // v1.44: ONE retry after a second proven
+                            // teardown, only when the first rescan came
+                            // back empty while something was still up
+                            // or in flight (WarpRescanRetryPure) — a
+                            // clean empty scan is NOT retried (the
+                            // network really has no pair then).
+                            val retry = WarpRescanRetryPure.shouldRetryRescan(
+                                WarpDial.lastScanSkipped,
+                                try { AetherBridge.isSessionStartInFlight() } catch (_: Exception) { false },
+                                try { AetherBridge.cliProcessAlive } catch (_: Exception) { false },
+                                try { WarpIdentity.isAnyVpnOn(ctx) } catch (_: Exception) { false },
+                                0)
+                            if (retry) {
+                                try {
+                                    AppLog.append(ctx, "warp",
+                                        "اسکن دوبارهٔ وارپ: اسکن اول خالی برگشت درحالی‌که جلسهٔ خودمان هنوز بالا بود — منتظر توقف اثبات‌شده و یک بار دیگر اسکن می‌کنیم (مسیر ضربهٔ دوم، در ضربهٔ اول).",
+                                        WarpRescanRetryPure.retryLogLine())
+                                } catch (_: Exception) {}
+                                waitOwnTeardown(ctx, "WARP rescan retry after forgotten pair")
+                                if (cancelled) return false
+                                again = try { WarpDial.prepareForConnect(ctx, rec) { cancelled } } catch (_: Throwable) { null }
+                                if (cancelled) return false
                             }
                         }
-                        if (cancelled) return false
-                        val again = try { WarpDial.prepareForConnect(ctx, rec) { cancelled } } catch (_: Throwable) { null }
-                        if (cancelled) return false
                         if (again != null) {
                             dialPrep = again
                             try { AetherBridge.clearRefusedMasque() } catch (_: Exception) {}
@@ -1736,6 +1773,13 @@ object SimpleConnect {
     @Volatile private var scanMemoNetworkKey: String = ""
     @Volatile private var scanMemoAtMs: Long = 0L
     private const val SCAN_MEMO_TTL_MS = 120_000L
+    // v1.44 (bug 2): the pre-connect scan's completion signal
+    // for the direct-WARP watchdog — the 120 s countdown starts
+    // when the scan finishes, not when the connect starts.
+    // Reset at the start of every connectWarpHeadlessTun, set
+    // right after the first-gateway pick (scan or remembered
+    // pair). Read only by the Engine.WARP watchdog.
+    @Volatile private var warpPreConnectScanDone = false
 
     // ---------- v1.26 (item 2): manual WARP endpoint rescan ----------
     // The reload icon on the WARP row of the home method dialog
@@ -1822,6 +1866,25 @@ object SimpleConnect {
                 }
                 val best = ranked.firstOrNull()
                 if (best != null) {
+                    // v1.44 (bug 7): the rescan winner BECOMES the
+                    // remembered pair. The next tap's
+                    // prepareForConnect dials the REMEMBERED pair
+                    // directly — a winner saved only in RESCAN_PREFS
+                    // was ignored whenever a pair was remembered
+                    // (the normal case): pickFastestGateway's
+                    // rescan branch runs only when dialPrep is
+                    // null. The SNI/carrier stay the remembered
+                    // pair's (the rescan tests gateway IPs only);
+                    // a winner that fails on the next tap is
+                    // forgotten by the normal forget+rescan path.
+                    // The RESCAN_PREFS write below stays as the
+                    // backstop for a network with no pair yet.
+                    try {
+                        val old = WarpDial.remembered(appCtx, key)
+                        WarpDial.remember(appCtx, key, best.ip,
+                            old?.sni ?: AetherCli.dialSni, old?.carrier ?: "h2",
+                            "manual WARP rescan (fastest ${best.avgLatencyMs?.toInt() ?: 0}ms)")
+                    } catch (_: Exception) {}
                     appCtx.getSharedPreferences(RESCAN_PREFS, Context.MODE_PRIVATE).edit()
                         .putString("winner", best.ip).putString("network", key)
                         .putLong("at", System.currentTimeMillis()).apply()
@@ -2821,6 +2884,8 @@ object SimpleConnect {
      *  [connectSingle]). */
     private fun connectSingleBody(ctx: Context, engine: Engine, onStatus: (String) -> Unit = {}, psiphonMethodOverride: String? = null): Boolean {
         if (cancelled) return false
+        // v1.44 (bug 1): a new session file for this tap.
+        try { AppLog.beginConnection(ctx, "single ${engine.key}") } catch (_: Exception) {}
         // v1.12 (C item 1): belt-and-braces — connectSingle's gate
         // already refuses over a live session, but liveEngine can
         // read null for a session whose tag QuickConnect does not
@@ -2874,10 +2939,26 @@ object SimpleConnect {
                 // the deadline; the loops already check `cancelled`.
                 // The deadline covers the connect only, never the
                 // first-run fetch above (it can take minutes).
+                // v1.44 (bug 2): the deadline covers the connect
+                // test ONLY — never the pre-connect scan. The
+                // scan (up to 30 s) used to run inside the same
+                // 120 s, so a cold first tap could be cancelled
+                // just as its dial would have succeeded, while
+                // the second tap reused the memoised winner.
+                // The watchdog waits for the scan to finish
+                // (bounded: SCAN_PHASE_CAP_MS) and only then
+                // starts its 120 s.
                 val warpDone = java.util.concurrent.atomic.AtomicBoolean(false)
-                val warpDeadlineMs = 120_000L
+                val warpDeadlineMs = WarpDeadlinePure.CONNECT_DEADLINE_MS
+                val watchdogStartedAt = System.currentTimeMillis()
                 val watchdog = Thread({
-                    val end = System.currentTimeMillis() + warpDeadlineMs
+                    var scanDoneAt: Long? = null
+                    while (scanDoneAt == null && !warpDone.get() && !cancelled) {
+                        if (warpPreConnectScanDone) scanDoneAt = System.currentTimeMillis()
+                        else if (System.currentTimeMillis() - watchdogStartedAt >= WarpDeadlinePure.SCAN_PHASE_CAP_MS) break
+                        else try { Thread.sleep(WarpDeadlinePure.SCAN_PHASE_POLL_MS) } catch (_: InterruptedException) { return@Thread }
+                    }
+                    val end = WarpDeadlinePure.countdownStartMs(watchdogStartedAt, scanDoneAt) + warpDeadlineMs
                     while (System.currentTimeMillis() < end) {
                         if (warpDone.get() || cancelled) return@Thread
                         try { Thread.sleep(500) } catch (_: InterruptedException) { return@Thread }
@@ -3039,6 +3120,8 @@ object SimpleConnect {
         // the cancelled KDoc); clearing inside the worker could
         // eat a cancel that arrived after the tap.
         if (isConnected(ctx)) return AutoResult.AlreadyConnected
+        // v1.44 (bug 1): a new session file for this tap.
+        try { AppLog.beginConnection(ctx, "auto") } catch (_: Exception) {}
         // v1.9 (fix H): the background WARP-build scanner gets a
         // sweep check at every connect start — fire-and-forget,
         // zero connect cost. v1.31: only on a tap that may use WARP.

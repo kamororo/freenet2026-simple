@@ -48,8 +48,14 @@ import java.util.Locale
  */
 object AppLogMirror {
 
-    /** Pending mirrored lines kept when no Context is bound yet. */
-    const val MAX_PENDING = 200
+    /** Pending mirrored lines kept when no Context is bound yet.
+     *  v1.44: 200 -> 2000 — the old 200-line cap dropped engine
+     *  lines during a long connect before the first bind
+     *  flushed them (the same truncation family as Issue 1);
+     *  the flush is one batch write now, so a bigger queue
+     *  costs nothing. 2000 lines x ~120 B is ~240 KB, far
+     *  under the file store's rotation bound. */
+    const val MAX_PENDING = 2000
 
     /** Every section tag the mirror may carry — v1.19
      *  (audit BUG-58): trimmed to the sections THIS app has.
