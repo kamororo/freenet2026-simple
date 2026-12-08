@@ -152,8 +152,13 @@ object VpnScanGatePure {
     const val ERROR_VPN_ON = "vpn-on"
     const val WATCH_INTERVAL_MS = 1_000L
 
-    const val BLOCKED_FA = "اسکن غیرفعال است: یک VPN روشن است (این برنامه یا برنامهٔ دیگر). برای اسکن دقیق، اول VPN را خاموش کنید."
-    const val BLOCKED_EN = "Scanning is disabled: a VPN is on (this app or another). Turn the VPN off first for an accurate scan."
+    /** v1.47 (item 1): the toast is ONE short line — the old
+     *  sentence was cut off mid-word on the phone (the 02:35
+     *  screenshot: «…برای اسکن دقی»). The gate is unchanged
+     *  (scan stays disabled while a VPN is on); only the
+     *  message is shorter, in both languages. */
+    const val BLOCKED_FA = "اسکن غیرفعال است: VPN روشن است"
+    const val BLOCKED_EN = "Scan disabled: a VPN is on"
     const val ABORTED_FA = "اسکن متوقف شد: یک VPN روشن شد — نتایج ذخیره نشد. بعد از خاموش کردن VPN دوباره اسکن کنید."
     const val ABORTED_EN = "Scan stopped: a VPN came up — results were not saved. Scan again after turning the VPN off."
 

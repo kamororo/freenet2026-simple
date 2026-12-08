@@ -62,6 +62,12 @@ object UpdateCheckPure {
          *  "<apk>.sha256" asset; null when the release publishes none
          *  (the full ZIP CRC check is then the integrity gate). */
         val sha256: String? = null,
+        /** v1.47 (item 4): this release is MANDATORY when its
+         *  body carries a line exactly `FORCE-UPDATE: true`
+         *  (see [mandatoryFromReleaseBody]). Absent = optional.
+         *  The flag comes from the release body at check time —
+         *  it is NEVER baked into the APK. */
+        val mandatory: Boolean = false,
     ) {
         val version: String get() = displayVersion(tag)
         val hasApk: Boolean get() = apk != null && apk.url.isNotBlank()
@@ -183,6 +189,19 @@ object UpdateCheckPure {
     fun normalizeSha256(raw: String?): String? {
         val t = raw?.trim()?.lowercase() ?: return null
         return if (t.length == 64 && t.all { it in '0'..'9' || it in 'a'..'f' }) t else null
+    }
+
+    /** v1.47 (item 4): is this release body marked MANDATORY?
+     *  True only when some line — trimmed, case-insensitive —
+     *  is exactly `FORCE-UPDATE: true` (whitespace around the
+     *  colon is tolerated; anything else on the line, e.g.
+     *  `FORCE-UPDATE: false` or a longer sentence, is not a
+     *  marker). Absent marker = optional (false). */
+    private val FORCE_UPDATE_LINE = Regex("(?i)^force-update\\s*:\\s*true$")
+
+    fun mandatoryFromReleaseBody(body: String?): Boolean {
+        if (body.isNullOrBlank()) return false
+        return body.split('\n').any { FORCE_UPDATE_LINE.matches(it.trim()) }
     }
 
     /**

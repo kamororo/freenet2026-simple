@@ -201,7 +201,10 @@ object AppUpdater {
             val release = UpdateCheckPure.Release(
                 tag, json.optString("name", tag),
                 json.optString("html_url", "").ifBlank { UpdateCheckPure.releasesPageUrl() },
-                apk, sha)
+                apk, sha,
+                // v1.47 (item 4): mandatory comes from the release
+                // body line `FORCE-UPDATE: true`; absent = optional.
+                UpdateCheckPure.mandatoryFromReleaseBody(json.optString("body", "")))
             return if (UpdateCheckPure.shouldOffer(installedVersion(ctx), release))
                 CheckResult.Available(release) else CheckResult.Latest(tag)
         } finally {
@@ -249,6 +252,11 @@ object AppUpdater {
         val sha = UpdateCheckPure.pickSha256Asset(assets, apk?.name)?.let { a ->
             try { UpdateCheckPure.sha256FromChecksumFile(fetchSmallText(a.url)) } catch (_: Exception) { null }
         }
+        // v1.47 (item 4): the fallback has no release body
+        // (the releases page carries no body text), so there is
+        // no marker to read — mandatory stays false (absent
+        // marker = optional), exactly as the API path decides
+        // when the body has no marker line.
         val release = UpdateCheckPure.Release(tag, tag, UpdateCheckPure.releaseTagPageUrl(repo, tag), apk, sha)
         return if (UpdateCheckPure.shouldOffer(installedVersion(ctx), release))
             CheckResult.Available(release) else CheckResult.Latest(tag)

@@ -386,6 +386,9 @@ class SimpleHomeActivity : Activity() {
             reattachUpdateDialog()
             AppUpdater.resumePendingInstall(this)
             showPendingLaunchOffer()
+            // v1.47 (item 4): a mandatory update still
+            // uninstalled comes back on return.
+            maybeShowMandatoryDialog()
         } catch (_: Exception) {}
     }
 
@@ -823,15 +826,16 @@ class SimpleHomeActivity : Activity() {
                             val storedMethod = try { PsiphonConnect.liveRunMethod(ctx) ?: PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT }
                             val pickedProvider = try { PsiphonOptions.cdnProvider(ctx) } catch (_: Exception) { PsiphonMethodsPure.CDN_AUTO }
                             val livePart = try { PsiphonConnect.status(ctx).split("|").getOrNull(3) ?: "" } catch (_: Exception) { "" }
-                            HomeMethodLabelPure.livePsiphonLabel(storedMethod, livePart, pickedProvider)
+                            HomeMethodLabelPure.livePsiphonLabel(storedMethod, livePart, pickedProvider, AppLanguage.isEnglish(ctx))
                         }
-                        QuickConnect.M_WARP -> "وارپ"
+                        // v1.47 (item 3, English audit): was a hardcoded «وارپ».
+                        QuickConnect.M_WARP -> L("وارپ", "WARP")
                         else -> null
                     }
                 } else if (busy && method == SimpleConnect.METHOD_PSIPHON) {
                     val storedMethod = try { PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT }
                     val pickedProvider = try { PsiphonOptions.cdnProvider(ctx) } catch (_: Exception) { PsiphonMethodsPure.CDN_AUTO }
-                    HomeMethodLabelPure.connectingPsiphonLabel(storedMethod, pickedProvider)
+                    HomeMethodLabelPure.connectingPsiphonLabel(storedMethod, pickedProvider, AppLanguage.isEnglish(ctx))
                 } else null
             } catch (_: Exception) { null }
             homeMethodValue.text = liveLabel
@@ -853,7 +857,7 @@ class SimpleHomeActivity : Activity() {
             } ?: ""
             val country = open?.exitCountry?.takeIf { it.isNotBlank() } ?: ""
             exitValue.text = HomeExitLabelPure.label(
-                connected, homeExit(ctx), flag, country, exitLabel(homeExit(ctx)))
+                connected, homeExit(ctx), flag, country, exitLabel(homeExit(ctx)), AppLanguage.isEnglish(ctx))
         }
     }
 
@@ -1549,6 +1553,12 @@ class SimpleHomeActivity : Activity() {
     private fun showOptionPicker(
         ctx: Context, title: String, items: Array<String>, current: Int,
         cancelable: Boolean = true,
+        // v1.47 (item 2): the method picker shows NO Cancel
+        // button (MethodPickerPure.SHOW_CANCEL_BUTTON = false —
+        // the box is shorter); every other picker keeps the
+        // default (Cancel shown). The picker stays dismissible
+        // by outside-tap / back via [cancelable] either way.
+        showCancel: Boolean = true,
         // v1.26 (item 2): an optional per-row icon (the method
         // dialog's WARP reload + Psiphon gear). Placed on the
         // row's physical LEFT side; its own tap never picks the row.
@@ -1572,7 +1582,7 @@ class SimpleHomeActivity : Activity() {
         // Short pickers render exactly as before.
         val scroll = ScrollView(ctx).apply { addView(body) }
         val builder = themedDialog(ctx).setView(scroll).setCancelable(cancelable)
-        if (cancelable) builder.setNegativeButton(L("انصراف", "Cancel"), null)
+        if (cancelable && showCancel) builder.setNegativeButton(L("انصراف", "Cancel"), null)
         val dialog = builder.create()
         for ((index, item) in items.withIndex()) {
             val selected = index == current
@@ -1638,7 +1648,7 @@ class SimpleHomeActivity : Activity() {
         // v1.9: سایفون joins (copied from MLM + Asha).
         // v1.14: reads/writes the home "home_method" pref —
         // the SAME key the home method box uses.
-        val items = arrayOf(L("خودکار", "Automatic"), "وارپ", "سایفون")
+        val items = arrayOf(L("خودکار", "Automatic"), L("وارپ", "WARP"), L("سایفون", "Psiphon"))
         val keys = arrayOf(
             SimpleConnect.METHOD_AUTO, SimpleConnect.METHOD_WARP,
             SimpleConnect.METHOD_PSIPHON)
@@ -1668,7 +1678,11 @@ class SimpleHomeActivity : Activity() {
                 else -> null
             }
         }
-        showOptionPicker(ctx, L("روش اتصال", "Connection method"), items, current, accessory = accessory) { which ->
+        // v1.47 (item 2): NO Cancel button on this picker
+        // (MethodPickerPure) — the box is shorter. It stays
+        // dismissible by outside-tap and by back (cancelable).
+        showOptionPicker(ctx, L("روش اتصال", "Connection method"), items, current,
+            showCancel = MethodPickerPure.SHOW_CANCEL_BUTTON, accessory = accessory) { which ->
             // v1.34 (user order 2026-12-07): a Psiphon pick is TWO
             // steps — step 1 (مستقیم / Cdn fronting) then, for Cdn
             // fronting, step 2 (the CDN provider, default خودکار).
@@ -2942,8 +2956,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.46"
-            } catch (_: Exception) { "1.46" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.47"
+            } catch (_: Exception) { "1.47" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(
@@ -2969,6 +2983,9 @@ class SimpleHomeActivity : Activity() {
     private var updateInstallRow: View? = null
     private var updateInstallTitle: TextView? = null
     private var updateLaunchDialog: AlertDialog? = null
+    /** v1.47 (item 4): the mandatory release still not
+     *  installed (in-memory; a fresh launch re-checks). */
+    private var mandatoryPendingRelease: UpdateCheckPure.Release? = null
     private var updateProgressDialog: AlertDialog? = null
     private var updateProgressPercent: TextView? = null
     private var updateProgressBar: ProgressBar? = null
@@ -3010,8 +3027,14 @@ class SimpleHomeActivity : Activity() {
 
     /** «نسخه X منتشر شد» — three buttons: دانلود (in-app),
      *  دانلود از گیت‌هاب (release page in the browser), لغو
-     *  (nothing downloads; the next launch asks again). */
+     *  (nothing downloads; the next launch asks again).
+     *  v1.47 (item 4): a MANDATORY release gets the blocking
+     *  dialog instead — this optional dialog is unchanged. */
     private fun showUpdateAvailableDialog(release: UpdateCheckPure.Release) {
+        if (release.mandatory) {
+            showMandatoryUpdateDialog(release)
+            return
+        }
         val ctx: Context = this
         val dialog = themedDialog(ctx)
             .setTitle(L("نسخه ${release.version} منتشر شد", "Version ${release.version} is out"))
@@ -3030,6 +3053,69 @@ class SimpleHomeActivity : Activity() {
         updateLaunchDialog = dialog
         dialog.show()
         widenDialog(dialog)
+    }
+
+    /** v1.47 (item 4): the MANDATORY update dialog — BLOCKING.
+     *  Shown on launch AND on a manual check when the release
+     *  body carries `FORCE-UPDATE: true`. Exactly two buttons
+     *  (in-app download + open the release page), NO Cancel,
+     *  NOT cancellable (no outside-tap dismiss, back must not
+     *  close it). The download / open-page actions are the same
+     *  ones the optional dialog uses. A dismiss without the new
+     *  version installed (the GitHub button, or backing out of
+     *  the installer) re-shows the dialog via
+     *  [maybeShowMandatoryDialog] — the only exits are
+     *  installing the new version or killing the app. */
+    private fun showMandatoryUpdateDialog(release: UpdateCheckPure.Release) {
+        val ctx: Context = this
+        mandatoryPendingRelease = release
+        val dialog = themedDialog(ctx)
+            .setTitle(L("نسخه ${release.version} منتشر شد", "Version ${release.version} is out"))
+            .setMessage(L(MandatoryUpdatePure.MESSAGE_FA, MandatoryUpdatePure.MESSAGE_EN))
+            .setPositiveButton(L(MandatoryUpdatePure.DOWNLOAD_FA, MandatoryUpdatePure.DOWNLOAD_EN)) { _, _ ->
+                updateDialogUserClosed = false
+                AppUpdater.startDownload(ctx, release)
+                showUpdateProgressDialog(release)
+            }
+            .setNeutralButton(L(MandatoryUpdatePure.GITHUB_FA, MandatoryUpdatePure.GITHUB_EN)) { _, _ ->
+                openReleasePage(release)
+            }
+            .setCancelable(MandatoryUpdatePure.CANCELABLE)
+            .create()
+        dialog.setCancelable(MandatoryUpdatePure.CANCELABLE)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setOnDismissListener {
+            if (updateLaunchDialog === dialog) updateLaunchDialog = null
+            if (::root.isInitialized) {
+                try { root.postDelayed({ maybeShowMandatoryDialog() }, 500) } catch (_: Exception) {}
+            }
+        }
+        updateLaunchDialog = dialog
+        dialog.show()
+        widenDialog(dialog)
+    }
+
+    /** True while a mandatory release is still not installed. */
+    private fun mandatoryUnresolved(): Boolean {
+        val rel = mandatoryPendingRelease ?: return false
+        return try { UpdateCheckPure.isNewer(AppUpdater.installedVersion(this), rel.tag) } catch (_: Exception) { false }
+    }
+
+    /** Re-show the mandatory dialog when it is unresolved and
+     *  nothing update-related is already on screen (no dialog
+     *  showing, no download running). Called after the
+     *  mandatory dialog dismisses, after the progress dialog
+     *  dismisses, and on resume. */
+    private fun maybeShowMandatoryDialog() {
+        if (isFinishing || isDestroyed || !::root.isInitialized) return
+        if (!mandatoryUnresolved()) {
+            mandatoryPendingRelease = null
+            return
+        }
+        if (updateLaunchDialog?.isShowing == true || updateProgressDialog?.isShowing == true) return
+        if (AppUpdater.state.phase == AppUpdater.Phase.DOWNLOADING) return
+        val rel = mandatoryPendingRelease ?: return
+        showMandatoryUpdateDialog(rel)
     }
 
     private fun openReleasePage(release: UpdateCheckPure.Release?) {
@@ -3176,6 +3262,13 @@ class SimpleHomeActivity : Activity() {
                 updateProgressDialog = null
                 updateProgressPercent = null; updateProgressBar = null
                 updateProgressStatus = null; updateProgressInstall = null; updateProgressRetry = null
+                // v1.47 (item 4): closing the progress dialog
+                // with a mandatory update still uninstalled
+                // brings the blocking dialog back (posted, so a
+                // progress dialog re-created at once wins).
+                if (::root.isInitialized) {
+                    try { root.postDelayed({ maybeShowMandatoryDialog() }, 500) } catch (_: Exception) {}
+                }
             }
         }
         updateProgressDialog = dialog
@@ -4315,9 +4408,11 @@ class SimpleHomeActivity : Activity() {
             val flag = open?.exitCc?.takeIf { it.isNotBlank() }?.let { code ->
                 try { GeoFlag.flagEmoji(code) } catch (_: Exception) { "" }
             } ?: ""
-            HomeExitLabelPure.label(true, homeExit(ctx), flag, country ?: "", "—")
+            HomeExitLabelPure.label(true, homeExit(ctx), flag, country ?: "", "—", AppLanguage.isEnglish(ctx))
         }
-        boxMethod.text = live.faLabel()
+        // v1.47 (item 3, English audit): was live.faLabel() —
+        // «وارپ» / «سایفون» even in English mode.
+        boxMethod.text = if (AppLanguage.isEnglish(ctx)) live.enLabel() else live.faLabel()
         // v1.19 (user item 7): the ping decision is pure
         // (PsiphonPingPure) — a stale WARP ping must NEVER show
         // under «سایفون». The stored method + the session's

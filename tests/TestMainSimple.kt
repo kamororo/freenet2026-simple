@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"47\""))
-        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.46\""))
+        check("manifest versionCode 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"48\""))
+        check("manifest versionName 1.47 (UPDATED for v1.47)", manifest.contains("android:versionName=\"1.47\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -2908,6 +2908,14 @@ object TestMainSimple {
         // same thin-bordered box as the WARP row, shared
         // accessoryIconBox/accessoryBoxIcon; 1.46/47, Muse key).
         TestV146Model.main(arrayOf())
+
+        // ---------- v1.47 suite ----------
+        // TestV147Model (Fix 1 short VPN-on scan toast; Fix 2 no
+        // Cancel on the method picker, still cancellable; Fix 3
+        // English audit — method labels + failure texts; Fix 4
+        // mandatory updates — FORCE-UPDATE marker + blocking
+        // dialog; 1.47/48, Muse key).
+        TestV147Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

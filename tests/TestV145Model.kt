@@ -194,8 +194,8 @@ object TestV145Model {
 
         // ---------- (7) version ----------
         check("version: manifest 1.46 / 47, About fallback 1.46, build.sh VER=1.46 + freenet-146 + Muse cert (UPDATED for v1.46)",
-            manifest.contains("android:versionCode=\"47\"") && manifest.contains("android:versionName=\"1.46\"") &&
-                home.contains("?: \"1.46\"") && home.contains("} catch (_: Exception) { \"1.46\" }") &&
+            manifest.contains("android:versionCode=\"48\"") && manifest.contains("android:versionName=\"1.47\"") &&
+                home.contains("?: \"1.47\"") && home.contains("} catch (_: Exception) { \"1.47\" }") &&
                 buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
                 buildSh.contains("freenet-146") && !buildSh.contains("freenet-144"))
 

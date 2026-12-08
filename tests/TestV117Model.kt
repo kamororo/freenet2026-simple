@@ -64,8 +64,11 @@ object TestV117Model {
         check("label: auto → «خودکار» (English: «Automatic»)",
             HomeMethodLabelPure.label("auto", "NL", false) == "خودکار" &&
                 HomeMethodLabelPure.label("auto", "NL", true) == "Automatic")
-        check("label: warp + country stays Persian in English mode (matches the old hardcoded labels)",
-            HomeMethodLabelPure.label("warp", "US", true) == "وارپ+سایفون")
+        // v1.47 (item 3, English audit — UPDATED: the old pin
+        // asserted the warp chain label stays Persian in English
+        // mode; the user now requires English method names).
+        check("label: warp + country in English → «WARP+Psiphon»",
+            HomeMethodLabelPure.label("warp", "US", true) == "WARP+Psiphon")
         check("isCountryPick: a code is a pick; normal/auto/blank are not",
             HomeMethodLabelPure.isCountryPick("NL") &&
                 !HomeMethodLabelPure.isCountryPick("normal") &&

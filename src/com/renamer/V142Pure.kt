@@ -477,6 +477,17 @@ object PinnedFailureTextPure {
         else PsiphonPinLockPure.pinnedFailureUserText(provider)
     }
 
+    /** v1.47 (item 3, English audit): the English twin — the
+     *  Persian text is byte-identical. */
+    fun userTextEn(provider: String, kind: String): String {
+        val name = PsiphonMethodsPure.providerDisplayName(provider)
+        return if (kind == PsiphonRotationPure.FAIL_SINGLE_SERVER)
+            "$name has no healthy server right now — the only $name server in the Psiphon list errors from the CDN side (404 / meek connection closed). " +
+                "This is a server-side problem and a scan will not fix it; pick Fastly or “Auto”. " +
+                "The server list refreshes in the background after every successful connection."
+        else PsiphonPinLockPure.pinnedFailureUserTextEn(provider)
+    }
+
     /** The single-server text replaces an earlier generic one. */
     fun overridesEarlierText(kind: String): Boolean = kind == PsiphonRotationPure.FAIL_SINGLE_SERVER
 }

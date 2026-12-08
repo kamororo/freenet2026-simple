@@ -86,15 +86,15 @@ object TestV120Home {
                     .contains("val connectedNow = !teardownInBackground && SimpleConnect.isConnected"))
 
         // ---------- (c). version stamps ----------
-        // UPDATED for v1.40 (not a failure — the stamps move
+        // UPDATED for v1.47 (not a failure — the stamps move
         // with the release; TestV125Home pins 1.25/26 too).
-        check("(c) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"47\"") &&
-                manifest.contains("android:versionName=\"1.46\""))
+        check("(c) manifest stamps 1.47 / versionCode 48 (UPDATED for v1.47)",
+            manifest.contains("android:versionCode=\"48\"") &&
+                manifest.contains("android:versionName=\"1.47\""))
         check("(UPDATED for v1.40) (c) build.sh comment stamps v1.41, code 42",
             buildSh.contains("v1.46, code 47"))
-        check("(c) About fallback is \"1.40\" (UPDATED for v1.40) (the package version is the source; the fallback only matters if PackageManager fails)",
-            home.contains("?: \"1.46\"") &&
+        check("(c) About fallback is \"1.47\" (UPDATED for v1.47) (the package version is the source; the fallback only matters if PackageManager fails)",
+            home.contains("?: \"1.47\"") &&
                 !home.substringAfter("private fun showAbout()").substringBefore("private fun showLogPopup")
                     .contains("نسخه ۱٫۲۰"))
         check("(c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)",

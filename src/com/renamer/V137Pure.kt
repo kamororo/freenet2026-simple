@@ -194,6 +194,10 @@ object LastResortDialPure {
     fun lastResortMessageFa(providerDisplay: String): String =
         "برای $providerDisplay هیچ IP لبهٔ تأییدشده‌ای نیست — یک تلاش آخر با DNS معمولی (۱۰ ثانیه) انجام می‌شود"
 
+    /** v1.47 (item 3, English audit): the English twin. */
+    fun lastResortMessageEn(providerDisplay: String): String =
+        "No verified edge IP for $providerDisplay — one last attempt with plain DNS (10 seconds)"
+
     /** The log line for the last-resort dial: loud, and it names
      *  the bound (one attempt, 10 s). */
     fun logLine(providerDisplay: String): String =

@@ -38,20 +38,20 @@ object TestV134Home {
         val labelPure = read("src/com/renamer/HomeMethodLabelPure.kt")
 
         // ---------- (a). version stamps ----------
-        check("(a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"47\"") &&
-                manifest.contains("android:versionName=\"1.46\""))
+        check("(a) manifest stamps 1.47 / versionCode 48 (UPDATED for v1.47)",
+            manifest.contains("android:versionCode=\"48\"") &&
+                manifest.contains("android:versionName=\"1.47\""))
         check("(a) build.sh comment stamps v1.41, code 42 (UPDATED for v1.40)",
             buildSh.contains("v1.46, code 47"))
         check("(a) About fallback \"1.40\" (UPDATED for v1.40)",
-            home.contains("?: \"1.46\"") &&
-                home.contains("} catch (_: Exception) { \"1.46\" }"))
+            home.contains("?: \"1.47\"") &&
+                home.contains("} catch (_: Exception) { \"1.47\" }"))
 
         // ---------- (b). the home method picker is unchanged except the Psiphon branch ----------
         val picker = home.substringAfter("private fun showMethodPicker()")
             .substringBefore("private fun showPsiphonMethodStep1()")
         check("(b) showMethodPicker: exactly the three options (خودکار / وارپ / سایفون) — no «وارپ+سایفون» option",
-            picker.contains("arrayOf(L(\"خودکار\", \"Automatic\"), \"وارپ\", \"سایفون\")") &&
+            picker.contains("arrayOf(L(\"خودکار\", \"Automatic\"), L(\"وارپ\", \"WARP\"), L(\"سایفون\", \"Psiphon\"))") &&
                 !picker.contains("وارپ+سایفون"))
         check("(b) the Psiphon row keeps its gear accessory (the full Psiphon settings stay reachable) + gains the manual-scan icon (UPDATED for v1.39, I; UPDATED for v1.44, UI 5e: the scan icon is the magnifying glass ic_search, not the reload; UPDATED for v1.46: both icons sit in the SAME thin-bordered box as the WARP row — psiphonAccessory, built from the shared accessoryIconBox/accessoryBoxIcon; methodRowIcon deleted)",
             picker.contains("SimpleConnect.METHOD_PSIPHON -> psiphonAccessory(ctx)") &&

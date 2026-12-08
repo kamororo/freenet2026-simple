@@ -55,7 +55,7 @@ object TestV117Home {
         val picker = home.substringAfter("private fun showMethodPicker()")
             .substringBefore("/** v1.14 — the Psiphon settings page")
         check("showMethodPicker: exactly the three options (خودکار / وارپ / سایفون) — no «وارپ+سایفون» option",
-            picker.contains("arrayOf(L(\"خودکار\", \"Automatic\"), \"وارپ\", \"سایفون\")") &&
+            picker.contains("arrayOf(L(\"خودکار\", \"Automatic\"), L(\"وارپ\", \"WARP\"), L(\"سایفون\", \"Psiphon\"))") &&
                 !picker.contains("وارپ+سایفون"))
 
         // ---------- 3. resume/tick stale-Psiphon re-check ----------

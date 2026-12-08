@@ -155,7 +155,7 @@ object TestV119Home {
         // file's CDN part via HomeMethodLabelPure.livePsiphonLabel).
         check("refreshHomeBoxes: the method box shows the LIVE method + provider when connected (BUG-28, v1.21)",
             home.contains("QuickConnect.liveMethod(ctx)") &&
-                home.contains("HomeMethodLabelPure.livePsiphonLabel(storedMethod, livePart, pickedProvider)") &&
+                home.contains("HomeMethodLabelPure.livePsiphonLabel(storedMethod, livePart, pickedProvider, AppLanguage.isEnglish(ctx))") &&
                 home.contains("PsiphonConnect.status(ctx).split(\"|\").getOrNull(3)"))
         check("exit picker: a stale stored code highlights NOTHING (-1, not row 0 — BUG-57)",
             exitPicker.contains("val current = keys.indexOf(homeExit(ctx))") &&

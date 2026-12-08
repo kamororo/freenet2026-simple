@@ -214,6 +214,15 @@ object AutoLadderPure {
         return "اتصال خودکار$where وصل نشد — امتحان شد: ${list.ifBlank { "هیچ مرحله‌ای (سرور مناسبی نبود)" }}. " +
             "اینترنت را چک کن و دوباره بزن، یا لوکیشن «خودکار» را امتحان کن."
     }
+
+    /** v1.47 (item 3, English audit): the English twin — the
+     *  Persian text is byte-identical. */
+    fun failureUserTextEn(region: String, tried: List<StepResult>): String {
+        val where = if (region.isBlank()) "" else " with location ${region.uppercase()}"
+        val list = tried.joinToString(", ") { it.step.kind.label }
+        return "Auto connect$where failed — tried: ${list.ifBlank { "no step (no suitable server)" }}. " +
+            "Check your connection and try again, or try the “Auto” location."
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -37,9 +37,9 @@ object PsiphonRunMethodPure {
             ?: PsiphonMethodsPure.sanitizeMethod(storedMethod)
 
     /** The user-facing label for the resolved method in the connect summary. */
-    fun summaryLabel(method: String): String = when (PsiphonMethodsPure.sanitizeMethod(method)) {
+    fun summaryLabel(method: String, english: Boolean = false): String = when (PsiphonMethodsPure.sanitizeMethod(method)) {
         PsiphonMethodsPure.METHOD_CDN -> "CDN fronting"
         PsiphonMethodsPure.METHOD_CONDUIT -> "Conduit"
-        else -> "مستقیم"
+        else -> if (english) "Direct" else "مستقیم"
     }
 }

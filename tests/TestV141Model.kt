@@ -155,7 +155,7 @@ object TestV141Model {
             })
 
         // ---------- (7) version + signing ----------
-        check("(7) manifest 1.42 / 43 (UPDATED for v1.42)", manifest.contains("android:versionCode=\"47\"") && manifest.contains("android:versionName=\"1.46\""))
+        check("(7) manifest 1.42 / 43 (UPDATED for v1.42)", manifest.contains("android:versionCode=\"48\"") && manifest.contains("android:versionName=\"1.47\""))
         check("(7) build.sh VER=1.46 (UPDATED for v1.44), Muse key cert pin b6dbf8cb…, v1 signing off, no debug by default",
             buildSh.contains("VER=1.46") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}") &&

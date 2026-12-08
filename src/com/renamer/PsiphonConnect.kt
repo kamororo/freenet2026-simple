@@ -890,7 +890,10 @@ object PsiphonConnect {
             val kind = PsiphonRotationPure.failureKind(try { status(ctx) } catch (_: Exception) { "" })
             log(PsiphonPinLockPure.pinnedFailureLog(provider, kind, (System.currentTimeMillis() - t0) / 1000))
             if (lastFailureUserText.isBlank()) {
-                val userText = PsiphonPinLockPure.pinnedFailureUserText(provider)
+                // v1.47 (item 3, English audit): was Persian-only.
+                val userText = AppLanguage.v2rayT(ctx,
+                    PsiphonPinLockPure.pinnedFailureUserText(provider),
+                    PsiphonPinLockPure.pinnedFailureUserTextEn(provider))
                 lastFailureUserText = userText
                 try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
             }
@@ -898,7 +901,10 @@ object PsiphonConnect {
             // server-side (the one Bunny entry answers 404) — the
             // user reads that plainly instead of "scan again".
             if (PinnedFailureTextPure.overridesEarlierText(kind)) {
-                val userText = PinnedFailureTextPure.userText(provider, kind)
+                // v1.47 (item 3, English audit): was Persian-only.
+                val userText = AppLanguage.v2rayT(ctx,
+                    PinnedFailureTextPure.userText(provider, kind),
+                    PinnedFailureTextPure.userTextEn(provider, kind))
                 lastFailureUserText = userText
                 try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
             }
@@ -1484,7 +1490,10 @@ object PsiphonConnect {
             try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
         }
         if (SimpleConnect.cancelled) return false
-        val userText = AutoLadderPure.failureUserTextFa(r, results.filter { it.outcome != "skip" })
+        // v1.47 (item 3, English audit): was Persian-only.
+        val userText = AppLanguage.v2rayT(ctx,
+            AutoLadderPure.failureUserTextFa(r, results.filter { it.outcome != "skip" }),
+            AutoLadderPure.failureUserTextEn(r, results.filter { it.outcome != "skip" }))
         lastFailureUserText = userText
         try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
         try {
@@ -1842,13 +1851,22 @@ object PsiphonConnect {
                 // here means the LOADED list (bundled + refreshed)
                 // carries none (the list rotated), never "Bunny
                 // is not a fronting provider".
+                // v1.47 (item 3, English audit): the Bunny / generic
+                // branches were Persian-only — now routed through
+                // v2rayT like the region-miss branch above.
                 if (listIsFresh) {
-                    "ارائه‌دهندهٔ Bunny در لیست سرورها هیچ سروری ندارد — دوباره امتحان کن"
+                    AppLanguage.v2rayT(ctx,
+                        "ارائه‌دهندهٔ Bunny در لیست سرورها هیچ سروری ندارد — دوباره امتحان کن",
+                        "Bunny has no servers in the server list — try again")
                 } else {
-                    "ارائه‌دهندهٔ Bunny در لیست سرورها هیچ سروری ندارد و لیست به‌روز دانلود نشد — اتصال اینترنت را چک کن و دوباره امتحان کن"
+                    AppLanguage.v2rayT(ctx,
+                        "ارائه‌دهندهٔ Bunny در لیست سرورها هیچ سروری ندارد و لیست به‌روز دانلود نشد — اتصال اینترنت را چک کن و دوباره امتحان کن",
+                        "Bunny has no servers in the server list and the updated list could not be downloaded — check your connection and try again")
                 }
             } else {
-                "برای ارائه‌دهندهٔ $display در خروج ${exit.ifBlank { "خودکار" }} سرور کارآمدی پیدا نشد — ارائه‌دهندهٔ دیگری امتحان نمی‌شود"
+                AppLanguage.v2rayT(ctx,
+                    "برای ارائه‌دهندهٔ $display در خروج ${exit.ifBlank { "خودکار" }} سرور کارآمدی پیدا نشد — ارائه‌دهندهٔ دیگری امتحان نمی‌شود",
+                    "No working server found for $display in exit ${exit.ifBlank { "auto" }} — no other provider will be tried")
             }
             log("Psiphon: no dialable servers for CDN provider $display (method=cdn region=${exit.ifBlank { "auto" }}) in ${entries.size} entries — NOT dialling another provider, NOT falling back to the WARP chain")
             lastStepOutcome = "0 entries for $display in ${exit.ifBlank { "auto" }}"
@@ -2418,7 +2436,10 @@ object PsiphonConnect {
             dialCandidates = EdgeStrictPure.edgeDialEntries(cdnCandidates, keys)
             log("Psiphon edge pick: ${dialCandidates.size} of ${cdnCandidates.size} fronted entries are edge-fronted (not Akamai/Fastly/Bunny) and covered by an edge IP or IP-literal fronts — the others are NOT dialled (no live-DNS fallback, no major-CDN front)")
             if (dialCandidates.isEmpty()) {
-                val userText = "برای «لبهٔ CDN» سرور یا آی‌پی لبهٔ جداگانه‌ای (غیر از Akamai/Fastly/Bunny) پیدا نشد — «اسکن خودکار» را بزن یا ارائه‌دهندهٔ دیگری انتخاب کن"
+                // v1.47 (item 3, English audit): was Persian-only.
+                val userText = AppLanguage.v2rayT(ctx,
+                    "برای «لبهٔ CDN» سرور یا آی‌پی لبهٔ جداگانه‌ای (غیر از Akamai/Fastly/Bunny) پیدا نشد — «اسکن خودکار» را بزن یا ارائه‌دهندهٔ دیگری انتخاب کن",
+                    "No server or separate edge IP found for “CDN edge” (other than Akamai/Fastly/Bunny) — tap “Auto scan” or pick another provider")
                 log("Psiphon: CDN edge pick has no verified edge IP covering any fronted entry — NOT dialling another provider, NOT falling back to live DNS")
                 lastFailureUserText = userText
                 try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
@@ -2532,7 +2553,10 @@ object PsiphonConnect {
                     log("Psiphon MahsaNG-mode Akamai dial: 0 verified pairs by design — the library resolves the meek host over live DNS (attempt budget, not the 10 s last-resort clamp)")
                 } else if (PinnedLastResortPure.zeroPairAction(tierMode, lastResort, pinned) == PinnedLastResortPure.ZeroPairAction.FAIL_FAST) {
                     val display = PsiphonMethodsPure.providerDisplayName(provider)
-                    val userText = ZeroPairFailFastPure.pinnedMessageFa(display)
+                    // v1.47 (item 3, English audit): was Persian-only.
+                    val userText = AppLanguage.v2rayT(ctx,
+                        ZeroPairFailFastPure.pinnedMessageFa(display),
+                        ZeroPairFailFastPure.pinnedMessageEn(display))
                     log("Psiphon: NO verified (IP, SNI) pairs for this dial — NOT dialling $display (the preresolved map is EMPTY; the library would resolve the meek host on poisoned DNS)")
                     lastFailureUserText = userText
                     try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
@@ -2540,7 +2564,10 @@ object PsiphonConnect {
                 } else {
                     val display = PsiphonMethodsPure.providerDisplayName(provider)
                     lastResortDial = true
-                    val userText = LastResortDialPure.lastResortMessageFa(display)
+                    // v1.47 (item 3, English audit): was Persian-only.
+                    val userText = AppLanguage.v2rayT(ctx,
+                        LastResortDialPure.lastResortMessageFa(display),
+                        LastResortDialPure.lastResortMessageEn(display))
                     log(LastResortDialPure.logLine(display))
                     lastFailureUserText = userText
                 }

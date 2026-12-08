@@ -50,6 +50,11 @@ object PsiphonPinLockPure {
      *  other provider is tried. */
     fun pinnedFailureUserText(provider: String): String =
         "سایفون با ${PsiphonMethodsPure.providerDisplayName(provider)} وصل نشد — سراغ ارائه‌دهندهٔ دیگری نمی‌رود؛ «اسکن خودکار» را در تنظیمات سایفون بزن یا شبکهٔ دیگری امتحان کن"
+
+    /** v1.47 (item 3, English audit): the English twin — the
+     *  Persian text is byte-identical. */
+    fun pinnedFailureUserTextEn(provider: String): String =
+        "Psiphon with ${PsiphonMethodsPure.providerDisplayName(provider)} did not connect — no other provider will be tried; tap “Auto scan” in the Psiphon settings or try another network"
 }
 
 /** The home Psiphon pick's two steps (v1.34, user order 2026-12-07).

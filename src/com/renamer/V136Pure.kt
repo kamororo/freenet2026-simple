@@ -141,9 +141,17 @@ object ZeroPairFailFastPure {
     fun pinnedMessageFa(providerDisplay: String): String =
         "برای $providerDisplay هیچ IP لبهٔ تأییدشده‌ای نیست — اسکن را اجرا کن یا بعداً دوباره تلاش کن"
 
+    /** v1.47 (item 3, English audit): the English twin. */
+    fun pinnedMessageEn(providerDisplay: String): String =
+        "No verified edge IP for $providerDisplay — run a scan or try again later"
+
     /** Persian user-facing message when NO CDN tier has a verified pair. */
     fun autoMessageFa(): String =
         "برای هیچ‌یک از CDNها هیچ IP لبهٔ تأییدشده‌ای نیست — اسکن را اجرا کن یا بعداً دوباره تلاش کن"
+
+    /** v1.47 (item 3, English audit): the English twin. */
+    fun autoMessageEn(): String =
+        "No verified edge IP for any CDN — run a scan or try again later"
 
     /**
      * The ladder steps that may dial: only tiers with at least one

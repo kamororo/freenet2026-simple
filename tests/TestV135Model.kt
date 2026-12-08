@@ -276,8 +276,8 @@ object TestV135Model {
                 v134.contains("object AwgNativePure") && v134.contains("NATIVE_LIB: String = \"awg-go\""))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"47\"") && manifest.contains("android:versionName=\"1.46\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.46\"") && home.contains("} catch (_: Exception) { \"1.46\" }"))
+        check("(v) manifest 1.47 / 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"48\"") && manifest.contains("android:versionName=\"1.47\""))
+        check("(v) About fallback 1.47 (UPDATED for v1.47)", home.contains("?: \"1.47\"") && home.contains("} catch (_: Exception) { \"1.47\" }"))
         check("(v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.34, no new key) (UPDATED for v1.40)",
             buildSh.contains("v1.46, code 47") && buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&

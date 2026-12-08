@@ -55,6 +55,14 @@ object SimpleConnect {
             WARP -> "وارپ"
             PSIPHON -> "سایفون"
         }
+
+        /** v1.47 (item 3, English audit): the English twin of
+         *  [faLabel] — the home info box (refreshBox) used to
+         *  show «وارپ» / «سایفون» even in English mode. */
+        fun enLabel(): String = when (this) {
+            WARP -> "WARP"
+            PSIPHON -> "Psiphon"
+        }
     }
 
     /** One probe's verdict: ping (best of 3 generate_204) + speed
@@ -742,7 +750,10 @@ object SimpleConnect {
         fun attemptBody(): Boolean {
             val result = try {
                 WarpFree.runFetch(ctx,
-                    onProgress = { fa, _ -> try { onStatus(fa) } catch (_: Exception) {} },
+                    // v1.47 (item 3, English audit): the English
+                    // progress text was dropped here (onStatus got
+                    // the Persian only) — route both through v2rayT.
+                    onProgress = { fa, en -> try { onStatus(AppLanguage.v2rayT(ctx, fa, en)) } catch (_: Exception) {} },
                     isCancelled = stop)
             } catch (_: Exception) { null }
             return when (result) {

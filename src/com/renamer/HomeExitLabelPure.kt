@@ -20,6 +20,11 @@ package com.renamer
  *   «به‌صورت خودکار به {flag} {country} متصل شد»
  * - connected with a stamp, pick was a country / normal:
  *   «{flag} {country}» — just the country name.
+ * v1.47 (item 3, English audit): [label] takes an [english]
+ * flag now — in English mode the auto-connected line reads
+ * «Automatically connected to {where}» (the country name
+ * itself comes from the session stamp / picker, which already
+ * carry English names). The Persian text is byte-identical.
  */
 object HomeExitLabelPure {
     fun label(
@@ -28,12 +33,14 @@ object HomeExitLabelPure {
         connectedFlag: String,
         connectedCountry: String,
         pickLabel: String,
+        english: Boolean = false,
     ): String {
         if (!connected) return pickLabel
         val country = connectedCountry.trim()
         if (country.isEmpty()) return pickLabel
         val where = (connectedFlag.trim().let { if (it.isEmpty()) "" else "$it " }) + country
-        return if (exitPick.trim() == "auto") "به‌صورت خودکار به $where متصل شد"
+        return if (exitPick.trim() == "auto")
+            if (english) "Automatically connected to $where" else "به‌صورت خودکار به $where متصل شد"
             else where
     }
 }

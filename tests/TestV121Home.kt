@@ -53,14 +53,14 @@ object TestV121Home {
             .substringBefore("private fun exitLabel")
         check("(a) refreshHomeBoxes reads the LIVE provider from the status file's CDN part (part 3)",
             boxes.contains("PsiphonConnect.status(ctx).split(\"|\").getOrNull(3)"))
-        check("(a) the live Psiphon label comes from HomeMethodLabelPure.livePsiphonLabel (stored method + live part + pick)",
-            boxes.contains("HomeMethodLabelPure.livePsiphonLabel(storedMethod, livePart, pickedProvider)"))
+        check("(a) the live Psiphon label comes from HomeMethodLabelPure.livePsiphonLabel (stored method + live part + pick + language)",
+            boxes.contains("HomeMethodLabelPure.livePsiphonLabel(storedMethod, livePart, pickedProvider, AppLanguage.isEnglish(ctx))"))
         check("(a) the live branch no longer hardcodes «وارپ+سایفون» for every live Psiphon session",
             !boxes.contains("AetherBridge.isSessionRunning) \"وارپ+سایفون\"") &&
                 !boxes.contains("-> if (method == SimpleConnect.METHOD_WARP"))
         check("(a) while connecting the box shows the PICKED provider (connectingPsiphonLabel, busy + psiphon method)",
             boxes.contains("else if (busy && method == SimpleConnect.METHOD_PSIPHON)") &&
-                boxes.contains("HomeMethodLabelPure.connectingPsiphonLabel(storedMethod, pickedProvider)"))
+                boxes.contains("HomeMethodLabelPure.connectingPsiphonLabel(storedMethod, pickedProvider, AppLanguage.isEnglish(ctx))"))
         // v1.34 (UPDATED for v1.34): the disconnected fallback is now
         // pickedMethodLabel — a Psiphon pick names its sub-method +
         // provider; other methods keep the plain label inside it.
@@ -105,14 +105,14 @@ object TestV121Home {
         // ---------- (e). version stamps ----------
         // UPDATED for v1.25 (not a failure — the stamps move
         // with the release; TestV125Home pins 1.25/26 too).
-        check("(e) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"47\"") &&
-                manifest.contains("android:versionName=\"1.46\""))
+        check("(e) manifest stamps 1.47 / versionCode 48 (UPDATED for v1.47)",
+            manifest.contains("android:versionCode=\"48\"") &&
+                manifest.contains("android:versionName=\"1.47\""))
         check("(UPDATED for v1.40) (e) build.sh comment stamps v1.41, code 42",
             buildSh.contains("v1.46, code 47"))
-        check("(e) About fallback is \"1.40\" (UPDATED for v1.40)",
-            home.contains("?: \"1.46\"") &&
-                home.contains("} catch (_: Exception) { \"1.46\" }"))
+        check("(e) About fallback is \"1.47\" (UPDATED for v1.47)",
+            home.contains("?: \"1.47\"") &&
+                home.contains("} catch (_: Exception) { \"1.47\" }"))
 
         // ---------- (f). untouched: name, icon, v1.20 judge, v1.19 disconnect proof ----------
         check("(f) the label is FreeNet2026(simple) (v1.26 user-ordered rename)",

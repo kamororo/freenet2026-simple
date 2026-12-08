@@ -17,11 +17,18 @@ package com.renamer
  * The method/exit literals mirror SimpleConnect.METHOD_WARP /
  * METHOD_PSIPHON / HOME_EXIT_NORMAL / HOME_EXIT_AUTO (this file is
  * pure and cannot import the Android classes).
+ * v1.47 (item 3, English audit): every label takes an
+ * [english] flag now — in English mode the method names read
+ * «WARP» / «Psiphon» (never «وارپ» / «سایفون»). The Persian
+ * text is byte-identical; only the missing English side was
+ * added. The [english] parameters default to false, so the
+ * older FA pins keep passing unchanged.
  */
 object HomeMethodLabelPure {
     fun label(method: String, exit: String, english: Boolean): String = when (method.trim()) {
-        "warp" -> if (isCountryPick(exit)) "وارپ+سایفون" else "وارپ"
-        "psiphon" -> "سایفون"
+        "warp" -> if (isCountryPick(exit)) (if (english) "WARP+Psiphon" else "وارپ+سایفون")
+            else (if (english) "WARP" else "وارپ")
+        "psiphon" -> if (english) "Psiphon" else "سایفون"
         else -> if (english) "Automatic" else "خودکار"
     }
 
@@ -45,18 +52,18 @@ object HomeMethodLabelPure {
     /** The method-box label for a Psiphon run from its picked
      *  sub-method + provider (used while CONNECTING, when the
      *  live provider is not known yet). */
-    fun psiphonLabel(subMethod: String, provider: String): String =
+    fun psiphonLabel(subMethod: String, provider: String, english: Boolean = false): String =
         when (PsiphonMethodsPure.sanitizeMethod(subMethod)) {
-            PsiphonMethodsPure.METHOD_DIRECT -> "وارپ + سایفون"
+            PsiphonMethodsPure.METHOD_DIRECT -> if (english) "WARP + Psiphon" else "وارپ + سایفون"
             PsiphonMethodsPure.METHOD_CDN -> when (PsiphonMethodsPure.sanitizeCdnProvider(provider)) {
-                PsiphonMethodsPure.CDN_AKAMAI -> "سایفون + akamai"
-                PsiphonMethodsPure.CDN_FASTLY -> "سایفون + fastly"
-                PsiphonMethodsPure.CDN_BUNNY -> "سایفون + bunny"
-                PsiphonMethodsPure.CDN_EDGE -> "سایفون + edge"
-                else -> "سایفون"
+                PsiphonMethodsPure.CDN_AKAMAI -> if (english) "Psiphon + akamai" else "سایفون + akamai"
+                PsiphonMethodsPure.CDN_FASTLY -> if (english) "Psiphon + fastly" else "سایفون + fastly"
+                PsiphonMethodsPure.CDN_BUNNY -> if (english) "Psiphon + bunny" else "سایفون + bunny"
+                PsiphonMethodsPure.CDN_EDGE -> if (english) "Psiphon + edge" else "سایفون + edge"
+                else -> if (english) "Psiphon" else "سایفون"
             }
-            PsiphonMethodsPure.METHOD_CONDUIT -> "سایفون + conduit"
-            else -> "سایفون"
+            PsiphonMethodsPure.METHOD_CONDUIT -> if (english) "Psiphon + conduit" else "سایفون + conduit"
+            else -> if (english) "Psiphon" else "سایفون"
         }
 
     /** The method-box label while a Psiphon connect is in
@@ -64,13 +71,13 @@ object HomeMethodLabelPure {
      *  A stored "auto" method has no single honest label — the
      *  test tries direct first, then cdn — so it renders plain
      *  «سایفون» until the live provider lands. */
-    fun connectingPsiphonLabel(storedMethod: String, pickedProvider: String): String {
+    fun connectingPsiphonLabel(storedMethod: String, pickedProvider: String, english: Boolean = false): String {
         val m = storedMethod.trim().lowercase()
         return when (m) {
             PsiphonMethodsPure.METHOD_DIRECT,
             PsiphonMethodsPure.METHOD_CDN,
-            PsiphonMethodsPure.METHOD_CONDUIT -> psiphonLabel(m, pickedProvider)
-            else -> "سایفون"
+            PsiphonMethodsPure.METHOD_CONDUIT -> psiphonLabel(m, pickedProvider, english)
+            else -> if (english) "Psiphon" else "سایفون"
         }
     }
 
@@ -82,18 +89,18 @@ object HomeMethodLabelPure {
      *  was direct — «وارپ + سایفون» — unless the stored method
      *  is cdn, where the pick is the fallback; conduit never
      *  renders a provider, whatever the part says. */
-    fun livePsiphonLabel(storedMethod: String, livePart: String, pickedProvider: String): String {
+    fun livePsiphonLabel(storedMethod: String, livePart: String, pickedProvider: String, english: Boolean = false): String {
         val m = storedMethod.trim().lowercase()
-        if (m == PsiphonMethodsPure.METHOD_CONDUIT) return "سایفون + conduit"
-        if (m == PsiphonMethodsPure.METHOD_DIRECT) return "وارپ + سایفون"
+        if (m == PsiphonMethodsPure.METHOD_CONDUIT) return if (english) "Psiphon + conduit" else "سایفون + conduit"
+        if (m == PsiphonMethodsPure.METHOD_DIRECT) return if (english) "WARP + Psiphon" else "وارپ + سایفون"
         return when (livePart.trim()) {
-            "Akamai" -> "سایفون + akamai"
-            "Fastly" -> "سایفون + fastly"
-            "Bunny" -> "سایفون + bunny"
-            "CDN edge IP" -> "سایفون + edge"
-            "" -> if (m == PsiphonMethodsPure.METHOD_CDN) psiphonLabel("cdn", pickedProvider)
-            else "وارپ + سایفون"
-            else -> "سایفون"
+            "Akamai" -> if (english) "Psiphon + akamai" else "سایفون + akamai"
+            "Fastly" -> if (english) "Psiphon + fastly" else "سایفون + fastly"
+            "Bunny" -> if (english) "Psiphon + bunny" else "سایفون + bunny"
+            "CDN edge IP" -> if (english) "Psiphon + edge" else "سایفون + edge"
+            "" -> if (m == PsiphonMethodsPure.METHOD_CDN) psiphonLabel("cdn", pickedProvider, english)
+            else if (english) "WARP + Psiphon" else "وارپ + سایفون"
+            else -> if (english) "Psiphon" else "سایفون"
         }
     }
 
@@ -115,8 +122,8 @@ object HomeMethodLabelPure {
                 else PsiphonMethodsPure.providerDisplayName(p)
                 if (english) "Psiphon — CDN fronting ($name)" else "سایفون — CDN fronting ($name)"
             }
-            PsiphonMethodsPure.METHOD_CONDUIT -> "سایفون + conduit"
-            else -> "سایفون"
+            PsiphonMethodsPure.METHOD_CONDUIT -> if (english) "Psiphon + conduit" else "سایفون + conduit"
+            else -> if (english) "Psiphon" else "سایفون"
         }
     }
 }
