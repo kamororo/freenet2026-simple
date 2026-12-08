@@ -189,7 +189,13 @@ object AkamaiSniPure {
      *  >= [MIN_PIN_IPS] IPs back it; a 1-IP pin is dropped (pin
      *  null) and the full verified Akamai set is kept — the dial
      *  spreads across every verified edge instead of hammering
-     *  the one the verify just dropped. */
+     *  the one the verify just dropped.
+     *  v1.45 (Fix 2A): when no pin is chosen, the returned pairs
+     *  are the AKAMAI-FILTERED list, never the unfiltered input —
+     *  the old code returned `pairs` here, so a dial with zero
+     *  Akamai pairs (2hds attempt 2: the store re-read admitted
+     *  80 foreign pairs) handed 21 foreign pairs to the map as
+     *  "verified Akamai pairs". */
     fun plan(
         provider: String,
         stored: String,
@@ -199,13 +205,29 @@ object AkamaiSniPure {
         if (PsiphonMethodsPure.sanitizeCdnProvider(provider) != PsiphonMethodsPure.CDN_AKAMAI) return Plan(null, pairs, 0)
         val jsons = akamaiEntryJsons(dialEntryLines)
         if (jsons.isEmpty()) return Plan(null, pairs, 0)
-        val ak = pairs.filter { isAkamaiSni(it.sni, stored, jsons) }
-        val pin = choosePin(stored, ak) ?: return Plan(null, pairs, 0)
+        val ak = pairs.filter { isAkamaiSni(it.sni, stored, jsons) && isAkamaiPairIp(it.ip) }
+        val pin = choosePin(stored, ak) ?: return Plan(null, ak, 0)
         val kept = ak.filter { it.sni.trim().equals(pin, ignoreCase = true) }
         val pinIps = kept.map { it.ip.trim() }.distinct().size
         if (pinIps < MIN_PIN_IPS) return Plan(null, ak, ak.map { it.ip.trim() }.distinct().size)
         return Plan(pin, kept, pinIps)
     }
+
+    /**
+     * v1.45 (Fix 2A): a pair's IP must not be KNOWN to belong to
+     * another CDN. The store holds pairs from EVERY provider's
+     * verify (legitimate — each provider's own verify admitted
+     * them), so a foreign pair can only reach an Akamai dial
+     * through a filing mistake; the SNI gate is the primary
+     * filter and this is defence in depth. Akamai ranges do not
+     * overlap the other CDNs', so a real Akamai IP is never
+     * dropped; unknown IPs (detect == null) are kept.
+     */
+    fun isAkamaiPairIp(ip: String): Boolean =
+        when (CdnPools.detect(ip.trim())) {
+            null, "akamai" -> true
+            else -> false
+        }
 
     /** The preresolved map with the pin honoured: the stock
      *  [PsiphonConfigPure.verifiedPreresolvedCidrs] plus, when a pin is
@@ -219,21 +241,39 @@ object AkamaiSniPure {
      *  the entries' regex), so falling back to it would empty
      *  the map. All given pairs passed the tested-only gate,
      *  so filing them under the provider ID is the same
-     *  mechanism as the pin filing, only wider. */
+     *  mechanism as the pin filing, only wider.
+     *  v1.45 (Fix 2A): the "EVERY given pair" wording was the
+     *  bug — the pinned retry (2hds attempt 2) joined a
+     *  still-running verify, the store re-read admitted ALL 80
+     *  stored pairs (all providers), the Akamai filter found
+     *  none, plan() returned the UNFILTERED list with pin=null,
+     *  and this function filed Cloudflare/Fastly/Bunny IPs under
+     *  the Akamai provider ID (ConnectingServer lines prove
+     *  attempt 2 dialled ZERO real Akamai IPs). Now the filing
+     *  is gated: with no pin, only pairs that ARE Akamai pairs
+     *  (Akamai SNI + not a known other CDN's IP) are filed;
+     *  with a pin, only the pin's pairs (same IP gate). The
+     *  builder passes plan.pairs, which plan() already filtered
+     *  — this gate is the last line of defence for any caller
+     *  that passes an unfiltered list. */
     fun preresolvedWithPin(
         pairs: List<PsiphonConfigPure.VerifiedSniPair>,
         entryLines: List<String>,
         pin: String?,
+        stored: String = "",
     ): Map<String, List<String>> {
         val base = PsiphonConfigPure.verifiedPreresolvedCidrs(pairs, entryLines)
         val out = LinkedHashMap<String, MutableList<String>>()
         for ((k, v) in base) out[k] = v.toMutableList()
+        val jsons = akamaiEntryJsons(entryLines)
         for (line in entryLines) {
             val json = try { PsiphonConfigPure.decodeServerEntry(line) } catch (_: Exception) { null } ?: continue
             if (!isAkamaiEntry(json)) continue
             val pid = PsiphonConfigPure.frontingProviderIdOfEntryJson(json) ?: continue
             for (p in pairs) {
                 if (!pin.isNullOrBlank() && !p.sni.trim().equals(pin.trim(), ignoreCase = true)) continue
+                if (pin.isNullOrBlank() && !isAkamaiSni(p.sni, stored, jsons)) continue
+                if (!isAkamaiPairIp(p.ip)) continue
                 val cidr = if (p.ip.contains(':')) "${p.ip.trim()}/128" else "${p.ip.trim()}/32"
                 val list = out.getOrPut(pid) { ArrayList() }
                 if (cidr !in list) list += cidr

@@ -367,8 +367,8 @@ object TestV122Model {
             connect.contains("writeCurrentRun(ctx, PsiphonRunGuardPure.RunDescriptor(") &&
                 connect.contains("val invocationId = nextInvocationId()") &&
                 connect.contains("startService(ctx, configJson, exitForDial, log, runMethod, provider, invocationId, ladder,") /* UPDATED for v1.43: + the ladder step ctx */)
-        check("(8) connectOneMethod passes targetServerEntry = \"\" (the parallel dial hands the whole list; no single target)",
-            connect.contains("targetServerEntry = \"\"") &&
+        check("(8) connectOneMethod passes targetServerEntry = directDial?.entryHex ?: \"\" (UPDATED for v1.45: the parallel dial hands the whole list normally; ONLY a winner direct dial passes its single entry as the target — the v1.23 \"no single target\" shape is kept for every normal dial)",
+            connect.contains("targetServerEntry = directDial?.entryHex ?: \"\"") &&
                 !connect.contains("targetServerEntry = if (runMethod == PsiphonMethodsPure.METHOD_CDN)"))
         check("(8) the last entry is still READ for ordering but NEVER recorded any more (no recordLastEntry call in the service)",
             service.contains("PsiphonConnect.readLastEntry(this)") &&

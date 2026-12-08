@@ -1144,7 +1144,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // below still matches). No map key = never dialled
             // (the library would resolve the meek host over live
             // DNS — the silent fall to Akamai fronting).
-            if (PsiphonMethodsPure.sanitizeCdnProvider(provider) == PsiphonMethodsPure.CDN_EDGE &&
+            val base = if (PsiphonMethodsPure.sanitizeCdnProvider(provider) == PsiphonMethodsPure.CDN_EDGE &&
                 fallbackConfigJson.isNotBlank()) {
                 // v1.28 (item 8): the SAME strict edge rule as the main
                 // process (EdgeStrictPure — no Akamai/Fastly/Bunny front).
@@ -1155,6 +1155,19 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 else EdgeStrictPure.edgeDialEntries(ordered,
                     PsiphonConfigPure.preresolvedProviderKeys(fallbackConfigJson))
             } else ordered
+            // v1.45 (Fix 1): a winner direct dial — the Intent
+            // config carries TargetServerEntry (the winner's entry
+            // hex); the dial uses ONLY that entry, validated
+            // against this run's own provider+region-filtered
+            // list (a stale/forged target falls back to the
+            // normal list). The entry-set tripwire below then
+            // compares 1 == 1.
+            val targetEntry = if (fallbackConfigJson.isNotBlank())
+                PsiphonConfigPure.targetServerEntryOf(fallbackConfigJson) else null
+            if (targetEntry != null && targetEntry in base) {
+                log("Psiphon winner direct dial: single-entry dial (target from the Intent config)")
+                listOf(targetEntry)
+            } else base
         } else entries
         val entriesText = dialEntries.joinToString("\n").trim()
         // v1.23 — the ENTRY-SET TRIPWIRE: this start must carry

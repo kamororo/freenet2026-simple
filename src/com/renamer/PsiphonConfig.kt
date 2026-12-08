@@ -194,7 +194,7 @@ object PsiphonConfig {
      * An "auto" override is sanitised to direct — the auto test
      * resolves to a concrete method before it gets here.
      */
-    fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = "", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null, egressOverride: String? = null): String {
+    fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = "", noSniPin: Boolean = false, verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null, egressOverride: String? = null): String {
         val opts = ctx
         val method = methodOverride?.let { PsiphonMethodsPure.sanitizeMethod(it) }
             ?: PsiphonOptions.psiphonMethod(opts)
@@ -303,7 +303,7 @@ object PsiphonConfig {
         // empty the map. Other providers unchanged.
         val preresolved = if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN &&
             PsiphonMethodsPure.sanitizeCdnProvider(cdnProvider) == PsiphonMethodsPure.CDN_AKAMAI)
-            AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
+            AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin, PsiphonOptions.akamaiSni(opts))
         else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
         // v1.43 (S11): a dial whose map holds ONE verified IP (e.g. the
         // Akamai pin on a single edge) uses a smaller worker pool — 12
@@ -326,7 +326,10 @@ object PsiphonConfig {
         // by the caller (PsiphonConnect) at dial time; the
         // library's own ConnectingServer lines then show
         // meekSNIServerName=<sni>.
-        val sniPin = akamaiPlan.pin ?: if (method == PsiphonMethodsPure.METHOD_CDN) {
+        // v1.45 (Fix 2B, MahsaNG-mode): noSniPin suppresses EVERY
+        // SNI pin (the Akamai plan pin AND the user-SNI pin) — the
+        // stock-library shape, the library's own front selection.
+        val sniPin = if (noSniPin) null else akamaiPlan.pin ?: if (method == PsiphonMethodsPure.METHOD_CDN) {
             SniTransformPure.pinForDial(
                 PsiphonOptions.userSniForProvider(opts, cdnProvider),
                 cdnProvider,
@@ -437,6 +440,7 @@ object PsiphonConfig {
         egressRegion: String,
         establishTimeoutSeconds: Int,
         targetServerEntry: String = "",
+        noSniPin: Boolean = false,
         verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(),
         dialEntries: List<String> = emptyList(),
         providerOverride: String? = null,
@@ -494,7 +498,7 @@ object PsiphonConfig {
         // empty the map. Other providers unchanged.
         val preresolved = if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN &&
             PsiphonMethodsPure.sanitizeCdnProvider(cdnProvider) == PsiphonMethodsPure.CDN_AKAMAI)
-            AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
+            AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin, PsiphonOptions.akamaiSni(opts))
         else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
         // v1.43 (S11): same single-IP pool rule as buildConfigJson.
         val poolSize = WorkerPoolPure.forDial(
@@ -515,7 +519,10 @@ object PsiphonConfig {
         // pinForDial with an empty entry list). This is the
         // service's backstop only — the Intent config is
         // authoritative and carries the fully-gated pin.
-        val sniPin = akamaiPlan.pin ?: if (method == PsiphonMethodsPure.METHOD_CDN) {
+        // v1.45 (Fix 2B, MahsaNG-mode): noSniPin suppresses EVERY
+        // SNI pin (the Akamai plan pin AND the user-SNI pin) — the
+        // stock-library shape, the library's own front selection.
+        val sniPin = if (noSniPin) null else akamaiPlan.pin ?: if (method == PsiphonMethodsPure.METHOD_CDN) {
             SniTransformPure.pinForDial(
                 PsiphonOptions.userSniForProvider(opts, cdnProvider),
                 cdnProvider,

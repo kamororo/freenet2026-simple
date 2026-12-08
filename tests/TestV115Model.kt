@@ -210,7 +210,11 @@ object TestV115Model {
             // UPDATED for v1.28 (item 14): + egressOverride (the dial's
             // exit after the no-server fallback); the method override
             // threading is unchanged.
-            read("src/com/renamer/PsiphonConfig.kt").contains("fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = \"\", verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null, egressOverride: String? = null)") &&
+            // UPDATED for v1.45 (not a failure — buildConfigJson
+            // gained the optional noSniPin param after
+            // targetServerEntry (MahsaNG-mode); the override
+            // threading is unchanged).
+            read("src/com/renamer/PsiphonConfig.kt").contains("fun buildConfigJson(ctx: Context, upstreamProxyUrl: String, methodOverride: String? = null, targetServerEntry: String = \"\", noSniPin: Boolean = false, verifiedPairs: List<PsiphonConfigPure.VerifiedSniPair> = emptyList(), dialEntries: List<String> = emptyList(), providerOverride: String? = null, egressOverride: String? = null)") &&
                 connect.contains("putExtra(\"method_override\", methodOverride)") &&
                 read("src/com/renamer/PsiphonVpnService.kt").contains("intent.getStringExtra(\"method_override\")") &&
                 read("src/com/renamer/PsiphonVpnService.kt").contains("val method = methodOverride ?: PsiphonOptions.psiphonMethod(this)"))

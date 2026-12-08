@@ -186,6 +186,23 @@ object PsiphonConnect {
     @Volatile
     var lastAttemptWinnerLed: Boolean = false
 
+    /** v1.45 (Fix 1) — true when this dial took the winner
+     *  direct-dial path (single candidate, no scan/verify).
+     *  Read by [clearWinnerIfLed]: a direct dial that fails
+     *  clears the winner's ENTRY slot too (the retry falls
+     *  back to the normal scan+ladder path). */
+    @Volatile
+    var lastAttemptDirectDial: Boolean = false
+
+    /** v1.45 (Fix 1) — the meekHostHeader of the last
+     *  ConnectedServer line drained in THIS dial's wait loop.
+     *  It identifies the dialled entry, whose hex is saved
+     *  next to the winner in the connected branch. Only the
+     *  wait loop writes it (the pre-start drain is the
+     *  previous run's log and must not poison it). */
+    @Volatile
+    var lastConnectedHostHeader: String = ""
+
     /** v1.39 (J/c) — Confirm: the scan's result for [provider]
      *  (the scan store) REPLACES the user's entered values for
      *  that section. Called by the activity AFTER it ran the
@@ -840,15 +857,25 @@ object PsiphonConnect {
             if (SimpleConnect.cancelled) return false
             if (!PsiphonRotationPure.skipSameProviderRetry(pinnedDialable) &&
                 ConnectRetryPure.shouldRetry(lastAttemptReachedDial, SimpleConnect.cancelled, elapsed, overall)) {
-                log("Psiphon: attempt 1 did not connect (${elapsed / 1000}s) — retrying ${PsiphonMethodsPure.providerDisplayName(provider)} ONCE " +
-                    "with a fresh (IP, SNI) verify (it has $pinnedDialable dialable servers)")
+                // v1.45 (Fix 2B): a failed PINNED Akamai dial
+                // retries ONCE in MahsaNG-mode (no SNI pin, no
+                // preresolved map, live DNS — the stock-library
+                // shape); every other pinned provider keeps the
+                // fresh-verify retry.
+                val mahsaRetry = MahsaNgModePure.shouldRetryMahsaMode(provider, pinned, true, SimpleConnect.cancelled)
+                if (mahsaRetry) {
+                    log(MahsaNgModePure.retryLogLine(elapsed / 1000))
+                } else {
+                    log("Psiphon: attempt 1 did not connect (${elapsed / 1000}s) — retrying ${PsiphonMethodsPure.providerDisplayName(provider)} ONCE " +
+                        "with a fresh (IP, SNI) verify (it has $pinnedDialable dialable servers)")
+                }
                 try { statusSink?.invoke(AppLanguage.v2rayT(ctx, "تلاش دوم…", "Second attempt…")) } catch (_: Exception) {}
                 quiesceService(ctx)
                 if (SimpleConnect.cancelled) return false
                 val left = overall - (System.currentTimeMillis() - t0)
                 val ok = try {
                     connectOneMethod(ctx, log, minOf(left, ConnectRetryPure.FIRST_ATTEMPT_MS), exitOverride, methodOverride,
-                        forceFreshVerify = true, tierMode = true, pinned = pinned)
+                        forceFreshVerify = !mahsaRetry, tierMode = true, pinned = pinned, mahsaMode = mahsaRetry)
                 } catch (t: Throwable) { log("Psiphon: attempt 2 threw ${t.javaClass.simpleName}"); false }
                 log("Psiphon: attempt 2 ${if (ok) "connected" else "failed"} (total ${(System.currentTimeMillis() - t0) / 1000}s)")
                 if (ok) return true
@@ -1366,7 +1393,21 @@ object PsiphonConnect {
                     }
                 } catch (_: Exception) { false }
                 if (thinAkamai) log("AutoLadder: thin stored set for Akamai — the step waits up to ${AkamaiThinJoinPure.JOIN_WAIT_MS / 1000}s for its verify instead of ${AutoLadderPure.PAIR_WAIT_MS / 1000}s (SEQb: the pin's only IP was dropped by the verify the dial never waited for)")
-                waitLadderVerify(verifies, kind.provider, AkamaiThinJoinPure.ladderWaitMs(thinAkamai, AutoLadderPure.PAIR_WAIT_MS))
+                // v1.45 (Fix 1): a step whose provider has a
+                // direct-dial winner skips the verify wait
+                // entirely — the step dials the winner's (IP, SNI)
+                // directly with no scan and no verify. The full
+                // decision re-runs inside connectOneMethod; if it
+                // fails there, the step dials the stored pairs as
+                // usual (the wait was skipped for nothing).
+                val directDialStep = try {
+                    directDialFor(ctx, kind.provider, PsiphonConfigPure.candidatesForDial(all, cdn, kind.provider, r, null)) != null
+                } catch (_: Exception) { false }
+                if (directDialStep) {
+                    log("AutoLadder: ${PsiphonMethodsPure.providerDisplayName(kind.provider)} has a direct-dial winner — skipping the verify wait for this step")
+                } else {
+                    waitLadderVerify(verifies, kind.provider, AkamaiThinJoinPure.ladderWaitMs(thinAkamai, AutoLadderPure.PAIR_WAIT_MS))
+                }
                 try {
                     val pairsNow = PsiphonAutoScanner.filterDemotedPairs(ctx,
                         PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx)))
@@ -1529,8 +1570,73 @@ object PsiphonConnect {
         if (!WinnerLockPure.onWinnerDialFailed(lastAttemptWinnerLed, SimpleConnect.cancelled, lastAttemptUsedUserValues)) return
         val winner = try { CdnFastPathPure.parseLastGood(PsiphonOptions.lastGoodPair(ctx, provider)) } catch (_: Exception) { null }
         try { PsiphonOptions.clearLastGoodPair(ctx, provider) } catch (_: Exception) {}
+        // v1.45 (Fix 1): a failed DIRECT dial also clears the
+        // winner's ENTRY slot (only that provider's slots — other
+        // providers are untouched). The retry then re-scans
+        // normally; a stale entry can never trap the next tap
+        // into dialling a dead server directly again.
+        if (lastAttemptDirectDial) {
+            try { PsiphonOptions.clearWinnerEntry(ctx, provider) } catch (_: Exception) {}
+            if (winner != null) log(WinnerDirectDialPure.directDialFailedLogLine(winner))
+        }
         lastAttemptWinnerLed = false
+        lastAttemptDirectDial = false
         if (winner != null) log(WinnerLockPure.winnerClearedLogLine(winner))
+    }
+
+    /** v1.45 (Fix 1) — the winner direct-dial decision for this
+     *  dial (the pure predicate is [WinnerDirectDialPure.
+     *  shouldDirectDial]; this is the Android side that reads
+     *  the slots). Returns the plan, or null to fall back to the
+     *  v1.44 lead path. Conditions, all required:
+     *  - a fresh usable winner for (network, provider) that
+     *    belongs to THIS provider (same check as the lead path);
+     *  - a specific provider (never auto — there is no single
+     *    winner to dial — never edge, which keeps the v1.44
+     *    lead path);
+     *  - NO user-entered edge IPs for this provider at all
+     *    (the direct dial skips user-pair derivation entirely,
+     *    so it must not run when user values exist);
+     *  - the winner's entry hex is recorded AND is in this
+     *    dial's provider+region-filtered candidates (the exit
+     *    pick is respected; a refreshed server list that
+     *    dropped the entry falls back to the lead path);
+     *  - the winner IP is not demoted;
+     *  - the winner (IP, SNI) actually files into the map this
+     *    dial will build (the stock map for Fastly/Bunny, the
+     *    pin-aware map for Akamai — a248 pairs file only
+     *    through the pin-aware map). */
+    private fun directDialFor(ctx: Context, provider: String, candidates: List<String>): WinnerDirectDialPure.DirectDial? {
+        val sanitized = PsiphonMethodsPure.sanitizeCdnProvider(provider)
+        if (sanitized == PsiphonMethodsPure.CDN_AUTO || sanitized == PsiphonMethodsPure.CDN_EDGE) return null
+        val winner = try { CdnFastPathPure.parseLastGood(PsiphonOptions.lastGoodPair(ctx, provider)) } catch (_: Exception) { null } ?: return null
+        val now = System.currentTimeMillis()
+        val providerMatches = winner.providerId.isBlank() ||
+            winner.providerId == PsiphonConfigPure.frontingProviderIdFor(provider) ||
+            winner.providerId.equals(provider, ignoreCase = true)
+        val hasUserValues = try { PsiphonOptions.userEdgeIpsFor(ctx, provider).isNotEmpty() } catch (_: Exception) { false }
+        val entryHex = try { PsiphonOptions.winnerEntry(ctx, provider) } catch (_: Exception) { "" }
+        val demoted = try { PsiphonAutoScanner.demotedIps(ctx) } catch (_: Exception) { emptySet() }
+        val pair = PsiphonConfigPure.VerifiedSniPair(winner.ip.trim(), winner.sni)
+        val pairFilesIntoMap = if (sanitized == PsiphonMethodsPure.CDN_AKAMAI) {
+            try {
+                AkamaiSniPure.preresolvedWithPin(listOf(pair), listOf(entryHex),
+                    null, PsiphonOptions.akamaiSni(ctx)).isNotEmpty()
+            } catch (_: Exception) { false }
+        } else {
+            try { PsiphonConfigPure.verifiedPreresolvedCidrs(listOf(pair), listOf(entryHex)).isNotEmpty() } catch (_: Exception) { false }
+        }
+        if (!WinnerDirectDialPure.shouldDirectDial(
+                winnerUsable = CdnFastPathPure.lastGoodUsable(winner, now),
+                providerMatches = providerMatches,
+                isCdnDial = true,
+                hasUserValues = hasUserValues,
+                hasWinnerEntry = entryHex.isNotBlank(),
+                entryInCandidates = entryHex.isNotBlank() && entryHex in candidates,
+                winnerIpDemoted = winner.ip.trim() in demoted,
+                pairFilesIntoMap = pairFilesIntoMap,
+            )) return null
+        return WinnerDirectDialPure.DirectDial(winner, entryHex, pair)
     }
 
     /** One Psiphon connect with ONE concrete method — the body
@@ -1571,6 +1677,11 @@ object PsiphonConnect {
         // failing fast (log M8F4: ZERO "last-resort" lines — the
         // pinned path never reached it).
         pinned: Boolean = false,
+        // v1.45 (Fix 2B, MahsaNG-mode): the Akamai retry dial —
+        // no SNI pin, no preresolved map, live DNS (the
+        // stock-library shape). Set only by connectWithRetry's
+        // pinned Akamai attempt 2.
+        mahsaMode: Boolean = false,
         // v1.43: a step of the fixed auto ladder (connectAutoLadder) —
         // hold / redial the :psiphon TUN between steps, the step
         // budgets, no exit fallback, no full stop on a step give-up.
@@ -1823,6 +1934,26 @@ object PsiphonConnect {
             } catch (_: Exception) { emptyList() }
         } else emptyList()
 
+        // v1.45 (Fix 1) — the winner direct dial, decided HERE
+        // (before the ScanGate scan and the pair verify, so both
+        // are skipped): a fresh usable winner for (network,
+        // provider) dials its (IP, SNI) DIRECTLY — no scan, no
+        // verify wait, no parallel candidate racing, single
+        // candidate, no ladder step-wait. The v1.44 winner only
+        // reordered/led and the winner-led tap was SLOWER
+        // (12.8 s vs 7.1 s, clear-data log: the library raced
+        // ~10 candidates, candidateNumber: 10); the fastest
+        // tap-start -> ConnectedServer observed is ~5.8 s with a
+        // single candidate (candidateNumber: 0). Honest floor
+        // ~6 s — never sub-3 s. On failure the entry slot is
+        // cleared and the retry falls back to the normal
+        // scan+ladder path (clearWinnerIfLed).
+        val directDial: WinnerDirectDialPure.DirectDial? =
+            if (runMethod == PsiphonMethodsPure.METHOD_CDN && !mahsaMode) directDialFor(ctx, provider, cdnCandidates) else null
+        lastAttemptDirectDial = directDial != null
+        lastConnectedHostHeader = ""
+        if (directDial != null) log(WinnerDirectDialPure.directDialLogLine(directDial.winner))
+
         // v1.39 (I/ScanGatePure) — CONDITIONAL auto-scan, per
         // section: a FILLED section NEVER auto-scans (no scan on
         // launch, in the background, or on a connect tap); an
@@ -1833,7 +1964,10 @@ object PsiphonConnect {
         // connect still proceeds via the last-resort dial with a
         // clear Persian message. The ladder tiers (tierMode) skip
         // this — the ladder manages its own tiers.
-        if (runMethod == PsiphonMethodsPure.METHOD_CDN && !tierMode) {
+        // v1.45 (Fix 1/2B): a direct dial and a MahsaNG-mode dial
+        // never auto-scan — the direct dial needs no scan at all,
+        // and the MahsaNG-mode dial needs no pairs.
+        if (runMethod == PsiphonMethodsPure.METHOD_CDN && !tierMode && directDial == null && !mahsaMode) {
             val entryJsons = try {
                 cdnCandidates.mapNotNull { line -> PsiphonConfigPure.decodeServerEntry(line) }
             } catch (_: Exception) { emptyList() }
@@ -1895,6 +2029,15 @@ object PsiphonConnect {
         // next tap re-verifies instead of reusing the dead set.
         var usedCachedPairs = false
         val preResolveThread: Thread? = if (runMethod == PsiphonMethodsPure.METHOD_DIRECT) {
+            null
+        } else if (runMethod == PsiphonMethodsPure.METHOD_CDN && (directDial != null || mahsaMode)) {
+            // v1.45 (Fix 1/2B): NO pair-verify thread at all — the
+            // direct dial feeds its single winner pair straight
+            // into the map; the MahsaNG-mode dial feeds none
+            // (live DNS). The dial starts at once.
+            if (directDial != null) pairResult[0] = listOf(directDial.pair)
+            else pairResult[0] = emptyList()
+            if (mahsaMode) log(MahsaNgModePure.dialLogLine())
             null
         } else if (runMethod == PsiphonMethodsPure.METHOD_CDN) {
             val storedPairs = try {
@@ -2093,7 +2236,9 @@ object PsiphonConnect {
         // background (the background verify thread is already
         // running — this schedules the fuller re-scan for the next
         // tap). No join is paid for this check.
-        if (runMethod == PsiphonMethodsPure.METHOD_CDN && !SimpleConnect.cancelled && !tierMode) {
+        // v1.45 (Fix 1/2B): skipped on a direct dial and on a
+        // MahsaNG-mode dial — neither needs the coverage check.
+        if (runMethod == PsiphonMethodsPure.METHOD_CDN && !SimpleConnect.cancelled && !tierMode && directDial == null && !mahsaMode) {
             try {
                 val merged = PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx))
                 // v1.25 (item 4): coverage is judged on the
@@ -2225,6 +2370,11 @@ object PsiphonConnect {
         // winner that never led this one.
         lastAttemptWinnerLed = false
         var dialCandidates: List<String> = cdnCandidates
+        // v1.45 (Fix 1): the direct dial hands the library exactly
+        // ONE candidate — the winner's entry. The demotion filter
+        // below still runs on it (a demotion that landed after
+        // the decision holds the entry back, safely).
+        if (directDial != null) dialCandidates = listOf(directDial.entryHex)
         // v1.39 (G/B9) — the 0-byte demotion bites IMMEDIATELY, in
         // THIS tap: demoted IPs are removed from the candidate list
         // handed to the dial (DemotionBitePure), not just from the
@@ -2371,19 +2521,29 @@ object PsiphonConnect {
                 // (log M8F4: ZERO "last-resort" lines). A pinned
                 // 0-pair dial has no next tier to move to, so it
                 // takes the last-resort dial like a non-tier dial.
-                if (PinnedLastResortPure.zeroPairAction(tierMode, lastResort, pinned) == PinnedLastResortPure.ZeroPairAction.FAIL_FAST) {
+                // v1.45 (Fix 2B): the MahsaNG-mode dial has ZERO
+                // verified pairs BY DESIGN — no SNI pin, no
+                // preresolved map, live DNS. It is NOT a
+                // last-resort dial: it takes the attempt budget
+                // (not the 10 s last-resort clamp) and never fails
+                // fast here — the library dials the entries' own
+                // fronting addresses.
+                if (mahsaMode) {
+                    log("Psiphon MahsaNG-mode Akamai dial: 0 verified pairs by design — the library resolves the meek host over live DNS (attempt budget, not the 10 s last-resort clamp)")
+                } else if (PinnedLastResortPure.zeroPairAction(tierMode, lastResort, pinned) == PinnedLastResortPure.ZeroPairAction.FAIL_FAST) {
                     val display = PsiphonMethodsPure.providerDisplayName(provider)
                     val userText = ZeroPairFailFastPure.pinnedMessageFa(display)
                     log("Psiphon: NO verified (IP, SNI) pairs for this dial — NOT dialling $display (the preresolved map is EMPTY; the library would resolve the meek host on poisoned DNS)")
                     lastFailureUserText = userText
                     try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
                     return false
+                } else {
+                    val display = PsiphonMethodsPure.providerDisplayName(provider)
+                    lastResortDial = true
+                    val userText = LastResortDialPure.lastResortMessageFa(display)
+                    log(LastResortDialPure.logLine(display))
+                    lastFailureUserText = userText
                 }
-                val display = PsiphonMethodsPure.providerDisplayName(provider)
-                lastResortDial = true
-                val userText = LastResortDialPure.lastResortMessageFa(display)
-                log(LastResortDialPure.logLine(display))
-                lastFailureUserText = userText
             } else {
                 log("Psiphon: ${rankedPairs.size} verified (IP, SNI) pairs feed the preresolved map for this dial")
             }
@@ -2400,15 +2560,20 @@ object PsiphonConnect {
 
         val configJson = PsiphonConfig.buildConfigJson(
             ctx, upstreamProxyUrl, runMethod,
-            // v1.23 — NO TargetServerEntry any more: the v1.22
-            // sequential single-entry loop is DELETED (peak 1
-            // concurrent tunnel; a stale redelivery ran the old
-            // run's entry). The parallel dial hands the whole
-            // filtered candidate list to the library in one
-            // startTunneling (the v1.21 shape, peak 12) — the
-            // provider filter stays real (only the picked
-            // provider's entries are passed).
-            targetServerEntry = "",
+            // v1.45 (Fix 1): the direct dial DOES pass a
+            // TargetServerEntry — the winner's entry hex. The
+            // v1.23 deletion above was about the SEQUENTIAL
+            // single-entry loop (peak 1, stale redelivery); the
+            // direct dial keeps the parallel shape (one
+            // startTunneling) with exactly ONE candidate in the
+            // list AND in the config, so the library can race
+            // nothing else (clear-data log: candidateNumber 10
+            // cost 12.8 s vs 7.1 s for candidateNumber 2). A
+            // normal dial still passes "".
+            targetServerEntry = directDial?.entryHex ?: "",
+            // v1.45 (Fix 2B): the MahsaNG-mode dial suppresses
+            // every SNI pin (noSniPin) — the stock-library shape.
+            noSniPin = mahsaMode,
             verifiedPairs = rankedPairs,
             dialEntries = dialCandidates,
             providerOverride = provider,
@@ -2579,6 +2744,15 @@ object PsiphonConnect {
             drained = next
             serviceLogDrainedUpTo = next
             for (line in lines) log(line)
+            // v1.45 (Fix 1): capture the meekHostHeader of the
+            // ConnectedServer line — it identifies the dialled
+            // entry (saved next to the winner in the connected
+            // branch). Only lines drained in THIS dial's wait
+            // loop count; the last header wins (it is the tunnel
+            // that carried).
+            for (line in lines) {
+                WinnerDirectDialPure.parseMeekHostHeader(line)?.let { lastConnectedHostHeader = it }
+            }
             // v1.43 (S6): the Bunny step ends at its first meek 404 /
             // single-server verdict (its one entry is server-side dead).
             if (ladder != null && lines.any { AutoLadderPure.bunnyFailFast(ladder.step.kind, it) }) {
@@ -2639,6 +2813,28 @@ object PsiphonConnect {
                                     providerId, System.currentTimeMillis())), provider)
                             log("Psiphon winner lock: winner saved — ${cdnPreIp.trim()} ($winnerSni, ${cdnPart.ifBlank { provider }}) leads the next dial on this network")
                         } catch (_: Exception) {}
+                        // v1.45 (Fix 1): save the dialled ENTRY next
+                        // to the winner — the meekHostHeader from
+                        // this dial's ConnectedServer line
+                        // identifies it (every header in both v1.44
+                        // logs maps to exactly one bundled entry).
+                        // No header / no match = no entry saved;
+                        // the next tap falls back to the v1.44 lead
+                        // path. Saved for EVERY connected dial, not
+                        // only direct dials — the next tap's direct
+                        // dial needs it.
+                        try {
+                            val entryHex = WinnerDirectDialPure.entryForHostHeader(dialCandidates, lastConnectedHostHeader)
+                            if (entryHex != null) PsiphonOptions.setWinnerEntry(ctx, entryHex, provider)
+                        } catch (_: Exception) {}
+                    }
+                    // v1.45 (Fix 1): the winner tap's tap-start ->
+                    // ConnectedServer time (honest floor ~6 s —
+                    // the fastest library establish observed is
+                    // ~5.8 s; never sub-3 s).
+                    if (lastAttemptDirectDial) {
+                        log(WinnerDirectDialPure.directDialConnectedLogLine(cdnPreIp.trim(), winnerSni,
+                            PsiphonRunGuardPure.elapsedSeconds(startedAt, System.currentTimeMillis())))
                     }
                 } else {
                     activeCdnProvider = null

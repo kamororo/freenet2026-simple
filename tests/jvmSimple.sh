@@ -1,5 +1,5 @@
 #!/bin/bash
-# فری‌نت ساده — v1.44 JVM suite (jvmSimple). v1.44: + V144Pure + TestV144Model. v1.43: + V143Pure + TestV143Model. v1.42: + V142Pure + TestV142Model. v1.41: + V141Pure + TestV141Model. v1.40: + V140Pure + TestV140Model. v1.39: + V139Pure + TestV139Model. v1.38: + V138Pure + TestV138Model. v1.37: + V137Pure + TestV137Model. v1.36: + V136Pure + TestV136Model. v1.35: + V135Pure + TestV135Model. v1.34: + V134Pure + TestV134Model + TestV134Home. v1.33: + V133Pure + TestV133Model. v1.32: + V132Pure + TestV132Model. v1.31: + V131Pure + TestV131Model. v1.30: + V130Pure + TestV130Model. v1.29: + V129Pure + TestV129Model. v1.28: + V128Pure + TestV128Model. v1.27: + CdnFastPathPure + TestV127Model; ONLY_COMPILE=1 / ONLY_RUN=1 split the two steps (120 s sandbox limit).
+# فری‌نت ساده — v1.45 JVM suite (jvmSimple). v1.45: + V145Pure + TestV145Model. v1.44: + V144Pure + TestV144Model. v1.43: + V143Pure + TestV143Model. v1.42: + V142Pure + TestV142Model. v1.41: + V141Pure + TestV141Model. v1.40: + V140Pure + TestV140Model. v1.39: + V139Pure + TestV139Model. v1.38: + V138Pure + TestV138Model. v1.37: + V137Pure + TestV137Model. v1.36: + V136Pure + TestV136Model. v1.35: + V135Pure + TestV135Model. v1.34: + V134Pure + TestV134Model + TestV134Home. v1.33: + V133Pure + TestV133Model. v1.32: + V132Pure + TestV132Model. v1.31: + V131Pure + TestV131Model. v1.30: + V130Pure + TestV130Model. v1.29: + V129Pure + TestV129Model. v1.28: + V128Pure + TestV128Model. v1.27: + CdnFastPathPure + TestV127Model; ONLY_COMPILE=1 / ONLY_RUN=1 split the two steps (120 s sandbox limit).
 # Compiles AetherRungPlan + AetherCli (+ AshaCarrier, its only
 # sibling) + FreeSpeedPure + FreeportPure +
 # SplitTunnelPure + SimpleHomeGeometry + SimpleHalo +
@@ -103,6 +103,7 @@ if [ "${ONLY_RUN:-0}" != "1" ]; then
   "$S/V142Pure.kt" \
   "$S/V143Pure.kt" \
   "$S/V144Pure.kt" \
+  "$S/V145Pure.kt" \
   "$T/TestMainSimple.kt" \
   "$T/TestV114Home.kt" \
   "$T/TestV114Model.kt" \
@@ -148,6 +149,7 @@ if [ "${ONLY_RUN:-0}" != "1" ]; then
   "$T/TestV142Model.kt" \
   "$T/TestV143Model.kt" \
   "$T/TestV144Model.kt" \
+  "$T/TestV145Model.kt" \
   -include-runtime -d "$JAR" 2>&1 | tee "$LOGDIR/jvmSimple-compile.log"
 COMPILE_EXIT=${PIPESTATUS[0]}
 echo "compile exit: $COMPILE_EXIT"

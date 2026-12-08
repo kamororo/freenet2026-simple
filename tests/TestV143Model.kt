@@ -169,12 +169,12 @@ object TestV143Model {
         check("(B4) global auto never reads the stored pin (see E); the pinned log line can only come from connectWithRetry",
             !simple.contains("probeEngine(ctx, engine, slice") && connect.substringAfter("fun connectAutoLadder(").substringBefore("fun connectOneMethod(").let { !it.contains("connectWithRetry(") })
         val retryVerify = connect.substringAfter("// v1.43 (B5, log SEQb 17:06:18)").substringBefore("} else if (PsiphonAutoScanner.preresolveFresh(ctx)")
-        check("(B5) the pinned retry JOINS the verify (attempt 1's, or a fresh one, <= 8 s) and dials its OUTPUT",
+        check("(B5) the pinned retry JOINS the verify (attempt 1's, or a fresh one, <= 8 s) and dials its OUTPUT — UPDATED for v1.45: the join is skipped ONLY for the MahsaNG-mode Akamai retry (forceFreshVerify = !mahsaRetry)",
             RetryVerifyPure.JOIN_VERIFY_MAX_MS == 8_000L && RetryVerifyPure.joinsVerify(true) && !RetryVerifyPure.joinsVerify(false) &&
                 RetryVerifyPure.pairsForDial(listOf("a"), listOf("b")) == listOf("a") && RetryVerifyPure.pairsForDial(null, listOf("b")) == listOf("b") &&
                 retryVerify.contains("prev.join(RetryVerifyPure.JOIN_VERIFY_MAX_MS)") && retryVerify.contains("pairResult[0] = bgVerifyResult") &&
                 retryVerify.contains("th.join(RetryVerifyPure.JOIN_VERIFY_MAX_MS)") &&
-                connect.contains("forceFreshVerify = true, tierMode = true, pinned = pinned)"))
+                connect.contains("forceFreshVerify = !mahsaRetry, tierMode = true, pinned = pinned, mahsaMode = mahsaRetry)"))
         check("(B6) location switch waits for PROVEN teardown; a pair is never forgotten for a failure < 3 s after our own teardown",
             OwnTeardownPure.PAIR_KEEP_WINDOW_MS == 3_000L && OwnTeardownPure.PROVEN_TEARDOWN_WAIT_MS == 5_000L &&
                 !OwnTeardownPure.mayForgetPair(10_040L, 10_000L) && OwnTeardownPure.mayForgetPair(20_000L, 10_000L) &&
@@ -346,10 +346,10 @@ object TestV143Model {
 
         // ---------- (I) version + signing ----------
         check("(I) manifest 1.44 / 45 and About fallback 1.44 — UPDATED for v1.44",
-            manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\"") &&
-                home.contains("?: \"1.44\"") && home.contains("} catch (_: Exception) { \"1.44\" }"))
-        check("(I) build.sh: VER=1.44, freenet-144 paths, Muse cert pin, v1 off, no debug by default, password via file: — UPDATED for v1.44",
-            buildSh.contains("VER=1.44") && buildSh.contains("/workspace/work/freenet-144/out") &&
+            manifest.contains("android:versionCode=\"46\"") && manifest.contains("android:versionName=\"1.45\"") &&
+                home.contains("?: \"1.45\"") && home.contains("} catch (_: Exception) { \"1.45\" }"))
+        check("(I) build.sh: VER=1.45, freenet-145 paths, Muse cert pin, v1 off, no debug by default, password via file: — UPDATED for v1.44",
+            buildSh.contains("VER=1.45") && buildSh.contains("/workspace/work/freenet-145/out") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("\${SKIP_DEBUG:-1}") &&
                 buildSh.contains("--ks-pass file:"))

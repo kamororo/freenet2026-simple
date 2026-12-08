@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"45\""))
-        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.44\""))
+        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"46\""))
+        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.45\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1692,7 +1692,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.40 / code 41 (UPDATED for v1.40)",
-            buildSh.contains("v1.44, code 45"))
+            buildSh.contains("v1.45, code 46"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2891,6 +2891,13 @@ object TestMainSimple {
         // thin join, 1-IP pin lift, HTTP seed; Feature 4 winner lock;
         // UI 5 labels + icons; 1.44/45, Muse key).
         TestV144Model.main(arrayOf())
+
+        // ---------- v1.45 suite ----------
+        // TestV145Model (Fix 1 winner direct dial — single
+        // candidate, no scan/verify, entry from meekHostHeader;
+        // Fix 2A Akamai filing gate; Fix 2B MahsaNG-mode Akamai
+        // retry; 1.45/46, Muse key).
+        TestV145Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

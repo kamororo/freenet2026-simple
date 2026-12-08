@@ -369,6 +369,41 @@ object PsiphonOptions {
         edit.apply()
     }
 
+    // ---------- v1.45 (Fix 1): the winner's ENTRY ----------
+    // The winner slot (above) holds only the (IP, SNI) pair — a
+    // direct dial needs the entry hex too, so the library can be
+    // handed exactly ONE candidate. Same per-(network, provider)
+    // slots (WinnerLockPure.slotKey), same LastGoodByNetPure codec,
+    // new prefs key "psiphon_last_entry_by_net_provider_v145".
+    // The entry is saved next to the winner (same guard) and
+    // cleared with it on failure; it is never a user value and
+    // never overwrites one. A stale entry (dropped by a refreshed
+    // server list) simply fails the in-candidates check and the
+    // dial falls back to the v1.44 lead path.
+    fun winnerEntry(ctx: Context, provider: String): String {
+        val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+        val providerId = PsiphonConfigPure.frontingProviderIdFor(provider) ?: provider.trim().lowercase()
+        return LastGoodByNetPure.forKey(
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_entry_by_net_provider_v145", "")),
+            WinnerLockPure.slotKey(key, providerId))
+    }
+    fun setWinnerEntry(ctx: Context, entryHex: String, provider: String) {
+        val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+        val providerId = PsiphonConfigPure.frontingProviderIdFor(provider) ?: provider.trim().lowercase()
+        val map = LastGoodByNetPure.put(
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_entry_by_net_provider_v145", "")),
+            WinnerLockPure.slotKey(key, providerId), entryHex)
+        prefs(ctx).edit().putString("psiphon_last_entry_by_net_provider_v145", LastGoodByNetPure.encode(map)).apply()
+    }
+    fun clearWinnerEntry(ctx: Context, provider: String) {
+        val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+        val providerId = PsiphonConfigPure.frontingProviderIdFor(provider) ?: provider.trim().lowercase()
+        val (map, _) = LastGoodByNetPure.remove(
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_entry_by_net_provider_v145", "")),
+            WinnerLockPure.slotKey(key, providerId))
+        prefs(ctx).edit().putString("psiphon_last_entry_by_net_provider_v145", LastGoodByNetPure.encode(map)).apply()
+    }
+
     // ---------- v1.35 (item A): live-DNS anycast IPs ----------
     /** The IPs the dial SNIs resolved to at connect time and that
      *  passed the TLS check ([DialDiversityPure.encodeLiveDnsIps],

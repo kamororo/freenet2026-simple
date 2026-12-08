@@ -503,6 +503,25 @@ object PsiphonConfigPure {
     fun meekFrontingHostOfEntryJson(json: String): String? =
         jsonStringField(json, "meekFrontingHost")?.takeIf { it.isNotBlank() }
 
+    /** v1.45 (Fix 1): the "meekFrontingHosts" array of a decoded
+     *  entry's JSON — the host headers the library sends on the
+     *  meek dial (ConnectedServer reports one as meekHostHeader).
+     *  The header identifies the dialled entry: every
+     *  ConnectedServer line in both v1.44 logs maps its
+     *  meekHostHeader to exactly one bundled entry via this
+     *  array (33 hosts, all distinct, zero duplicates). */
+    fun meekFrontingHostsOfEntryJson(json: String): List<String> {
+        val key = "\"meekFrontingHosts\""
+        val at = json.indexOf(key)
+        if (at < 0) return emptyList()
+        val open = json.indexOf('[', at + key.length)
+        if (open < 0) return emptyList()
+        val close = json.indexOf(']', open)
+        if (close < 0) return emptyList()
+        val inner = json.substring(open + 1, close)
+        return Regex("\"([^\"]+)\"").findAll(inner).map { it.groupValues[1] }.toList()
+    }
+
     /** True when the entry disables SNI on its meek dial
      *  (the Cloudflare entry: literal-IP addresses, no SNI
      *  to verify with — it never enters the pair map). */
@@ -1009,6 +1028,13 @@ object PsiphonConfigPure {
         return Regex("\"([0-9A-Fa-f]{16})\"\\s*:").findAll(body)
             .map { it.groupValues[1].uppercase() }.toSet()
     }
+
+    /** v1.45 (Fix 1): the "TargetServerEntry" value of a built
+     *  config JSON (the winner's entry hex on a direct dial),
+     *  or null when the config carries none. The :psiphon
+     *  service reads it back to dial ONLY that entry. */
+    fun targetServerEntryOf(json: String): String? =
+        jsonStringField(json, "TargetServerEntry")?.takeIf { it.isNotBlank() }
 
     /** v1.26 — the CDN-edge dial's entries: only entries whose
      *  frontingProviderID has edge IPs in the preresolved map.

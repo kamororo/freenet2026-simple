@@ -183,9 +183,9 @@ object TestV144Model {
         check("Issue 3: the ladder's Akamai step waits the thin bound (per-provider thin check before the wait)",
             connect.contains("AkamaiThinJoinPure.isThinStoredSet(akPairs)") &&
                 connect.contains("waitLadderVerify(verifies, kind.provider, AkamaiThinJoinPure.ladderWaitMs(thinAkamai, AutoLadderPure.PAIR_WAIT_MS))"))
-        check("Issue 3: an Akamai dial always files through preresolvedWithPin (never the stock map that files nothing for a248)",
+        check("Issue 3: an Akamai dial always files through preresolvedWithPin (never the stock map that files nothing for a248) — UPDATED for v1.45: the call passes the stored SNI (the filing gate)",
             config.contains("PsiphonMethodsPure.sanitizeCdnProvider(cdnProvider) == PsiphonMethodsPure.CDN_AKAMAI") &&
-                config.contains("AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)"))
+                config.contains("AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin, PsiphonOptions.akamaiSni(opts))"))
 
         // ---------- Feature 4: winner lock ----------
         check("Feature 4: the winner SNI is the DIAL host, not the transformed wire SNI",
@@ -343,10 +343,10 @@ object TestV144Model {
             home.contains("setImageResource(R.drawable.ic_reload)"))
 
         // ---------- version ----------
-        check("version: manifest 1.44 / 45, About fallback 1.44, build.sh VER=1.44 + freenet-144 + Muse cert",
-            manifest.contains("android:versionCode=\"45\"") && manifest.contains("android:versionName=\"1.44\"") &&
-                home.contains("?: \"1.44\"") && home.contains("} catch (_: Exception) { \"1.44\" }") &&
-                buildSh.contains("VER=1.44") && buildSh.contains("/workspace/work/freenet-144/out") &&
+        check("version: manifest 1.45 / 46, About fallback 1.45, build.sh VER=1.45 + freenet-145 + Muse cert (UPDATED for v1.45)",
+            manifest.contains("android:versionCode=\"46\"") && manifest.contains("android:versionName=\"1.45\"") &&
+                home.contains("?: \"1.45\"") && home.contains("} catch (_: Exception) { \"1.45\" }") &&
+                buildSh.contains("VER=1.45") && buildSh.contains("/workspace/work/freenet-145/out") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}"))
 
         println("== TestV144Model: $passed passed, $failed failed ==")
