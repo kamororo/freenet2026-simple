@@ -110,8 +110,9 @@ object TestV119Model {
             TunStopHandshakePure.formatMarker(1_700_000_000_000L, true, 143, true) ==
                 "1700000000000 proven fd=143 closed=true")
         check("teardown: the marker is written ONLY AFTER closeTunFd + stopForeground/stopSelf (v1.16 wrote it before)",
-            service.indexOf("closeTunFd(fdToClose)") < service.indexOf("formatMarker(") &&
-                service.indexOf("stopSelf()") < service.indexOf("formatMarker("))
+            /* UPDATED for v1.43 (B14): the marker is TeardownMarkerPure.format (formatMarker + the run's invocation) */
+            service.indexOf("closeTunFd(fdToClose)") < service.indexOf("TeardownMarkerPure.format(") &&
+                service.indexOf("stopSelf()") < service.indexOf("TeardownMarkerPure.format("))
         check("teardown: the fd is captured at teardown start and ONLY that fd is closed (BUG-05)",
             service.contains("teardownFd = tunFd") &&
                 service.contains("private fun closeTunFd(fdToClose: Int): Boolean"))

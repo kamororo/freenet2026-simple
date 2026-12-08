@@ -134,24 +134,35 @@ object AkamaiSniPure {
         return akamaiJsons.any { PsiphonConfigPure.sniMatchesDial(s, it) }
     }
 
-    /** The SNI the Akamai dial pins: the stored SNI when it has a
-     *  verified pair; else the SNI with the most verified IPs (ties:
-     *  the earlier one — the pairs arrive ranked by latency). Null =
-     *  no verified Akamai pair (no pin; the dial is the last resort). */
+    /** v1.43 (S7 / B12): the pin needs at least this many verified IPs
+     *  to be preferred — one IP is a single point of failure (log SEQb:
+     *  10 entries x 12 workers on one edge). */
+    const val MIN_PIN_IPS = 2
+
+    /** The SNI the Akamai dial pins. v1.43 (S7): counted in DISTINCT
+     *  verified IPs, and an SNI with >= [MIN_PIN_IPS] IPs is preferred:
+     *  the stored SNI wins when it has >= 2 IPs; else the SNI with the
+     *  most IPs (ties: the earlier one — the pairs arrive ranked by
+     *  latency) when that one has >= 2; else (every SNI has <= 1 IP) the
+     *  stored SNI when it has a pair, else the best. Null = no verified
+     *  Akamai pair (no pin; the dial is the last resort). */
     fun choosePin(stored: String, akamaiPairs: List<PsiphonConfigPure.VerifiedSniPair>): String? {
         if (akamaiPairs.isEmpty()) return null
         val st = stored.trim()
-        if (st.isNotEmpty()) akamaiPairs.firstOrNull { it.sni.trim().equals(st, ignoreCase = true) }?.let { return it.sni.trim() }
-        val counts = LinkedHashMap<String, Int>()
+        val ipsBySni = LinkedHashMap<String, MutableSet<String>>()
         val firstSpelling = LinkedHashMap<String, String>()
         for (p in akamaiPairs) {
             val k = p.sni.trim().lowercase()
-            counts[k] = (counts[k] ?: 0) + 1
+            ipsBySni.getOrPut(k) { LinkedHashSet() } += p.ip.trim()
             if (k !in firstSpelling) firstSpelling[k] = p.sni.trim()
         }
+        val storedKey = st.lowercase().takeIf { st.isNotEmpty() && it in ipsBySni }
+        if (storedKey != null && (ipsBySni[storedKey]?.size ?: 0) >= MIN_PIN_IPS) return firstSpelling[storedKey]
         var bestKey: String? = null
         var bestCount = -1
-        for ((k, c) in counts) if (c > bestCount) { bestKey = k; bestCount = c }
+        for ((k, ips) in ipsBySni) if (ips.size > bestCount) { bestKey = k; bestCount = ips.size }
+        if (bestKey != null && bestCount >= MIN_PIN_IPS) return firstSpelling[bestKey]
+        if (storedKey != null) return firstSpelling[storedKey]
         return bestKey?.let { firstSpelling[it] }
     }
 
@@ -215,7 +226,8 @@ object AkamaiSniPure {
             "Psiphon Akamai SNI: no verified Akamai (IP, SNI) pair — no SNI pin (tested: ${verifiedSnis.joinToString(", ").ifBlank { "—" }})"
         else
             "Psiphon Akamai SNI: pinned ${plan.pin} on ${plan.pinIps} verified IP(s) — every Akamai HTTPS dial sends this SNI " +
-                "(TransformHostNameProbability=1.0; v1.41 sent a random SNI on ~half the dials); only pairs verified with it feed the map"
+                "(TransformHostNameProbability=1.0; v1.41 sent a random SNI on ~half the dials); only pairs verified with it feed the map" +
+                (if (plan.pinIps == 1) " — WARNING: a single verified IP (one point of failure; no SNI with >= $MIN_PIN_IPS IPs verified; short budget in the auto ladder, smaller worker pool)" else "")
 }
 
 /** The fronted-meek protocols a PINNED provider dials (v1.42). */

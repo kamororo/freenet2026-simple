@@ -518,6 +518,7 @@ object PsiphonAutoScanner {
         bypassScanGuard: Boolean = false,
     ): Map<String, List<String>> {
         val appCtx = ctx.applicationContext
+        try { refreshDohNetKey(appCtx) } catch (_: Exception) {}
         // v1.19 (audit BUG-21): the pre-resolve is serialised on
         // the same `scanning` guard as scanAndFillSync/scanCdnProvider
         // — a connect's pre-resolve used to clobber a scan's fresh
@@ -698,6 +699,7 @@ object PsiphonAutoScanner {
     ): List<PsiphonConfigPure.VerifiedSniPair> {
         val appCtx = ctx.applicationContext
         if (entries.isEmpty() || SimpleConnect.cancelled) return emptyList()
+        try { refreshDohNetKey(appCtx) } catch (_: Exception) {}
         return try {
             val (snisByProvider, tokensByProvider) = dialSnis(entries, appCtx)
             if (snisByProvider.isEmpty()) return emptyList()
@@ -749,7 +751,7 @@ object PsiphonAutoScanner {
             try { recordPairLatencies(appCtx, verified) } catch (_: Exception) {}
             val pairs = PsiphonAutoScannerPure.pairsFromVerified(verified)
             try {
-                PsiphonOptions.setLiveDnsIps(appCtx, DialDiversityPure.encodeLiveDnsIps(verified.map { it.ip }))
+                PsiphonOptions.setLiveDnsIps(appCtx, DialDiversityPure.encodeLiveDnsIps(BogonPure.dropBogons(verified.map { it.ip })))
             } catch (_: Exception) {}
             try {
                 synchronized(storeLock) {
@@ -857,9 +859,17 @@ object PsiphonAutoScanner {
         // the IPs that were fast before are verified first.
         budgetMs: Long = DIAL_VERIFY_BUDGET_MS,
         earlyStop: Boolean = true,
+        // v1.43 (S2): the auto ladder runs one verify PER PROVIDER in
+        // parallel — those runs are contended, so a pair that timed
+        // out there is NOT evicted (eviction only for completed,
+        // non-contended verifies), and the live-DNS IPs are MERGED
+        // (each run sees only its own provider's SNIs).
+        evictStale: Boolean = true,
+        mergeLiveDns: Boolean = false,
     ): List<PsiphonConfigPure.VerifiedSniPair> {
         val appCtx = ctx.applicationContext
         if (entries.isEmpty()) return emptyList()
+        try { refreshDohNetKey(appCtx) } catch (_: Exception) {}
         // v1.24 (Bug 2, NQ67) — the scanning early return is
         // REMOVED: the pair verify ALWAYS runs now (15 s
         // budget, stored IPs only). The old skip ("a scan is
@@ -990,7 +1000,11 @@ object PsiphonAutoScanner {
         // keeps the last known-good anycast set).
         if (dnsExtras.isNotEmpty()) {
             try {
-                PsiphonOptions.setLiveDnsIps(appCtx, DialDiversityPure.encodeLiveDnsIps(dnsExtras.map { it.ip }))
+                // v1.43 (B16): never a bogon live-DNS IP; (S2) merged
+                // when the per-provider verifies run in parallel.
+                val fresh = BogonPure.dropBogons(dnsExtras.map { it.ip })
+                val all = if (mergeLiveDns) (DialDiversityPure.parseLiveDnsIps(PsiphonOptions.liveDnsIps(appCtx)) + fresh) else fresh
+                if (all.isNotEmpty()) PsiphonOptions.setLiveDnsIps(appCtx, DialDiversityPure.encodeLiveDnsIps(all))
             } catch (_: Exception) {}
         }
         if (dnsExtras.isNotEmpty()) {
@@ -1108,7 +1122,7 @@ object PsiphonAutoScanner {
             synchronized(storeLock) {
                 val stored = PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(appCtx))
                 val mergedAll = PsiphonConfigPure.mergeVerifiedSniPairs(stored, scannedPairs)
-                val merged = StalePairEvictionPure.evict(mergedAll, outcomes, snisByProvider)
+                val merged = if (evictStale) StalePairEvictionPure.evict(mergedAll, outcomes, snisByProvider) else mergedAll
                 if (merged.size < mergedAll.size) {
                     try { log(StalePairEvictionPure.logLine(mergedAll.filter { it !in merged })) } catch (_: Exception) {}
                 }
@@ -1213,24 +1227,35 @@ object PsiphonAutoScanner {
             try { log?.invoke("Psiphon DNS: $h -> skipped (negative-cached, dead <10 min ago)") } catch (_: Exception) {}
             return emptyList()
         }
-        val doh = try { resolveOneHostDoh(host, log) } catch (_: Exception) { emptyList() }
-        if (doh.isNotEmpty()) return doh.filter { !it.contains(':') }
-        val direct = try {
+        // v1.43 (B16): a private / bogon answer is a poisoned answer
+        // (log SEQb: a248.e.akamai.net -> 10.10.34.36, the sinkhole) —
+        // dropped here, logged, never a TLS candidate or live-DNS IP.
+        fun clean(ips: List<String>): List<String> {
+            val v4 = ips.filter { !it.contains(':') }
+            val bad = v4.filter { BogonPure.isBogon(it) }
+            if (bad.isNotEmpty()) {
+                try { log?.invoke(BogonPure.poisonedLogLine(host, bad)) } catch (_: Exception) {}
+            }
+            return v4.filter { !BogonPure.isBogon(it) }
+        }
+        val doh = clean(try { resolveOneHostDoh(host, log) } catch (_: Exception) { emptyList() })
+        if (doh.isNotEmpty()) return doh
+        val direct = clean(try {
             PsiphonAutoScannerPure.resolveHostViaDns(host)
         } catch (_: Exception) {
             emptyList()
-        }
+        })
         if (direct.isNotEmpty()) {
-            val ips = direct.filter { !it.contains(':') }
+            val ips = direct
             try { log?.invoke(DohTracePure.fallbackLogLine(host, "direct DNS", ips)) } catch (_: Exception) {}
             return ips
         }
-        val system = try {
+        val system = clean(try {
             InetAddress.getAllByName(host).map { it.hostAddress ?: "" }
                 .filter { PsiphonOptionsPure.isValidIpOrCidr(it) && !it.contains(':') }.distinct()
         } catch (_: Exception) {
             emptyList()
-        }
+        })
         try { log?.invoke(DohTracePure.fallbackLogLine(host, "system resolver", system)) } catch (_: Exception) {}
         // v1.38 (item C): the full chain answered nothing — remember it
         // briefly so the next tap does not pay the chain again.
@@ -1291,6 +1316,17 @@ object PsiphonAutoScanner {
      *  verify resolves several SNIs in a row). */
     @Volatile private var dohBlockedUntilMs: Long = 0L
 
+    /** v1.43 (S3): the DoH cooldown is PER NETWORK KEY and 30 min long
+     *  (log SEQb: both DoH endpoints fail on this network every time —
+     *  ~5 s per verify). [dohNetKey] is refreshed by the verify / top-up
+     *  / pre-resolve entry points (they hold a Context). In-memory. */
+    @Volatile private var dohNetKey: String = "unknown"
+    @Volatile private var dohCooldownByNet: Map<String, Long> = emptyMap()
+
+    fun refreshDohNetKey(ctx: Context) {
+        dohNetKey = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+    }
+
     /** v1.36 (item A) — resolve one host over DNS-over-HTTPS
      *  (cloudflare-dns.com, then dns.google — JSON API, see
      *  [DohPure]). Short timeouts (~3 s per endpoint). Never
@@ -1308,7 +1344,8 @@ object PsiphonAutoScanner {
      *  the next log must show whether DoH answered, failed, or
      *  was skipped — never silent again. */
     fun resolveOneHostDoh(host: String, log: ((String) -> Unit)? = null): List<String> {
-        if (System.currentTimeMillis() < dohBlockedUntilMs) {
+        if (System.currentTimeMillis() < dohBlockedUntilMs ||
+            DohCooldownPure.isBlocked(dohCooldownByNet, dohNetKey, System.currentTimeMillis())) {
             try { log?.invoke(DohTracePure.cooldownLogLine(host)) } catch (_: Exception) {}
             return emptyList()
         }
@@ -1321,6 +1358,12 @@ object PsiphonAutoScanner {
         val answers = trace.answers
         if (answers.isEmpty()) {
             dohBlockedUntilMs = System.currentTimeMillis() + DohPure.DOH_BLOCKED_COOLDOWN_MS
+            // v1.43 (S3): both endpoints failed — this network skips
+            // DoH for 30 min (direct DNS + the bogon filter instead).
+            if (trace.attempts.size >= 2) {
+                dohCooldownByNet = DohCooldownPure.record(dohCooldownByNet, dohNetKey, System.currentTimeMillis())
+                try { log?.invoke(DohCooldownPure.logLine(dohNetKey)) } catch (_: Exception) {}
+            }
         }
         return answers
     }

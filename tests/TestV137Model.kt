@@ -136,13 +136,12 @@ object TestV137Model {
             EdgeEmptyStorePure.edgePairs(mKxhPairs, emptyList()).size == 51 &&
                 EdgeEmptyStorePure.emptyStoreLogLine(51) ==
                     "Psiphon edge pick: the edge-IP store is empty — using all 51 verified pairs directly (no store gate)")
-        check("(B) WIRING: the edge pick + the ladder's edge coverage both use the empty-store rule",
+        check("(B) WIRING: the edge pick uses the empty-store rule (UPDATED for v1.43: the ladder's edge step IS the edge pick — B19)",
             psiphon.contains("EdgeEmptyStorePure.edgePairs(verifiedPairsAll, edgeIps)") &&
-                psiphon.contains("EdgeEmptyStorePure.edgePairs(pairsNow, edgeIps)") &&
                 psiphon.contains("EdgeEmptyStorePure.emptyStoreLogLine(verifiedPairsAll.size)") &&
                 psiphon.contains("if (EdgeEmptyStorePure.storeGateApplies(edgeIps))") &&
                 !psiphon.contains("PsiphonConfigPure.edgeScopedPairs(verifiedPairsAll, edgeIps)") &&
-                !psiphon.contains("PsiphonConfigPure.edgeScopedPairs(pairsNow, edgeIps)"))
+                AutoLadderPure.StepKind.EDGE.provider == PsiphonMethodsPure.CDN_EDGE)
 
         // ---------- (C) the bounded last-resort dial ----------
         check("(C) one attempt only, 10 s budget (the v1.36-kept unverified-tier budget)",
@@ -179,23 +178,20 @@ object TestV137Model {
                 LastResortDialPure.logLine("Akamai") ==
                     "Psiphon: NO verified (IP, SNI) pairs for this dial — LAST-RESORT dial of Akamai on library DNS (one attempt, 10 s budget; the preresolved map is EMPTY)" &&
                 LastResortDialPure.logLine("Fastly").contains("LAST-RESORT dial of Fastly"))
-        check("(C) WIRING: the pinned 0-pair branch dials the last resort (tier backstop still fails fast), and the wait is clamped to the bound (UPDATED for v1.38: the branch is PinnedLastResortPure.zeroPairAction — v1.37's `tierMode && !lastResort` fired for EVERY pinned 0-pair dial because the pinned path wires tierMode=true, so the last-resort dial never ran)",
+        check("(C) WIRING: the pinned 0-pair branch dials the last resort (tier backstop still fails fast), and the wait is clamped to the bound (UPDATED for v1.38 + v1.43: a ladder step dials its own short step budget)",
             psiphon.contains("lastResort: Boolean = false,") &&
                 psiphon.contains("pinned: Boolean = false,") &&
                 psiphon.contains("PinnedLastResortPure.zeroPairAction(tierMode, lastResort, pinned) == PinnedLastResortPure.ZeroPairAction.FAIL_FAST") &&
                 psiphon.contains("LastResortDialPure.logLine(display)") &&
                 psiphon.contains("LastResortDialPure.lastResortMessageFa(display)") &&
                 psiphon.contains("lastResortDial = true") &&
-                psiphon.contains("val dialBudgetMs = LastResortDialPure.dialBudgetMs(budgetMs, lastResortDial)") &&
+                psiphon.contains("} else LastResortDialPure.dialBudgetMs(budgetMs, lastResortDial)") &&
                 psiphon.contains("log(PsiphonMethodsPure.timeoutLine(dialBudgetMs / 1000, lastProgress(ctx)))") &&
                 psiphon.contains("NOT dialling \$display") &&
                 psiphon.indexOf("NOT dialling \$display") < psiphon.indexOf("PsiphonConfig.buildConfigJson("))
-        check("(C) WIRING: the ladder dials its first plan step ONCE as the last resort when no tier is dialable, then fails with the same clear message",
-            psiphon.contains("LastResortDialPure.ladderLastResortStep(plan, dialable)") &&
-                psiphon.contains("skipPairVerify = true, tierMode = true, lastResort = true)") &&
-                psiphon.contains("ZeroPairFailFastPure.autoMessageFa()") &&
-                psiphon.contains("no tier has a verified (IP, SNI) pair and the last-resort dial did not connect") &&
-                psiphon.contains("ZeroPairFailFastPure.dialableSteps(plan, coveredByTier)"))
+        check("(C) UPDATED for v1.43: every 0-pair ladder step dials its own bounded last resort; a full failure names the location and the steps tried",
+            psiphon.contains("lastResort = zeroPairs && kind.method == cdn,") &&
+                psiphon.contains("AutoLadderPure.failureUserTextFa(r, results.filter { it.outcome != \"skip\" })"))
 
         // ---------- (D) DoH observability + wiring ----------
         check("(D) the traced resolve tries cloudflare first, then google, and records every attempt",
@@ -342,10 +338,10 @@ object TestV137Model {
                 PairDemotionPure.DEMOTE_WINDOW_MS == 10L * 60 * 1000)
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
         check("(v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.36, no new key) (UPDATED for v1.40)",
-            buildSh.contains("v1.42, code 43") && buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out") &&
+            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
 

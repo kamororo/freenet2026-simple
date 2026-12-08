@@ -93,7 +93,7 @@ class Tun2proxyHostService : Service() {
         private const val GRACE_JOIN_MS = 6_000L
     }
 
-    private var worker: Thread? = null
+    @Volatile private var worker: Thread? = null
     private var tunPfd: ParcelFileDescriptor? = null
     @Volatile private var running = false
 
@@ -181,8 +181,20 @@ class Tun2proxyHostService : Service() {
                 // traffic-verify gate, not this ack, proves the
                 // bridge actually routes).
                 try { replyTo?.send(Message.obtain(null, MSG_STARTED)) } catch (_: Exception) {}
+                val t0 = System.currentTimeMillis()
                 val rc = com.therealaleph.mhrv.Native.runTun2proxy(cliArgs, mtu)
                 Log.i(TAG, "tun2proxy exited rc=$rc")
+                // v1.43 (S12): SAFE FALLBACK — a run with --udpgw-server
+                // that returns within 3 s without our stop failed to start
+                // (bad option / udpgw setup): re-run ONCE with the same fd
+                // and no udpgw (TCP-only, the v1.42 bridge).
+                if (worker === Thread.currentThread() &&
+                    UdpGwArgsPure.retryWithoutUdpgw(cliArgs, System.currentTimeMillis() - t0, stopRequested = false)) {
+                    val plain = UdpGwArgsPure.stripUdpgw(cliArgs)
+                    Log.w(TAG, "tun2proxy with udpgw exited after ${System.currentTimeMillis() - t0}ms (rc=$rc) — re-running WITHOUT udpgw")
+                    val rc2 = com.therealaleph.mhrv.Native.runTun2proxy(plain, mtu)
+                    Log.i(TAG, "tun2proxy (no udpgw) exited rc=$rc2")
+                }
             } catch (t: Throwable) {
                 Log.e(TAG, "tun2proxy threw: ${t.message}")
             } finally {

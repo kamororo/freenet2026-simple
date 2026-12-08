@@ -29,6 +29,14 @@ object UpdateCheckPure {
     fun releasesPageUrl(repo: String = UPDATE_REPO): String =
         "https://github.com/$repo/releases/latest"
 
+    /** v1.43 (B18): the no-API fallback URLs (UpdateFallbackPure). */
+    fun releaseTagPageUrl(repo: String, tag: String): String =
+        "https://github.com/$repo/releases/tag/$tag"
+    fun expandedAssetsUrl(repo: String, tag: String): String =
+        "https://github.com/$repo/releases/expanded_assets/$tag"
+    fun releaseDownloadUrl(repo: String, tag: String, name: String): String =
+        "https://github.com/$repo/releases/download/$tag/$name"
+
     const val GITHUB_API_ACCEPT = "application/vnd.github+json"
     const val USER_AGENT = "FreeNet2026-simple-updater"
     const val CHECK_TIMEOUT_MS = 15_000

@@ -175,14 +175,15 @@ object TestV136Model {
             PairDemotionPure.filterPairs(k7Pairs, twoSniFails, 1_000L + 600_000L) == k7Pairs)
 
         // ---------- (W) Android wiring anchors ----------
-        check("(W) the scanner resolves over DoH first (cloudflare, then google, ~3 s each) and falls back ONLY when DoH answers nothing (UPDATED for v1.37: every attempt is traced + logged — log mKXh had ZERO DoH lines)",
+        check("(W) the scanner resolves over DoH first (cloudflare, then google, ~3 s each) and falls back ONLY when DoH answers nothing (UPDATED for v1.37: every attempt is traced + logged; UPDATED for v1.43: bogon answers dropped, per-network 30-min cooldown)",
             scanner.contains("fun resolveOneHostDoh(host: String, log: ((String) -> Unit)? = null): List<String>") &&
                 scanner.contains("DohTracePure.resolveHostTraced(host) { url -> dohGet(url) }") &&
                 scanner.contains("DohTracePure.attemptLogLine(host, attempt)") &&
                 scanner.contains("private fun dohGet(url: String): String?") &&
-                scanner.contains("val doh = try { resolveOneHostDoh(host, log) } catch (_: Exception) { emptyList() }") &&
-                scanner.contains("if (doh.isNotEmpty()) return doh.filter { !it.contains(':') }") &&
-                scanner.contains("dohBlockedUntilMs") && scanner.contains("DohPure.DOH_BLOCKED_COOLDOWN_MS"))
+                scanner.contains("val doh = clean(try { resolveOneHostDoh(host, log) } catch (_: Exception) { emptyList() })") &&
+                scanner.contains("if (doh.isNotEmpty()) return doh") &&
+                scanner.contains("dohBlockedUntilMs") && scanner.contains("DohPure.DOH_BLOCKED_COOLDOWN_MS") &&
+                scanner.contains("DohCooldownPure.isBlocked(dohCooldownByNet, dohNetKey, System.currentTimeMillis())"))
         check("(W) the old direct-DNS + system-resolver path is still there, as the DoH fallback only",
             scanner.contains("PsiphonAutoScannerPure.resolveHostViaDns(host)") &&
                 scanner.contains("InetAddress.getAllByName(host)"))
@@ -198,15 +199,10 @@ object TestV136Model {
                 scanner.contains("conn.connectTimeout = DohPure.DOH_TIMEOUT_MS") &&
                 scanner.contains("conn.readTimeout = DohPure.DOH_TIMEOUT_MS") &&
                 scanner.contains("setRequestProperty(\"Accept\", \"application/dns-json\")"))
-        check("(W) the auto ladder skips 0-pair tiers (never dials them); when NO tier has a pair it dials the first plan step ONCE as a bounded last resort (UPDATED for v1.37: the absolute fail-fast is narrowed — a fresh install could never connect via CDN otherwise; the 10 s constant now bounds that one dial)",
-            psiphon.contains("ZeroPairFailFastPure.dialableSteps(plan, coveredByTier)") &&
-                psiphon.contains("if (dialable.isEmpty())") &&
-                psiphon.contains("ZeroPairFailFastPure.autoMessageFa()") &&
-                psiphon.contains("for ((i, step) in dialable.withIndex())") &&
-                psiphon.contains("val tierBudget = minOf(step.budgetMs, left)") &&
-                psiphon.contains("LastResortDialPure.ladderLastResortStep(plan, dialable)") &&
-                psiphon.contains("skipPairVerify = true, tierMode = true, lastResort = true)") &&
-                psiphon.contains("CdnFastPathPure.UNVERIFIED_TIER_BUDGET_MS"))
+        check("(W) UPDATED for v1.43 (B3): a 0-pair ladder step is DIALLED with the bounded last-resort dial (like a pinned pick) instead of skipped",
+            psiphon.contains("lastResort = zeroPairs && kind.method == cdn,") &&
+                psiphon.contains("pairNote = if (zeroPairs) \"0 verified pairs -> bounded last-resort dial\"") &&
+                PinnedLastResortPure.zeroPairAction(tierMode = true, ladderLastResort = true, pinned = false) == PinnedLastResortPure.ZeroPairAction.LAST_RESORT)
         check("(W) a tier dial the ladder did not designate as the last resort still fails fast on 0 pairs — before the config build, naming the provider, with the status set (UPDATED for v1.37: the PINNED path now takes the bounded last-resort dial instead; the tier backstop keeps the 0-pair message) (UPDATED for v1.38: the branch is PinnedLastResortPure.zeroPairAction — v1.37's `tierMode && !lastResort` fired for EVERY pinned 0-pair dial because the pinned path wires tierMode=true, so the last-resort dial never ran; a pinned dial now takes LAST_RESORT and only an undesignated ladder tier fails fast)",
             psiphon.contains("ZeroPairFailFastPure.pinnedMessageFa(display)") &&
                 psiphon.contains("NOT dialling \$display") &&
@@ -237,10 +233,10 @@ object TestV136Model {
                 PsiphonRotationPure.DIRECT_STEP_MS == 45_000L && PsiphonRotationPure.MIN_DIRECT_MS == 25_000L)
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
         check("(v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.35, no new key) (UPDATED for v1.40)",
-            buildSh.contains("v1.42, code 43") && buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out") &&
+            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
 

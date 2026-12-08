@@ -1041,8 +1041,13 @@ class SimpleHomeActivity : Activity() {
                     }
                     PsiphonSwitchPure.SwitchOutcome.FAILED_GAVE_UP -> {
                         val reason = try { PsiphonConnect.lastFailureUserText } catch (_: Exception) { "" }
+                        // v1.43 (B8): a tap during the switch cancelled it.
+                        if (SimpleConnect.cancelled) {
+                            Toast.makeText(ctx, L("تغییر لوکیشن لغو شد", "Location switch cancelled"), Toast.LENGTH_SHORT).show()
+                        } else {
                         Toast.makeText(ctx, L("تعویض لوکیشن ناموفق بود و اتصال قطع شد", "Location switch failed and the connection dropped") +
                             if (reason.isNotBlank()) "\n$reason" else "", Toast.LENGTH_LONG).show()
+                        }
                         setStatus(L("متصل نیست", "Not connected"))
                         refreshState()
                     }
@@ -2841,8 +2846,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.42"
-            } catch (_: Exception) { "1.42" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.43"
+            } catch (_: Exception) { "1.43" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(
@@ -3784,21 +3789,19 @@ class SimpleHomeActivity : Activity() {
         try {
             val live = try { SimpleConnect.liveEngine(this) } catch (_: Exception) { null }
             val connected = SimpleConnect.isConnected(this)
-            val branch = when {
-                disconnecting -> "ignored-disconnecting"
-                busy -> "cancel"
-                connected -> "disconnect"
-                else -> "connect"
-            }
+            // v1.43 (B15, log SEQb 17:10:17): the values are CAPTURED
+            // here — the log thread used to read `busy` after the
+            // cancel had already reset it ("busy=false … branch=cancel").
+            val busyNow = busy
+            val disconnectingNow = disconnecting
+            val switchingNow = SimpleConnect.switchingExit
+            val branch = PowerTapPure.branch(disconnectingNow, switchingNow, busyNow, connected)
+            val line = PowerTapPure.logLine(busyNow, disconnectingNow, switchingNow, connected, live?.faLabel() ?: "none", branch)
             // v1.19 (audit BUG-54): the tap log goes to a daemon
             // thread — AppLog.append rewrites the whole 500-line
             // prefs file and used to run on the UI thread.
             Thread({
-                try {
-                    AppLog.append(this, "simple",
-                        "power tap: busy=$busy disconnecting=$disconnecting connected=$connected live=${live?.faLabel() ?: "none"} branch=$branch",
-                        "power tap: busy=$busy disconnecting=$disconnecting connected=$connected live=${live?.faLabel() ?: "none"} branch=$branch")
-                } catch (_: Exception) {}
+                try { AppLog.append(this, "simple", line, line) } catch (_: Exception) {}
             }, "simple-tap-log").apply { isDaemon = true }.start()
         } catch (_: Exception) {}
         // v1.19 (audit BUG-51c): a tap WHILE disconnecting is
@@ -3806,6 +3809,20 @@ class SimpleHomeActivity : Activity() {
         // read busy=true and took the CANCEL branch 1.7 s after
         // the disconnect tap, issuing a second disconnect request.
         if (disconnecting) return
+        // v1.43 (B8, log SEQb 17:10:15–17:10:17): a tap DURING a
+        // location switch is ONE action — cancel the switch. It used to
+        // read busy=false and take the CONNECT branch (which killed the
+        // switch's WARP), and the next tap cancelled everything.
+        if (SimpleConnect.switchingExit && !busy) {
+            connectGen++
+            SimpleConnect.requestCancel()
+            setStatus(L("متصل نیست", "Not connected"))
+            refreshButton()
+            Thread({
+                try { SimpleConnect.disconnectNow(this) } catch (_: Exception) {}
+            }, "simple-cancel-switch").apply { isDaemon = true }.start()
+            return
+        }
         // v1.28 (item 9): a tap while the background teardown still
         // runs is a CONNECT — queued, started when the stop lands.
         if (teardownInBackground && !busy) {

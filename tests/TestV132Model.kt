@@ -194,8 +194,8 @@ object TestV132Model {
             simple.contains("WarpDial.forget(ctx, key, \"the remembered pair failed\")"))
         check("(H) remembered pair → dialled directly, no scan (fast path unchanged)",
             dial.contains("— dialled directly, no scan.") && dial.indexOf("val p = remembered(ctx, key)") < dial.indexOf("val win = scan(ctx, key,"))
-        check("(H) chain leg (Psiphon direct) uses the same per-network dial",
-            psiphon.contains("WarpDial.prepareForConnect(ctx, rec) { SimpleConnect.cancelled }") && psiphon.contains("\"chain leg connected\""))
+        check("(H) chain leg (Psiphon direct) uses the same per-network dial (UPDATED for v1.43: + the ladder's WARP deadline)",
+            psiphon.contains("WarpDial.prepareForConnect(ctx, rec) {\n                SimpleConnect.cancelled || System.currentTimeMillis() > ladderWarpDeadline") && psiphon.contains("\"chain leg connected\""))
         check("(H) build: SNI scan before the ladder, winner leads, build winner remembered",
             warpFree.contains("WarpDial.scanForBuild(ctx, ordered.map { it.ip }, isCancelled)") &&
                 warpFree.contains("\"WARP build winner\"") && warpFree.contains("if (!privateDelivery && !isCancelled()) {"))
@@ -236,10 +236,10 @@ object TestV132Model {
             !dial.contains("WarpIdentity.ensure(") && !dial.contains("register("))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
         check("(v) build.sh 1.40 header + paths, release-only signing (UPDATED for v1.40)",
-            buildSh.contains("v1.42, code 43") && buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out") &&
+            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
 

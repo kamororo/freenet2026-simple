@@ -236,7 +236,7 @@ object TestV116Model {
         // fd close, so "proven" lied while the TUN was open.
         check("teardown runs the :tun stop-and-wait on a worker thread and writes the tun-stopped marker",
             service.contains("Tun2proxyClient.stopAndWait(this)") &&
-                service.contains("TunStopHandshakePure.formatMarker(") &&
+                service.contains("TeardownMarkerPure.format(") /* UPDATED for v1.43 (B14): formatMarker + inv */ &&
                 service.contains("closeTunFd(fdToClose)") &&
                 service.contains("\"psiphon-teardown\""))
         // v1.17 (item 2): the poll reads the marker's CONTENT

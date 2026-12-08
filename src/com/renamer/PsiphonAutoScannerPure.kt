@@ -596,6 +596,9 @@ object PsiphonAutoScannerPure {
                     val ip = rawIp.trim()
                     if (ip.isEmpty() || ip.contains(':') || ip.contains('/')) continue
                     if (!PsiphonOptionsPure.isValidIpOrCidr(ip)) continue
+                    // v1.43 (B16): a private / bogon answer is poisoned
+                    // DNS (10.10.34.36 sinkhole) — never a TLS candidate.
+                    if (BogonPure.isBogon(ip)) continue
                     val key = "$ip|$sni"
                     if (key in alreadyHave || key in seen) continue
                     seen += key

@@ -233,14 +233,14 @@ object TestV135Model {
         // the top-up is bounded (5 s) and runs only when the
         // stored pairs are already fresh. The function itself
         // still lives in the scanner (manual scan / background).
-        check("(W) the pinned path NO LONGER resolves live DNS before the dial (UPDATED for v1.39, B8); the auto ladder's fresh-skip top-up stays (bounded 5 s, fresh pairs only)",
+        check("(W) the pinned path NO LONGER resolves live DNS before the dial (UPDATED for v1.39, B8); UPDATED for v1.43: the ladder's per-provider verifies resolve live DNS in the background (merged)",
             !psiphon.contains("PsiphonAutoScanner.topUpLiveDnsPairs(ctx, cdnCandidates, log)") &&
-                psiphon.contains("PsiphonAutoScanner.topUpLiveDnsPairs(ctx, allFronted, log)") &&
+                psiphon.contains("mergeLiveDns = true") &&
                 scanner.contains("fun topUpLiveDnsPairs("))
-        check("(W) the auto ladder filters just-failed providers at the start of the tap and records each failed tier",
-            psiphon.contains("ProviderDemotionPure.filterPlan(basePlan, demoted)") &&
-                psiphon.contains("recordProviderDemotion(ctx, CdnFastPathPure.providerForTier(step.tier))") &&
-                psiphon.contains("ProviderDemotionPure.demotedProviders(readProviderDemotions(ctx), System.currentTimeMillis())"))
+        check("(W) UPDATED for v1.43 (B2, approved): the auto ladder NEVER demotes or skips a just-failed provider",
+            !psiphon.contains("ProviderDemotionPure.filterPlan(basePlan, demoted)") &&
+                !psiphon.contains("recordProviderDemotion(ctx, CdnFastPathPure.providerForTier(step.tier))") &&
+                !AutoLadderPure.DEMOTES)
         val retryFn = psiphon.substringAfter("private fun connectWithRetry(").substringBefore("data class CdnRotationInfo")
         check("(W) the PINNED path never consults provider demotion (pin lock: the pick stays the pick)",
             !retryFn.contains("ProviderDemotionPure"))
@@ -253,8 +253,9 @@ object TestV135Model {
                 scanner.contains("CdnFastPathPure.enoughPerSni(found.map { it.sni }, wantedSnis, perSni = 1)") &&
                 scanner.contains("private const val PAIR_FAILURES_FILE = \"psiphon_pair_failures.txt\"") &&
                 scanner.contains("fun recordPairFailure(") && scanner.contains("PairDemotionPure.filterPairs("))
-        check("(W) the full verify records the live-DNS answers for the always-include set",
-            scanner.contains("PsiphonOptions.setLiveDnsIps(appCtx, DialDiversityPure.encodeLiveDnsIps(dnsExtras.map { it.ip }))"))
+        check("(W) the full verify records the live-DNS answers for the always-include set (UPDATED for v1.43: bogons dropped, merged for the parallel verifies)",
+            scanner.contains("val fresh = BogonPure.dropBogons(dnsExtras.map { it.ip })") &&
+                scanner.contains("PsiphonOptions.setLiveDnsIps(appCtx, DialDiversityPure.encodeLiveDnsIps(all))"))
         check("(W) the live-DNS IPs live in the existing renamer_simple prefs (new key, no new prefs file)",
             options.contains("fun liveDnsIps(ctx: Context): String") &&
                 options.contains("prefs(ctx).getString(\"psiphon_live_dns_ips_v135\", \"\")"))
@@ -275,10 +276,10 @@ object TestV135Model {
                 v134.contains("object AwgNativePure") && v134.contains("NATIVE_LIB: String = \"awg-go\""))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
         check("(v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.34, no new key) (UPDATED for v1.40)",
-            buildSh.contains("v1.42, code 43") && buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out") &&
+            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
 

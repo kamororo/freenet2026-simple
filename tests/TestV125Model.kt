@@ -128,11 +128,15 @@ object TestV125Model {
         val extras = PsiphonAutoScannerPure.dnsExtraCandidates(
             snisByProvider = mapOf("bunny" to setOf("a.b-cdn.net")),
             tokensByProvider = mapOf("bunny" to listOf("bunny-token", "bunny")),
-            resolvedBySni = mapOf("a.b-cdn.net" to listOf("1.2.3.4", "10.10.34.36", "2001:db8::1", "bad")),
+            resolvedBySni = mapOf("a.b-cdn.net" to listOf("1.2.3.4", "10.10.34.36", "5.6.7.8", "2001:db8::1", "bad")),
             alreadyHave = setOf("1.2.3.4|a.b-cdn.net"),
         )
-        check("(3) DNS extras: the poisoned answer is OFFERED as a candidate (never trusted raw) but dedup/IPv6/invalid are dropped",
-            extras.size == 1 && extras[0].ip == "10.10.34.36")
+        // UPDATED for v1.43 (B16, approved): a private / bogon answer
+        // (10.10.34.36, the sinkhole) is no longer even OFFERED — it is
+        // dropped as poisoned DNS. A public unverified answer is still
+        // only a candidate (it must pass the TLS check).
+        check("(3) DNS extras (UPDATED for v1.43 B16): the bogon sinkhole answer is DROPPED; a public answer is OFFERED (never trusted raw); dedup/IPv6/invalid dropped",
+            extras.size == 1 && extras[0].ip == "5.6.7.8")
         check("(3) DNS extras carry the exact SNI + cert tokens (the TLS check they must pass)",
             extras[0].provider == "bunny" && extras[0].sni == "a.b-cdn.net" &&
                 extras[0].certTokens == listOf("bunny-token", "bunny"))

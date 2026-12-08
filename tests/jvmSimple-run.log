@@ -223,11 +223,11 @@ PASS: retry line detector
 PASS: retry cap is 2
 PASS: 400 detector still true
 PASS: probeEngine has the keepSession param
-PASS: connectAuto adopts a live winner session
+PASS: connectAuto keeps the first verified session (UPDATED for v1.43: no race / no reconnect)
 PASS: race speed probe is 256 KiB
 PASS: race speed leg passes the 256 KiB probe
 PASS: WG rung records proven with a ping
-PASS: previous probe session stopped before the next probe
+PASS: the WARP session is stopped and proven gone before the ladder (UPDATED for v1.43)
 PASS: 64 KiB cap stays the default elsewhere
 PASS: WARP_VERIFIED starts the stats prover for M_WARP
 PASS: WARP prover seeds the speeds baseline in its restamp
@@ -298,7 +298,7 @@ PASS: judge records the cold speed for ranking only; the session baseline is sav
 PASS: no slow-kill path exists any more (v1.20: no TunResult.Slow, no stop on a slow judge verdict)
 PASS: no settle-for-slow reconnect exists any more (v1.20: the proven tunnel stays, nothing to settle for)
 PASS: instant cancel is checked at the top of every wrapper loop iteration
-PASS: race stays SEQUENTIAL (one TUN/service — two sessions cannot coexist)
+PASS: auto stays SEQUENTIAL (one TUN/service — two sessions cannot coexist) (UPDATED for v1.43: WARP, then the ladder's steps)
 PASS: SpeedGuard + scout arm once per session at WARP_VERIFIED
 PASS: SpeedGuard monitors, confirms with a 1 MB probe, refreshes under the same TUN, caps 4/hour
 PASS: refresh restarts the aether CLI on the same SOCKS port, falls back, then stops cleanly
@@ -367,7 +367,7 @@ PASS: options v1.14: a Psiphon config REQUIRES the chained upstream (standalone 
 PASS: options: full enumeration is 23 rows (v1.19: pairing-link, country-benchmark, server-affinity rows deleted)
 PASS: psiphon engine wired in SimpleConnect
 PASS: mode logged at every connect start + scanner check at connect start
-PASS: PsiphonConnect gates on the library + raises the WARP leg SOCKS-only (v1.14: the session call is multiline)
+PASS: PsiphonConnect gates on the library + raises the WARP leg SOCKS-only (v1.14: the session call is multiline; UPDATED for v1.43: the leg SOCKS var)
 PASS: home UI v1.14: method box + exit box + settings page, chain card gone
 PASS: QuickConnect knows M_PSIPHON; liveMethod reads the psiphon status
 PASS: psiphon service is IN the compiled tree (library wired 2026-12-05)
@@ -700,7 +700,7 @@ PASS: SimpleConnect defines connectHome + runFirstRunConnect + connectByHomePlan
 PASS: SimpleConnect defines the home prefs (home_method/home_exit, auto/normal defaults)
 PASS: resolveHomePlan table: warp+normal → plain WARP, warp+country → chain, psiphon → chain, auto → auto
 PASS: first-run flow runs the sync scan (scanAndFillSync, VPN-off-only)
-PASS: auto-pick is the WARP-first race (WARP probed before PSIPHON)
+PASS: auto-pick tries WARP first (UPDATED for v1.43: fallback chain, not a race)
 PASS: PsiphonOptions has psiphonMethod + cdnProvider (v14 prefs)
 PASS: PsiphonOptions has the per-provider edge lists + Bunny SNI
 PASS: per-provider scanner exists (scanCdnProvider, provider-scoped writes only)
@@ -745,7 +745,7 @@ PASS: Bunny SNI is editable text (validated like the other SNIs)
 PASS: clean-IP providers row is gone (deleted v1.16) and the derived function is gone (deleted v1.19)
 PASS: the Psiphon method picker offers اتصال خودکار FIRST
 PASS: psiphonSummary shows «اتصال خودکار» for auto
-PASS: connect() resolves a stored "auto" pick to the quick test, never to a concrete dial
+PASS: connect() resolves a stored "auto" pick to the auto ladder, never to a concrete dial (UPDATED for v1.43)
 PASS: connectAutoMethod tries direct then cdn with the method's own timeout, first verified winner wins
 PASS: the stored pick is never rewritten by the auto test (override rides the attempt only)
 PASS: the override threads: config build → service Intent → service dial
@@ -757,8 +757,8 @@ PASS: GeoFlag measures egress through the LIVE session port, WARP port as fallba
 PASS: connectHome: the first-run flow runs ONLY for auto; an explicit pick goes direct
 PASS: connectHome: the explicit-pick path ensures ONLY the WARP identity, then the plan
 PASS: connectHome: the first-run flag is set only on a successful explicit connect
-PASS: the race probes WARP first, chain last (the last probe's session is adopted live)
-PASS: the early exit is suppressed when an exit is picked (a plain-WARP win never skips the chain probe)
+PASS: global auto: WARP first, first verified win stops (UPDATED for v1.43, S1)
+PASS: global auto with an exit never tries plain WARP (UPDATED for v1.43, B9)
 == TestV115Model: 38 passed, 0 failed ==
 PASS: power-button accept radius is the outermost hard ring (halo arc + stroke ≈ 100dp)
 PASS: the 300dp square's corners (~212dp from centre) are far outside the accept radius
@@ -1361,7 +1361,7 @@ PASS: (2) encode/decode round-trips (the file store's format)
 PASS: (2) floor: each SNI keeps >= 2 IPs, restoring the least-failed first (oldest last failure wins the tie)
 PASS: (2) floor never empties a group smaller than the floor (a lone demoted IP stays)
 PASS: (2) no failures -> the groups pass through unchanged
-PASS: (3) DNS extras: the poisoned answer is OFFERED as a candidate (never trusted raw) but dedup/IPv6/invalid are dropped
+PASS: (3) DNS extras (UPDATED for v1.43 B16): the bogon sinkhole answer is DROPPED; a public answer is OFFERED (never trusted raw); dedup/IPv6/invalid dropped
 PASS: (3) DNS extras carry the exact SNI + cert tokens (the TLS check they must pass)
 PASS: (3) DNS extras: no tokens for a provider -> no candidates from it
 PASS: (4) the prep message is the user's EXACT wording (2026-12-06 ~19:18)
@@ -1465,7 +1465,7 @@ PASS: (4) last-good encode/parse round-trip; junk -> null
 PASS: (4) only a real preresolved IPv4 is recorded as a winner
 PASS: (4) early stop: every wanted SNI has N verified
 PASS: (4) known-fast candidates are verified first
-PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 11 ms
+PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 1 ms
 PASS: (4) wiring: the dial files rankedPairs; verify is 8 s + early stop; latencies recorded at every pair write; last-good cached from status part 7 (UPDATED for v1.40)
 PASS: (5) every cdn pick has its own isolated datastore (auto -> cdn_auto), all distinct
 PASS: (5) direct / conduit keep the shared datastore
@@ -1478,10 +1478,10 @@ PASS: (6) the final tier dials provider auto (all fronted), specific tiers dial 
 PASS: (6) plan keeps the order when everything is dialable
 PASS: (6) zero-candidate tier skipped, uncovered edge skipped, redundant all-fronted skipped
 PASS: (6) with no specific tier the all-fronted tier still runs
-PASS: (6) a tier with no verified pair is SKIPPED, never dialled (UPDATED for v1.37: the skip stays — the library-DNS fallback is back ONLY as the ladder's single last-resort dial when NO tier is dialable (first plan step, 10 s); the 10 s constant now bounds that one dial)
-PASS: (6) PsiphonConnect: stored auto (no override) enters the ladder; a tier never re-enters it
-PASS: (6) pairs verified ONCE for all tiers; a tier's failure starts no background re-scan; one refresh after the last tier
-PASS: (6) the current tier is logged AND shown on the home status line (UPDATED for v1.36: the count is the dialable tiers, not the pre-skip plan)
+PASS: (6) UPDATED for v1.43 (B3): a ladder step with no verified pair is NOT skipped — it takes the bounded last-resort dial (12 s Akamai / 10 s edge)
+PASS: (6) PsiphonConnect: stored auto (no override) enters the ladder; a step never re-enters it (UPDATED for v1.43)
+PASS: (6) UPDATED for v1.43 (S2): pairs verified once per provider, in parallel, at ladder start; a step never pays its own verify; one refresh after the last step
+PASS: (6) the current step is logged AND shown on the home status line (UPDATED for v1.43: «در حال امتحان … (n/۵)…»)
 PASS: (6) between tiers the previous service is stopped and gone (quiesce), the exit switch keeps the winning tier
 PASS: (7) versionCode 41 / versionName 1.40; About fallback 1.40; build.sh 1.40 + cert pin (UPDATED for v1.40)
 == TestV127Model: passed=53 failed=0 ==
@@ -1541,7 +1541,7 @@ PASS: (10) memory expires after 7 days
 PASS: (10) unknown tier ignored
 PASS: (10) reorder puts the winner first, keeps the rest
 PASS: (10) no winner = unchanged
-PASS: (10) ladder wiring: reorder + remember
+PASS: (10) UPDATED for v1.43 (approved: no reordering): the ladder never reorders and never remembers a winner
 PASS: (12) «وارپ» + exit dials direct
 PASS: (12) switch set for a live chain = live ∪ bundled-direct (NL allowed)
 PASS: (12) switch set for cdn = bundled fronted only
@@ -1629,7 +1629,7 @@ PASS: (1) chain leg: a build that already failed this tap is never repeated
 PASS: (1) connectHome gates the up-front build on PsiphonWarpGatePure
 PASS: (1) connectHome resets the per-tap WARP flag and the stale failure line
 PASS: (1) Psiphon-auto uses autoMethodOrder(hasWarpRecord)
-PASS: (1) raiseWarpLeg builds WARP only via legMayBuildWarp (no unconditional ensureWarpExists)
+PASS: (1) raiseWarpLeg builds WARP only via legMayBuildWarp (no unconditional ensureWarpExists) (UPDATED for v1.43: + the ladder leg cap)
 PASS: (1) CDN dial path itself has no WARP dependency (unchanged v1.21 gate)
 PASS: (2) build budget is 120 s (v1.29: ~309 s in xbWd)
 PASS: (2) expired at/after the budget, not before
@@ -1647,7 +1647,7 @@ PASS: (2) home UI shows lastFailureUserText on a failed connect (unchanged path)
 PASS: (3) auto continues without WARP unless cancelled
 PASS: (3) fallback Psiphon method is cdn (no WARP leg)
 PASS: (3) runFirstRunConnect no longer returns on a WARP failure (continues to scan + pick)
-PASS: (3) connectAuto falls back to connectAutoPsiphonWithoutWarp
+PASS: (3) UPDATED for v1.43: a failed WARP build never ends global auto — the ladder runs without WARP (step 1 skipped: no WARP record)
 PASS: (4) rekey: ≥6 distinct 400 gateways and zero 200 → yes
 PASS: (4) rekey: xbWd shape (400s but 200 on 162.159.199.2 / 198.2) → NO
 PASS: (4) rekey: fewer than 6 distinct gateways → no
@@ -1779,7 +1779,7 @@ PASS: (H) connect: remembered pair first, scan only without one, pickFastest onl
 PASS: (H) connect success remembers the pair for THIS network
 PASS: (H) a remembered pair that fails is dropped and the network re-scanned once
 PASS: (H) remembered pair → dialled directly, no scan (fast path unchanged)
-PASS: (H) chain leg (Psiphon direct) uses the same per-network dial
+PASS: (H) chain leg (Psiphon direct) uses the same per-network dial (UPDATED for v1.43: + the ladder's WARP deadline)
 PASS: (H) build: SNI scan before the ladder, winner leads, build winner remembered
 PASS: (H) a v6 lead never becomes the registration enroll address
 PASS: (H) the identity is shared: the dial store holds only gw/SNI/transport (no keys)
@@ -1837,7 +1837,7 @@ PASS: (W) the same-provider retry is skipped for a single-server provider
 PASS: (W) v1.34 pin lock: the pinned failure is loud (specific text kept, else the generic pinned text) and the pick is never rewritten (UPDATED for v1.34)
 PASS: (W) a cancel still short-circuits the pinned path (UPDATED for v1.34)
 PASS: (W) the «خودکار» CDN ladder is not wrapped (auto keeps its own tiers)
-PASS: (W) the service-log file is cleared before each start, drain offset from ServiceLogDrainPure
+PASS: (W) the service-log file is cleared before each start, drain offset from ServiceLogDrainPure (UPDATED for v1.43: + ladder args)
 PASS: (W) service: single-server fail-fast wired next to the network fail-fast, reset per run
 PASS: (W) service: the single-server failure reason is what failureKind reads
 PASS: (W) Psiphon pair stamp compared by network class
@@ -1867,7 +1867,7 @@ PASS: (N) an in-app disconnect that fully stopped removes every connection notif
 PASS: (N) the service-log drain imports lines written after the last drain once, then clears
 PASS: (R) the WARP dial pair store stays strict per fine key (no coarse fallback for pairs)
 PASS: (R) WARP connect still dials the remembered pair first and re-scans once
-PASS: (R) the chain leg keeps its v1.32 per-network dial
+PASS: (R) the chain leg keeps its v1.32 per-network dial (UPDATED for v1.43: bounded by the ladder's WARP deadline)
 PASS: (R) the v1.31 tap gate is unchanged
 PASS: (R) the fine key itself is unchanged
 PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
@@ -1963,12 +1963,12 @@ PASS: (D) the unverified-tier budget stays 10 s (shorter than a tier, unchanged)
 PASS: (D) the direct-over-WARP budgets are UNTOUCHED (first attempt 28 s, retry total 80 s, direct step 45 s, min direct 25 s)
 PASS: (W) the connect dial picks diversified pairs with the live-DNS + user set (not the plain top-6) (UPDATED for v1.40)
 PASS: (W) the switch dial files the same diversified map as the connect
-PASS: (W) the pinned path NO LONGER resolves live DNS before the dial (UPDATED for v1.39, B8); the auto ladder's fresh-skip top-up stays (bounded 5 s, fresh pairs only)
-PASS: (W) the auto ladder filters just-failed providers at the start of the tap and records each failed tier
+PASS: (W) the pinned path NO LONGER resolves live DNS before the dial (UPDATED for v1.39, B8); UPDATED for v1.43: the ladder's per-provider verifies resolve live DNS in the background (merged)
+PASS: (W) UPDATED for v1.43 (B2, approved): the auto ladder NEVER demotes or skips a just-failed provider
 PASS: (W) the PINNED path never consults provider demotion (pin lock: the pick stays the pick)
 PASS: (W) provider demotions reuse the existing LIVE_PREFS file (new key, no new prefs file)
 PASS: (W) the scanner has the live-DNS top-up (dial SNIs, DNS answers only, 1 pair/SNI early stop) + the pair store
-PASS: (W) the full verify records the live-DNS answers for the always-include set
+PASS: (W) the full verify records the live-DNS answers for the always-include set (UPDATED for v1.43: bogons dropped, merged for the parallel verifies)
 PASS: (W) the live-DNS IPs live in the existing renamer_simple prefs (new key, no new prefs file)
 PASS: (W) the service maps every CANDIDATE (ConnectingServer), not just the winner, to its (IP, meek host) pair
 PASS: (W) a failed candidate demotes its pair (meek 404 / 500 / closed) and a 0-byte tunnel demotes the winner's pair
@@ -2002,11 +2002,11 @@ PASS: (C) the K7wS case: ALL pairs of the dead IP drop (every SNI), the live pai
 PASS: (C) the per-SNI floor NEVER re-admits a pair whose IP is demoted — a SNI with only the dead IP gets NO pair
 PASS: (C) the floor still restores a MERELY pair-demoted pair (v1.35 behaviour kept when no IP is demoted)
 PASS: (C) expired failures filter nothing (the pairs recover by themselves)
-PASS: (W) the scanner resolves over DoH first (cloudflare, then google, ~3 s each) and falls back ONLY when DoH answers nothing (UPDATED for v1.37: every attempt is traced + logged — log mKXh had ZERO DoH lines)
+PASS: (W) the scanner resolves over DoH first (cloudflare, then google, ~3 s each) and falls back ONLY when DoH answers nothing (UPDATED for v1.37: every attempt is traced + logged; UPDATED for v1.43: bogon answers dropped, per-network 30-min cooldown)
 PASS: (W) the old direct-DNS + system-resolver path is still there, as the DoH fallback only
 PASS: (W) the DoH answers feed the SAME TLS-checked verify as every other candidate (never trusted as pairs) (UPDATED for v1.37: the resolve calls carry the log) (UPDATED for v1.38: the per-SNI resolveOneHost(sni, log) calls moved into resolveHostsParallel — the dial SNIs resolve in parallel and the log still rides along through resolveOneHost(h, log) inside it, DoH first) (UPDATED for v1.39, D: the verify is now testedVerify — TLS first, then the meek probe; bare TLS alone never admits)
 PASS: (W) the DoH GET is direct (Proxy.NO_PROXY), short timeouts, dns-json Accept, never throws
-PASS: (W) the auto ladder skips 0-pair tiers (never dials them); when NO tier has a pair it dials the first plan step ONCE as a bounded last resort (UPDATED for v1.37: the absolute fail-fast is narrowed — a fresh install could never connect via CDN otherwise; the 10 s constant now bounds that one dial)
+PASS: (W) UPDATED for v1.43 (B3): a 0-pair ladder step is DIALLED with the bounded last-resort dial (like a pinned pick) instead of skipped
 PASS: (W) a tier dial the ladder did not designate as the last resort still fails fast on 0 pairs — before the config build, naming the provider, with the status set (UPDATED for v1.37: the PINNED path now takes the bounded last-resort dial instead; the tier backstop keeps the 0-pair message) (UPDATED for v1.38: the branch is PinnedLastResortPure.zeroPairAction — v1.37's `tierMode && !lastResort` fired for EVERY pinned 0-pair dial because the pinned path wires tierMode=true, so the last-resort dial never ran; a pinned dial now takes LAST_RESORT and only an undesignated ladder tier fails fast)
 PASS: (W) the service demotes the IP itself on a connect-but-0-bytes tunnel (pair + IP records)
 PASS: (W) the scanner has the IP-failure store + the verify-set demotion filter, used by the verify and the top-up
@@ -2026,14 +2026,14 @@ PASS: (A) the 30 s sync-scan budget itself is unchanged (the first connect must 
 PASS: (B) the store gate applies ONLY when the store is non-empty
 PASS: (B) an empty store uses the verified pairs directly (no gate); a non-empty store still scopes them (v1.26 rule kept)
 PASS: (B) the mKXh edge case: 51 verified pairs, 0 stored edge IPs — all 51 feed the map now (was: NOT dialling edge)
-PASS: (B) WIRING: the edge pick + the ladder's edge coverage both use the empty-store rule
+PASS: (B) WIRING: the edge pick uses the empty-store rule (UPDATED for v1.43: the ladder's edge step IS the edge pick — B19)
 PASS: (C) one attempt only, 10 s budget (the v1.36-kept unverified-tier budget)
 PASS: (C) a 0-pair dial takes the last resort — pinned always, tier only when the ladder designated it
 PASS: (C) the ladder's last resort is the FIRST plan step, once, and only when NO tier is dialable
 PASS: (C) the dial budget clamps to 10 s for a last-resort dial only (12 s tier budgets + direct-over-WARP untouched)
 PASS: (C) the message is Persian, names the provider, and says it is a last resort with the 10 s bound
-PASS: (C) WIRING: the pinned 0-pair branch dials the last resort (tier backstop still fails fast), and the wait is clamped to the bound (UPDATED for v1.38: the branch is PinnedLastResortPure.zeroPairAction — v1.37's `tierMode && !lastResort` fired for EVERY pinned 0-pair dial because the pinned path wires tierMode=true, so the last-resort dial never ran)
-PASS: (C) WIRING: the ladder dials its first plan step ONCE as the last resort when no tier is dialable, then fails with the same clear message
+PASS: (C) WIRING: the pinned 0-pair branch dials the last resort (tier backstop still fails fast), and the wait is clamped to the bound (UPDATED for v1.38 + v1.43: a ladder step dials its own short step budget)
+PASS: (C) UPDATED for v1.43: every 0-pair ladder step dials its own bounded last resort; a full failure names the location and the steps tried
 PASS: (D) the traced resolve tries cloudflare first, then google, and records every attempt
 PASS: (D) a fetch failure is traced as fetchFailed (not as an empty answer), and both endpoints failing traces both
 PASS: (D) an invalid hostname fetches nothing (no attempts) — same rule as DohPure.resolveHost
@@ -2203,7 +2203,7 @@ PASS: (3) the evidence log line proves the user value was used — including the
 PASS: (3) user pairs lead the dial and dedup: a pair that is both user-entered and scanned appears once, in the user position
 PASS: (3) the user IPs are pinned into the map selection (always-include, like live-DNS)
 PASS: (3) wiring: the scanner builds user pairs from the user store, exempts them from the demotion filters, and merges the store with scanned pairs only
-PASS: (3) wiring: the connect re-derives the user pairs fresh at every dial, pins them into the map selection, and counts them for tier coverage
+PASS: (3) wiring: the connect re-derives the user pairs fresh at every dial, pins them into the map selection, and counts them for step coverage (UPDATED for v1.43: the ladder)
 PASS: (4) the exact-hostname regex generates ONLY the user SNI (an unescaped '.' would generate a random character)
 PASS: (4) the JSON form doubles the backslashes, so the config JSON stays valid (Go rejects an unescaped '\.' escape)
 PASS: (4) the pin applies for a single named provider whose user SNI the dial will use (the Akamai entry's regex admits a277)
@@ -2257,7 +2257,7 @@ PASS: (1) a248.e.akamai.net does NOT match the entries' regex — so v1.41 could
 PASS: (1) the Akamai cert token matches the a248 certificate names (CN a248.e.akamai.net, SAN *.akamaized.net)
 PASS: (2) no pairs -> no pin
 PASS: (2) the SNI with the most verified IPs wins
-PASS: (2) a stored SNI with a verified pair wins even with fewer IPs
+PASS: (2) UPDATED for v1.43 (S7, approved): a stored SNI on ONE IP yields to an SNI with >= 2 verified IPs; with >= 2 IPs the stored SNI wins
 PASS: (2) a stored SNI with NO verified pair does not win
 PASS: (2) ties go to the earlier (faster-ranked) SNI
 PASS: (3) Akamai plan: pin a248.e.akamai.net on 2 IPs; only the pin's pairs remain (no Fastly, no other Akamai SNI)
@@ -2284,7 +2284,7 @@ PASS: (7) DisableReplay stays ON for every cdn dial (both builders) and the buil
 PASS: (8) sC3C: 2.20.245.168 failed the probe this verify -> its stored Akamai pair is dropped
 PASS: (8) admitted IPs, untested IPs and unknown-provider pairs stay
 PASS: (8) eviction is provider-scoped: a Fastly pair survives its IP failing an Akamai SNI
-PASS: (8) wiring: every tested (IP, provider) outcome is recorded and the store merge evicts
+PASS: (8) wiring: every tested (IP, provider) outcome is recorded and the store merge evicts (UPDATED for v1.43: not for the contended parallel ladder verifies)
 PASS: (8) wiring: the Akamai verify tests the stored + well-known + 2 generated names, once per verify
 PASS: (9) sC3C: the bundled fronted entries have NO edge-fronted entry -> the fallback applies
 PASS: (9) fallback with an empty map dials every fronted entry (live DNS of their own fronting addresses, bounded last resort)
@@ -2307,4 +2307,68 @@ PASS: (12) picker sheets kept (مستقیم / Cdn fronting, then the providers, 
 PASS: (13) manifest 1.42 / 43 and About fallback 1.42
 PASS: (13) build.sh: VER=1.42, freenet-142 paths, Hark cert pin, v1 off, no debug by default
 == TestV142Model: 58 passed, 0 failed ==
+PASS: (A) the ladder is exactly WARP+Psiphon → Akamai → Fastly → Bunny → Edge (5 steps)
+PASS: (A) each step's method + provider: 1 = direct (WARP chain), 2–5 = cdn akamai/fastly/bunny/cdnedge
+PASS: (A) no reorder and no demotion: constants off, the ladder function never reads a last winner or a demotion store
+PASS: (A) the steps run in a plain for-loop over the fixed list (no filter, no sort)
+PASS: (A) with a location every step carries it, upper-cased; never re-targeted to the auto exit
+PASS: (A) a failed step never ends the tap (only cancel / cap do)
+PASS: (B) step budgets 34 / 24 / 26 / 12 / 20 s
+PASS: (B) short budgets: Akamai 12 s with a single-IP pin or 0 pairs; Edge 10 s with 0 pairs
+PASS: (B) +15 s progress extension (the v1.40 judge / live-bytes grace, once per step)
+PASS: (B) caps: 150 s Psiphon auto, 170 s global auto; worst-case sum 116 s fits
+PASS: (B) step 1 split: WARP leg <= 12 s, Psiphon over it <= 22 s within the 34 s step
+PASS: (B) budgets are measured from the service start (the wait-loop deadline starts after startService)
+PASS: (B) the 0-pair ladder step dials its own short budget (no 10 s clamp on top)
+PASS: (C) skips only for structural reasons: no WARP record (step 1) / 0 entries in the region
+PASS: (C) the skip is logged per step; the ladder start line lists the skips and the cap
+PASS: (C) inside a step with a location, 0 dialable servers never falls back to the auto exit
+PASS: (D) every step logs "Auto ladder step N/5 <name> start/ok/fail (<reason>, <secs>)"
+PASS: (D) notification / status text «در حال امتحان … (۳/۵)…»
+PASS: (D) the failure text names the location and the steps tried
+PASS: (E) Psiphon tab: method auto, or cdn + provider auto, runs the ladder; manual picks stay locked
+PASS: (E) manual CDN pick: pinned branch kept (locked, no rotation, one same-provider retry)
+PASS: (E) global auto B (no location): WARP first, 20 s hard limit, first verified wins, then the ladder to the auto exit
+PASS: (E) global auto C (location): plain WARP is NOT tried and never adopted; the ladder carries the location
+PASS: (E) global auto ignores the stored manual Psiphon pick (B4) — the ladder dials each step's own method/provider
+PASS: (E) global caps: B = 170 s (ladder gets what is left, <= 150 s), C = 150 s
+PASS: (E) the connect claim cannot go stale during a 170 s global auto (200 s)
+PASS: (B1) no 12 s tiers: the ladder never uses CdnFastPathPure tier budgets
+PASS: (B2) no 10-min demotion in auto (no filter, no record)
+PASS: (B3) a 0-pair step takes the bounded last-resort dial (like pinned), never a silent skip
+PASS: (B4) global auto never reads the stored pin (see E); the pinned log line can only come from connectWithRetry
+PASS: (B5) the pinned retry JOINS the verify (attempt 1's, or a fresh one, <= 8 s) and dials its OUTPUT
+PASS: (B6) location switch waits for PROVEN teardown; a pair is never forgotten for a failure < 3 s after our own teardown
+PASS: (B7) the in-connect rescan waits for our own VPN to be gone; H2/H3 rungs get the AETHER fallback
+PASS: (B8) a tap during a location switch = cancel the switch (one action); the previous session is killed only when it was cancelled
+PASS: (B9) with a location, plain WARP can never win (no race, C entry skips it)
+PASS: (B10) the WARP step has a hard limit that never eats a real user cancel
+PASS: (B11/S5) between steps the service HOLDS the TUN + notification and the next step redials in place
+PASS: (B11/S5) no failed| flicker: a held failure writes connecting|step-failed|<inv>|… and the main process reads it per invocation
+PASS: (B11/S5) a held service never outlives the ladder: 15 s hold watchdog + the ladder's final stop
+PASS: (B11) the redial's orphan check is skipped (a held service is not an orphan)
+PASS: (B12/S7) Akamai pin prefers an SNI with >= 2 verified IPs; a single-IP pin is logged and gets the short budget
+PASS: (B13/S2) one verify pool per provider, started at ladder start in parallel; a step waits <= 3 s for its own
+PASS: (B14) teardown markers carry the run's invocation; a marker from another run never proves this stop; onDestroy runs once
+PASS: (B15) the power-tap log uses values captured at tap time
+PASS: (B16) private / bogon DNS answers are dropped (logged as poisoned) — never a TLS candidate or live-DNS IP
+PASS: (B17) a disconnect is logged under the live engine's tag
+PASS: (B18) update check: versioned User-Agent; a 403/429 falls back to the releases page (tag redirect + expanded assets)
+PASS: (B19) the Edge step dials like the manual edge pick (EdgeFallbackPure), no strict ladder-only edge rule
+PASS: (S1) global auto: first verified connection wins, no speed race, no reconnect
+PASS: (S3) DoH skipped per network key for 30 min after both endpoints fail
+PASS: (S4) the WARP reconnect race + pair drop are fixed (B6/B7 wiring present)
+PASS: (S6) the Bunny step ends at its first meek 404 / single-server verdict
+PASS: (S8) the last-good pair is per network key (another network's winner never leads)
+PASS: (S9) a warm WARP session is reused as the chain leg ONLY after a live traffic check; else a fresh leg
+PASS: (S11) a single-IP CDN dial uses a 6-worker pool; others keep theirs
+PASS: (S12) tun2proxy routes UDP via Psiphon udpgw 127.0.0.1:7300, with a TCP-only fallback on refusal / quick exit
+PASS: (S12) the bundled libtun2proxy.so (0.7.21) has the --udpgw-server option
+PASS: (S10/S13 NOT done) per-candidate timeout and one-provider-per-run unchanged
+PASS: (H) v1.41 judge fix kept
+PASS: (H) v1.42 Akamai SNI pin kept (TransformHostNameProbability pin, pin-aware map, both builders)
+PASS: (H) WARP SNI scan + per-network memory kept; picker sheets kept
+PASS: (I) manifest 1.43 / 44 and About fallback 1.43
+PASS: (I) build.sh: VER=1.43, freenet-143 paths, Hark cert pin, v1 off, no debug by default, password via file:
+== TestV143Model: 63 passed, 0 failed ==
 == TestMainSimple DONE: passed=587 failed=0 ==

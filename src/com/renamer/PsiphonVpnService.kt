@@ -255,6 +255,30 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      *  is ignored — it must never supersede the live run. */
     @Volatile private var lastStartedGen: Int = -1
     @Volatile private var lastStartedInvocationId: Long = 0L
+
+    // ---- v1.43 (B11/S5): the auto ladder's in-service redial ----
+    /** This run was started as a ladder step that must HOLD the TUN +
+     *  notification on failure (a next step follows). */
+    @Volatile private var ladderHoldThisRun: Boolean = false
+    /** The next start's hold flag (read in onStartCommand, applied in
+     *  startRun). */
+    @Volatile private var pendingLadderHold: Boolean = false
+    /** The gen whose failure is being held (-1 = none). */
+    @Volatile private var heldGen: Int = -1
+    /** The gen handed off to an in-place redial (its run must exit
+     *  without tearing anything down). */
+    @Volatile private var handoffGen: Int = -1
+    /** startRun keeps the held TUN for this run (redial in place). */
+    @Volatile private var keepTunThisRun: Boolean = false
+    /** The ladder step's notification text («در حال امتحان Fastly (۳/۵)…»). */
+    @Volatile private var ladderNotifText: String = ""
+    /** (S9) the chain leg's SOCKS for this run ("" = the fixed 1819). */
+    @Volatile private var legSocks: String = ""
+    /** (B14) the invocation the CURRENT run was started for — stamped on
+     *  its teardown marker. */
+    @Volatile private var runInvocationId: Long = 0L
+    /** (B14) onDestroy runs its teardown once. */
+    private val destroyOnce = java.util.concurrent.atomic.AtomicBoolean(false)
     /** v1.19 (audit BUG-05): the teardown worker thread — the
      *  supersede path joins it (not just the run thread) before
      *  a new run starts, so no stale teardown can close the new
@@ -542,6 +566,11 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         }
         lastStartedGen = startGen
         lastStartedInvocationId = startInvocationId
+        // v1.43 (read only for an accepted start) (B11/S5, S9): the ladder flags + the chain leg's SOCKS.
+        val ladderRedial = intent.getBooleanExtra(LadderHoldPure.EXTRA_REDIAL, false)
+        pendingLadderHold = intent.getBooleanExtra(LadderHoldPure.EXTRA_HOLD, false)
+        ladderNotifText = intent.getStringExtra(LadderHoldPure.EXTRA_NOTIF_TEXT) ?: ""
+        legSocks = intent.getStringExtra(LadderHoldPure.EXTRA_LEG_SOCKS) ?: ""
         startedConnectGen = startGen
         // Fresh run: truncate the service log file HERE (after
         // the guards, before any accepted-run logging): v1.22
@@ -595,6 +624,30 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         val oldRun: Thread?
         synchronized(runLock) { oldRun = runThread?.takeIf { it.isAlive } }
         val liveSession = connected || bridged || tunFd >= 0 || tunnel != null
+        if (LadderHoldPure.mayRedialInPlace(ladderRedial, tunFd, bridged, connected, stopped, destroyed)) {
+            // v1.43 (B11/S5): the next auto-ladder step — the TUN (fd
+            // kept), the foreground notification and the service stay;
+            // only the previous step's CONTROLLER is replaced. No
+            // teardown, no "notification removed", no failed| status
+            // between steps (audit §1b item 8).
+            val oldGen = runGen
+            log("Psiphon service: ladder redial IN PLACE — TUN fd $tunFd + notification kept, " +
+                "previous controller (gen $oldGen${if (heldGen == oldGen) ", held" else ", still dialling"}) replaced")
+            handoffGen = oldGen
+            heldGen = -1
+            synchronized(methodLock) { methodLock.notifyAll() }
+            Thread({
+                val t = tunnel
+                tunnel = null
+                if (t != null) {
+                    log("Psiphon method $currentMethod: stopping controller for the ladder redial (library stop follows)")
+                    try { t.stop() } catch (_: Exception) {}
+                }
+                try { oldRun?.join(5_000) } catch (_: InterruptedException) {}
+                startRun(configJson, keepTun = true)
+            }, "psiphon-ladder-redial").start()
+            return START_NOT_STICKY
+        }
         if (oldRun != null || liveSession) {
             log("Psiphon service start — superseding the previous run " +
                 "(run alive=${oldRun != null}, live session: connected=$connected " +
@@ -623,7 +676,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      * "rung C" during rung A), and start the thread. Never called
      * for a destroyed service (see [destroyed]).
      */
-    private fun startRun(configJson: String) {
+    private fun startRun(configJson: String, keepTun: Boolean = false) {
         val myGen: Int
         synchronized(runLock) {
             if (destroyed) {
@@ -656,7 +709,15 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // re-connects. tunPfd/tunFd are NOT reset in the block
             // below — this close is the only place that resets
             // them on this path.
-            if (tunFd >= 0) {
+            // v1.43 (B11/S5): a ladder redial keeps the held TUN.
+            keepTunThisRun = keepTun && tunFd >= 0 && !bridged
+            ladderHoldThisRun = pendingLadderHold
+            heldGen = -1
+            runInvocationId = lastStartedInvocationId
+            if (keepTunThisRun) {
+                log("Psiphon start — ladder redial keeps TUN fd $tunFd (no close, no rebuild)")
+            }
+            if (tunFd >= 0 && !keepTunThisRun) {
                 val leakedFd = tunFd
                 log("Psiphon start — stale TUN fd $leakedFd still open at fresh-run start " +
                     "(leak close, BSTa); closing it and its tun2proxy before the new run")
@@ -735,7 +796,9 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                     // already called it, so this is the backstop
                     // for the paths that return bare (stopped,
                     // superseded, exception).
-                    if (myGen == runGen && !verdictConnected) stopPsiphon()
+                    // v1.43 (B11/S5): a held step failure or a run handed off to
+                    // an in-place redial keeps the TUN for the next step.
+                    if (myGen == runGen && !verdictConnected && heldGen != myGen && handoffGen != myGen) stopPsiphon()
                     synchronized(runLock) { if (runGen == myGen) runRunning = false }
                 }
             }, "psiphon-run").apply { start() }
@@ -772,7 +835,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             val disconnectPending = notifActionPending(NotifActionPure.PSIPHON_NOTIF_DISCONNECT, 11)
             val notif = Notification.Builder(this, NOTIF_CHANNEL)
                 .setContentTitle(AppLanguage.v2rayT(this, "سایفون", "Psiphon"))
-                .setContentText(AppLanguage.v2rayT(this, "در حال اتصال…", "Connecting…"))
+                .setContentText(ladderNotifText.ifBlank { AppLanguage.v2rayT(this, "در حال اتصال…", "Connecting…") })
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .setContentIntent(homePending)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel,
@@ -1026,7 +1089,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         // be swallowed by a dead interface. The dial itself is protected
         // (bindToDevice) and bypasses the TUN by construction — the
         // guard is for device DNS and for a readable log.
-        if (tunFd >= 0 && !switchingExit) {
+        if (tunFd >= 0 && !switchingExit && !keepTunThisRun) {
             log("Psiphon: stale TUN fd $tunFd still up at run start — closing it before dialling")
             try { Tun2proxyClient.stop(this) } catch (_: Exception) {}
             closeTunFd()
@@ -1062,7 +1125,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 if (suffix != null) " (isolated — only ${PsiphonMethodsPure.providerDisplayName(provider)} entries can enter this datastore)"
                 else " (shared datastore)")
         } catch (_: Exception) {}
-        val upstream = PsiphonConfigPure.upstreamForMethod(method, PsiphonConnect.WARP_LEG_SOCKS)
+        val upstream = PsiphonConfigPure.upstreamForMethod(method, legSocks.ifBlank { PsiphonConnect.WARP_LEG_SOCKS })
         // v1.23 — the DIAL's ordered entries: cdn orders the
         // filtered list (provider + region + last-verified
         // first, the same pure function and inputs as the main
@@ -1132,7 +1195,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         if (dialableHere == 0) {
             val reason = providerFailReason(provider, method, egress)
                 ?: "No dialable servers for method=$method region=${egress.ifBlank { "auto" }} in ${entries.size} entries — not dialling"
-            failRun(myGen, reason)
+            failOrHold(myGen, reason)
             return false
         }
 
@@ -1197,7 +1260,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // "Connecting…" forever with a live TUN and no tunnel
             // behind it (MLM startPsiphonTunnel catch). (v1.11:
             // there is no TUN yet at this point at all.)
-            failRun(myGen, "Psiphon could not start (method $method)")
+            failOrHold(myGen, "Psiphon could not start (method $method)")
             return false
         }
 
@@ -1210,6 +1273,9 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             PsiphonMethodsPure.WATCHDOG_GRACE_SECONDS) * 1_000L
         val dialDeadlineMs = PsiphonRunGuardPure.attemptDeadlineMs(dialStartedAtMs, watchdogMs)
         val verdict = waitForMethodUntil(dialDeadlineMs, myGen)
+        // v1.43 (B11/S5): handed off to an in-place ladder redial —
+        // the redial thread stops this controller; nothing else here.
+        if (handoffGen == myGen) return false
         // Gen first (see the dial above): a superseded run
         // must hand off WITHOUT failing — its stopOneTunnel
         // would kill the new run's tunnel.
@@ -1254,10 +1320,10 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             "Psiphon servers through the WARP leg; try another method, Wi-Fi or another SIM"
         } else ""
         if (singleServerFailed) {
-            failRun(myGen, "the only dialable server (single server) kept failing on this CDN path (meek closed / HTTP error) — rotating")
+            failOrHold(myGen, "the only dialable server (single server) kept failing on this CDN path (meek closed / HTTP error) — rotating")
             return false
         }
-        failRun(myGen, "No Psiphon method connected on this network" +
+        failOrHold(myGen, "No Psiphon method connected on this network" +
             (if (egress.isNotBlank()) " with preferred exit $egress (try auto exit)" else "") +
             networkHint +
             " — try Wi-Fi or another SIM")
@@ -1351,7 +1417,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      *  call time + budget — the call IS the attempt start). */
     private fun waitForMethodUntil(deadlineMs: Long, myGen: Int): Int {
         synchronized(methodLock) {
-            while (methodResult == METHOD_NONE && !stopped && !serviceCancelled && myGen == runGen) {
+            while (methodResult == METHOD_NONE && !stopped && !serviceCancelled && myGen == runGen && handoffGen != myGen) {
                 val remaining = deadlineMs - System.currentTimeMillis()
                 if (remaining <= 0) break
                 try { methodLock.wait(250) } catch (_: InterruptedException) { break }
@@ -1498,13 +1564,30 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             }
             // Bridge the TUN to Psiphon's SOCKS (our Tun2proxyClient,
             // with Psiphon's port).
-            val args = "tun2proxy --proxy socks5://127.0.0.1:$port " +
-                "--dns virtual --verbosity off"
-            val bridgedOk = try {
+            // v1.43 (S12): UDP rides Psiphon's own udpgw (127.0.0.1:7300,
+            // MahsaNG's value; tun2proxy 0.7.21 in libtun2proxy.so has
+            // --udpgw-server) so QUIC / voice / games work instead of
+            // timing out. SAFE FALLBACK: a refused start is retried at
+            // once without udpgw, and the :tun host re-runs a native run
+            // that exits within 3 s without udpgw (Tun2proxyHostService).
+            // TCP is unchanged either way.
+            val args = UdpGwArgsPure.psiphonArgs(port, udpgw = true)
+            var bridgedOk = try {
                 Tun2proxyClient.start(this, tunFd, args, MTU)
             } catch (t: Throwable) {
                 log("tun2proxy bridge threw: ${t.message}")
                 false
+            }
+            if (bridgedOk) {
+                log("tun2proxy: UDP via Psiphon udpgw ${UdpGwPure.UDPGW_SERVER_ADDRESS} (TCP unchanged; falls back to TCP-only if udpgw fails)")
+            } else {
+                log("tun2proxy: start with udpgw refused — retrying WITHOUT udpgw (TCP-only, the v1.42 bridge)")
+                bridgedOk = try {
+                    Tun2proxyClient.start(this, tunFd, UdpGwArgsPure.psiphonArgs(port, udpgw = false), MTU)
+                } catch (t: Throwable) {
+                    log("tun2proxy bridge threw: ${t.message}")
+                    false
+                }
             }
             if (!bridgedOk) {
                 fail("Could not start device routing (tun2proxy)")
@@ -2493,6 +2576,37 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         fail(reason)
     }
 
+    /** v1.43 (B11/S5): a ladder step that holds (hold=true from the main
+     *  process, no live bridge) does NOT tear down on failure: the
+     *  controller is already stopped, the TUN + foreground notification
+     *  stay, and the status says connecting|step-failed|<invocation>|…
+     *  (never failed|) for the main process. A watchdog tears the held
+     *  service down when no next step arrives in
+     *  [LadderHoldPure.HOLD_MAX_MS]. Any other run fails as before. */
+    private fun failOrHold(myGen: Int, reason: String) {
+        if (myGen != runGen) {
+            log("Psiphon: stale run (gen $myGen, current $runGen) — failure '$reason' ignored")
+            return
+        }
+        if (!LadderHoldPure.holdsOnFailure(ladderHoldThisRun, bridged) || stopped || destroyed) {
+            fail(reason)
+            return
+        }
+        heldGen = myGen
+        try { PsiphonConnect.setStatus(this, LadderHoldPure.stepFailedStatus(runInvocationId, reason)) } catch (_: Exception) {}
+        log("Psiphon ladder step failed — $reason — HOLDING the TUN (fd $tunFd) + notification for the next step's in-place redial " +
+            "(no teardown; max ${LadderHoldPure.HOLD_MAX_MS / 1000}s)")
+        val capturedGen = myGen
+        Thread({
+            try { Thread.sleep(LadderHoldPure.HOLD_MAX_MS) } catch (_: InterruptedException) { return@Thread }
+            if (heldGen == capturedGen && runGen == capturedGen && !stopped && !destroyed) {
+                log("Psiphon ladder hold expired (${LadderHoldPure.HOLD_MAX_MS / 1000}s, no next step) — full teardown")
+                heldGen = -1
+                fail("ladder hold expired — no next step arrived")
+            }
+        }, "psiphon-ladder-hold").apply { isDaemon = true; start() }
+    }
+
     private fun stopPsiphon() = teardownPsiphon(stopService = true)
 
     /**
@@ -2516,6 +2630,9 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         // written after this instant is a resurrect.
         teardownFd = tunFd
         teardownStartMs = System.currentTimeMillis()
+        // v1.43 (B14): the marker names the run it tears down.
+        val teardownInv = runInvocationId
+        heldGen = -1
         // No "connected" state may survive a teardown: the flag is
         // what onConnectedServerRegion reads to rewrite the status
         // file, and QuickConnect.liveMethod reads that file — a
@@ -2603,8 +2720,8 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // was still open and the icon stayed up. The marker
             // carries the fd + the close result.
             try {
-                val marker = TunStopHandshakePure.formatMarker(
-                    System.currentTimeMillis(), tunProven, fdToClose, fdClosed)
+                val marker = TeardownMarkerPure.format(
+                    System.currentTimeMillis(), tunProven, fdToClose, fdClosed, teardownInv)
                 java.io.File(filesDir, PsiphonConnect.TUN_STOPPED_FILE).writeText(marker)
                 log("Psiphon teardown — marker written: $marker")
             } catch (_: Exception) {}
@@ -2701,7 +2818,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             wantedExit = oldExit
             currentConfigJson = try {
                 PsiphonConfig.buildConfigJsonForRung(
-                    this, PsiphonConfigPure.upstreamForMethod(oldMethod, PsiphonConnect.WARP_LEG_SOCKS), oldMethod,
+                    this, PsiphonConfigPure.upstreamForMethod(oldMethod, legSocks.ifBlank { PsiphonConnect.WARP_LEG_SOCKS }), oldMethod,
                     PsiphonMethodsPure.egressForRung(oldExit),
                     PsiphonMethodsPure.methodTimeoutSeconds(oldMethod),
                     providerOverride = providerForMethod(oldMethod))
@@ -2807,6 +2924,14 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
 
     override fun onDestroy() {
         destroyed = true
+        // v1.43 (B14, log SEQb 17:10:04): one stop produced 4x "service
+        // destroyed" + 4 teardown markers — the teardown + marker run
+        // ONCE per service instance.
+        if (!destroyOnce.compareAndSet(false, true)) {
+            try { log("Psiphon service onDestroy repeated — ignored (teardown already ran)") } catch (_: Exception) {}
+            try { super.onDestroy() } catch (_: Throwable) {}
+            return
+        }
         try { log("Psiphon service destroyed") } catch (_: Exception) {}
         // v1.19 (user TOP priority): the death marker is written
         // SYNCHRONOUSLY here, before super.onDestroy() — the main

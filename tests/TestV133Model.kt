@@ -165,10 +165,10 @@ object TestV133Model {
             psiphon.contains("if (pinned) {\n            if (SimpleConnect.cancelled) return false"))
         check("(W) the «خودکار» CDN ladder is not wrapped (auto keeps its own tiers)",
             psiphon.contains("if ((runMethod == PsiphonMethodsPure.METHOD_CDN && provider == PsiphonMethodsPure.CDN_AUTO) ||\n            !ConnectRetryPure.retryAllowed(budgetMs)) {\n            return connectOneMethod(ctx, log, budgetMs, exitOverride, methodOverride)"))
-        check("(W) the service-log file is cleared before each start, drain offset from ServiceLogDrainPure",
+        check("(W) the service-log file is cleared before each start, drain offset from ServiceLogDrainPure (UPDATED for v1.43: + ladder args)",
             psiphon.contains("val f = serviceLogFile(ctx); !f.exists() || f.delete()") &&
                 psiphon.contains("var drained = ServiceLogDrainPure.startOffset(svcLinesBefore, svcLogCleared)") &&
-                psiphon.indexOf("val svcLogCleared") < psiphon.indexOf("val ok = startService(ctx, configJson, exitForDial, log, runMethod, provider, invocationId)"))
+                psiphon.indexOf("val svcLogCleared") < psiphon.indexOf("val ok = startService(ctx, configJson, exitForDial, log, runMethod, provider, invocationId, ladder,"))
         check("(W) service: single-server fail-fast wired next to the network fail-fast, reset per run",
             svc.contains("private val singleServerFailFast = SingleServerFailFastPure()") &&
                 svc.contains("if (waitingForMethod && singleServerFailFast.note(message)) {") &&
@@ -267,17 +267,17 @@ object TestV133Model {
         check("(R) WARP connect still dials the remembered pair first and re-scans once",
             simple.contains("var dialPrep = try { WarpDial.prepareForConnect(ctx, rec) { cancelled } } catch (_: Throwable) { null }") &&
                 simple.contains("WarpDial.forget(ctx, key, \"the remembered pair failed\")"))
-        check("(R) the chain leg keeps its v1.32 per-network dial",
-            psiphon.contains("val legDial = try { if (rec != null) WarpDial.prepareForConnect(ctx, rec) { SimpleConnect.cancelled } else null } catch (_: Throwable) { null }"))
+        check("(R) the chain leg keeps its v1.32 per-network dial (UPDATED for v1.43: bounded by the ladder's WARP deadline)",
+            psiphon.contains("val legDial = try {\n            if (rec != null) WarpDial.prepareForConnect(ctx, rec) {"))
         check("(R) the v1.31 tap gate is unchanged", WarpTriggerGatePure.tapMayBuildWarp("psiphon", PsiphonMethodsPure.METHOD_DIRECT) &&
             !WarpTriggerGatePure.tapMayBuildWarp("psiphon", PsiphonMethodsPure.METHOD_CDN))
         check("(R) the fine key itself is unchanged", NetKeyPure.fineKey("wifi", "unknown", "", "", "", "", 197207) == "wifi:as197207")
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
         check("(v) build.sh 1.40 header + paths, release-only signing (UPDATED for v1.40)",
-            buildSh.contains("v1.42, code 43") && buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out") &&
+            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
 

@@ -310,21 +310,22 @@ object TestV127Model {
             CdnFastPathPure.autoTierPlan(mapOf("akamai" to 0, "fastly" to 0, "bunny" to 0, "cdnedge" to 0,
                 CdnFastPathPure.TIER_ALL_FRONTED to 2), edgeCovered = false, allFrontedAddsEntries = false)
                 .map { it.tier } == listOf(CdnFastPathPure.TIER_ALL_FRONTED))
-        check("(6) a tier with no verified pair is SKIPPED, never dialled (UPDATED for v1.37: the skip stays — the library-DNS fallback is back ONLY as the ladder's single last-resort dial when NO tier is dialable (first plan step, 10 s); the 10 s constant now bounds that one dial)",
+        check("(6) UPDATED for v1.43 (B3): a ladder step with no verified pair is NOT skipped — it takes the bounded last-resort dial (12 s Akamai / 10 s edge)",
             CdnFastPathPure.UNVERIFIED_TIER_BUDGET_MS == 10_000L &&
-                connect.contains("ZeroPairFailFastPure.dialableSteps(plan, coveredByTier)") &&
-                !connect.contains("if (tierCovered) step.budgetMs else CdnFastPathPure.UNVERIFIED_TIER_BUDGET_MS"))
-        check("(6) PsiphonConnect: stored auto (no override) enters the ladder; a tier never re-enters it",
-            connect.contains("if (runMethod == PsiphonMethodsPure.METHOD_CDN && providerOverride == null &&\n            provider == PsiphonMethodsPure.CDN_AUTO) {\n            return connectCdnAutoTiers(ctx, log, budgetMs, exitOverride)") &&
-                connect.contains("providerOverride = CdnFastPathPure.providerForTier(step.tier),\n                    skipPairVerify = true, tierMode = true)"))
-        check("(6) pairs verified ONCE for all tiers; a tier's failure starts no background re-scan; one refresh after the last tier",
-            connect.contains("PsiphonAutoScanner.verifyDialPairs(ctx, allFronted, log)") &&
+                connect.contains("lastResort = zeroPairs && kind.method == cdn,") &&
+                AutoLadderPure.budgetMs(AutoLadderPure.StepKind.EDGE, zeroPairs = true) == 10_000L &&
+                !connect.contains("ZeroPairFailFastPure.dialableSteps(plan, coveredByTier)"))
+        check("(6) PsiphonConnect: stored auto (no override) enters the ladder; a step never re-enters it (UPDATED for v1.43)",
+            connect.contains("provider == PsiphonMethodsPure.CDN_AUTO && ladder == null) {\n            return connectCdnAutoTiers(ctx, log, budgetMs, exitOverride)") &&
+                connect.contains("providerOverride = if (kind.method == cdn) kind.provider else null,\n                    skipPairVerify = true, tierMode = true,"))
+        check("(6) UPDATED for v1.43 (S2): pairs verified once per provider, in parallel, at ladder start; a step never pays its own verify; one refresh after the last step",
+            connect.contains("PsiphonAutoScanner.verifyDialPairs(ctx, entries, log, evictStale = false, mergeLiveDns = true)") &&
                 connect.contains("if (skipPairVerify) {") &&
                 connect.split("&& !tierMode").size - 1 >= 5 &&
                 connect.contains("PsiphonAutoScanner.refreshPairsInBackground(ctx, allFronted, log, verifyFirst = true)"))
-        check("(6) the current tier is logged AND shown on the home status line (UPDATED for v1.36: the count is the dialable tiers, not the pre-skip plan)",
-            connect.contains("\"Psiphon CDN auto: tier \${i + 1}/\${dialable.size} — ") &&
-                connect.contains("\"سایفون: امتحان \${CdnFastPathPure.tierLabelFa(step.tier)} (\${i + 1}/\${dialable.size})…\"") &&
+        check("(6) the current step is logged AND shown on the home status line (UPDATED for v1.43: «در حال امتحان … (n/۵)…»)",
+            connect.contains("log(AutoLadderPure.startLine(step, budget, pairNote))") &&
+                connect.contains("tierStatus(ctx, AutoLadderPure.progressFa(step), AutoLadderPure.progressEn(step))") &&
                 simple.contains("PsiphonConnect.statusSink = onStatus"))
         check("(6) between tiers the previous service is stopped and gone (quiesce), the exit switch keeps the winning tier",
             connect.contains("quiesceService(ctx)") &&
@@ -334,8 +335,8 @@ object TestV127Model {
         // ---------- (7) version ----------
         // UPDATED for v1.40: the stamps move with the release (1.40 / 41).
         check("(7) versionCode 41 / versionName 1.40; About fallback 1.40; build.sh 1.40 + cert pin (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\"") &&
-                home.contains("versionName ?: \"1.42\"") && build.contains("VER=1.42") /* UPDATED for v1.30 */ &&
+            manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\"") &&
+                home.contains("versionName ?: \"1.43\"") && build.contains("VER=1.43") /* UPDATED for v1.30 */ &&
                 build.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5") &&
                 !build.contains("--key-pass file:"))
 

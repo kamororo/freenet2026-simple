@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\""))
-        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.42\""))
+        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\""))
+        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.43\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -978,10 +978,12 @@ object TestMainSimple {
             simple.contains("fun probeEngine(ctx: Context, engine: Engine, budgetMs: Long, keepSession: Boolean = false): ProbeResult"))
         // v1.19 (S-07): a just-verified Psiphon winner is adopted
         // on a fresh heartbeat, without a re-probe.
-        check("connectAuto adopts a live winner session",
-            simple.contains("if (liveProbeEngine == winner) {") &&
-                simple.contains("if (heartbeatProves || liveSessionPassesTraffic(ctx, winner)) {") &&
-                simple.contains("return AutoResult.Connected(winner, winnerPing)"))
+        // UPDATED for v1.43 (S1): no race, no adoption step — the first
+        // verified connection IS the session (never reconnected).
+        check("connectAuto keeps the first verified session (UPDATED for v1.43: no race / no reconnect)",
+            simple.contains("return AutoResult.Connected(Engine.WARP, storedPing(ctx, Engine.WARP))") &&
+                simple.contains("return AutoResult.Connected(Engine.PSIPHON, ping)") &&
+                !simple.contains("val ok = connectSingle(ctx, winner)"))
         check("race speed probe is 256 KiB",
             simple.contains("const val RACE_SPEED_PROBE_BYTES = 256 * 1024L"))
         check("race speed leg passes the 256 KiB probe",
@@ -989,9 +991,10 @@ object TestMainSimple {
                 simple.contains("measureSpeedThroughSocks(port, RACE_SPEED_PROBE_BYTES)"))
         check("WG rung records proven with a ping",
             simple.contains("if (wgPing >= 0) QuickConnect.recordProven(ctx, QuickConnect.M_WARP, rec.name, wgPing)"))
-        check("previous probe session stopped before the next probe",
-            simple.contains("val probe = probeEngine(ctx, engine, slice, keepSession = true)") &&
-                simple.contains("if (liveProbeEngine != null)"))
+        // UPDATED for v1.43: the WARP session is stopped (proven) before
+        // the Psiphon ladder starts.
+        check("the WARP session is stopped and proven gone before the ladder (UPDATED for v1.43)",
+            simple.contains("waitOwnTeardown(ctx, \"WARP -> Psiphon ladder\")"))
         check("64 KiB cap stays the default elsewhere",
             simple.contains("bytes: Long = FreeSpeedPure.SPEED_PROBE_BYTES"))
 
@@ -1267,8 +1270,8 @@ object TestMainSimple {
         val wrapperSrc = if (wrapperAt >= 0) simple.substring(wrapperAt, simple.indexOf("private fun nextJudgeCandidate", wrapperAt)) else ""
         check("instant cancel is checked at the top of every wrapper loop iteration",
             wrapperSrc.contains("if (cancelled) return false"))
-        check("race stays SEQUENTIAL (one TUN/service — two sessions cannot coexist)",
-            simple.contains("for (engine in order)"))
+        check("auto stays SEQUENTIAL (one TUN/service — two sessions cannot coexist) (UPDATED for v1.43: WARP, then the ladder's steps)",
+            simple.contains("waitOwnTeardown(ctx, \"WARP -> Psiphon ladder\")") && read("src/com/renamer/PsiphonConnect.kt").contains("for (step in steps) {"))
         check("SpeedGuard + scout arm once per session at WARP_VERIFIED",
             svc.contains("if (warpGuardGen != sessionGen)") &&
                 svc.contains("if (warpScoutGen != sessionGen)") &&
@@ -1633,10 +1636,10 @@ object TestMainSimple {
             simple.contains("connectStartLine(engine.key, chain)") &&
                 simple.contains("connectStartLine(ConnectTracePure.MODE_AUTO, chain)") &&
                 simple.contains("SharedScanner.sweepIfNeeded(ctx)"))
-        check("PsiphonConnect gates on the library + raises the WARP leg SOCKS-only (v1.14: the session call is multiline)",
+        check("PsiphonConnect gates on the library + raises the WARP leg SOCKS-only (v1.14: the session call is multiline; UPDATED for v1.43: the leg SOCKS var)",
             read("src/com/renamer/PsiphonConnect.kt").contains("PsiphonLibrary.present()") &&
                 read("src/com/renamer/PsiphonConnect.kt").contains("AetherBridge.startSessionTunnel(") &&
-                read("src/com/renamer/PsiphonConnect.kt").contains("socks5://\$WARP_LEG_SOCKS"))
+                read("src/com/renamer/PsiphonConnect.kt").contains("socks5://\$activeLegSocks"))
         check("home UI v1.14: method box + exit box + settings page, chain card gone",
             home.contains("SimpleConnect.METHOD_PSIPHON") &&
                 home.contains("fun buildMethodBox") &&
@@ -1689,7 +1692,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.40 / code 41 (UPDATED for v1.40)",
-            buildSh.contains("v1.42, code 43"))
+            buildSh.contains("v1.43, code 44"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2189,7 +2192,7 @@ object TestMainSimple {
             psiphonSvc.substringAfter("private fun teardownPsiphon").substringBefore("override fun onDestroy").contains("closeTunFd(fdToClose)"))
         check("v1.11 service: single-flight (gen bump + reset + stale-run guards, v1.14: ladder renamed to run/method)",
             psiphonSvc.contains("runGen++") &&
-                psiphonSvc.contains("private fun startRun(configJson: String)") &&
+                psiphonSvc.contains("private fun startRun(configJson: String, keepTun: Boolean = false)") /* UPDATED for v1.43 (redial keeps the TUN) */ &&
                 psiphonSvc.contains("if (myGen != runGen) return false") &&
                 psiphonSvc.contains("private fun failRun(myGen: Int, reason: String)"))
         check("v1.11 service: stale onExiting is ignored (handle already torn down)",
@@ -2207,7 +2210,7 @@ object TestMainSimple {
             psiphonSvc.contains("addDisallowedApplication(packageName)"))
         check("v1.11 connect: pre-resolve runs right after the entries check, before the WARP leg",
             psiphonConnect.contains("PsiphonAutoScanner.preResolveFrontingHosts(ctx, log)") &&
-                psiphonConnect.indexOf("PsiphonAutoScanner.preResolveFrontingHosts(ctx, log)") < psiphonConnect.indexOf("raiseWarpLeg(ctx, log, startedAt, budgetMs, methodOverride)")) /* UPDATED for v1.30: + methodOverride */
+                psiphonConnect.indexOf("PsiphonAutoScanner.preResolveFrontingHosts(ctx, log)") < psiphonConnect.indexOf("raiseWarpLeg(ctx, log, startedAt, budgetMs, methodOverride,")) /* UPDATED for v1.30: + methodOverride; v1.43: + the ladder leg cap */
         check("v1.11 connect: cancel stops the service (3bFt run-1 leak)",
             psiphonConnect.substringAfter("Psiphon: cancelled").substringBefore("fun raiseWarpLeg").contains("stop(ctx)"))
         // v1.19 (the wedge): the timeout stops the service FOR
@@ -2418,7 +2421,7 @@ object TestMainSimple {
                 psiphonConnect.contains("fun readLastServer") &&
                 psiphonConnect.contains("Psiphon scanner values:"))
         check("v1.12 home: the power tap is logged, the worker re-checks connected, and the tick repaints a dead tunnel",
-            home.contains("power tap: busy=") &&
+            home.contains("PowerTapPure.logLine(busyNow,") && PowerTapPure.logLine(false, false, false, false, "none", PowerTapPure.Branch.CONNECT).startsWith("power tap: busy=") /* UPDATED for v1.43 (B15) */ &&
                 home.substringAfter("private fun startConnect").substringBefore("runOnUiThread").contains("AutoResult.AlreadyConnected") &&
                 home.substringAfter("private fun startBoxTick").contains("refreshState()"))
         val psiphonConfigKt = read("src/com/renamer/PsiphonConfig.kt")
@@ -2874,6 +2877,13 @@ object TestMainSimple {
         // edge-fronted entry; Bunny single-server text; remote list
         // through the tunnel; 1.42/43, Hark key).
         TestV142Model.main(arrayOf())
+
+        // ---------- v1.43 suite ----------
+        // TestV143Model (audit-v142 §5: ONE fixed Psiphon auto ladder
+        // WARP+Psiphon → Akamai → Fastly → Bunny → Edge, budgets + caps,
+        // in-service redial; global auto B / C; B1–B19; S1–S9, S11, S12;
+        // 1.43/44, Hark key).
+        TestV143Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

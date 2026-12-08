@@ -397,7 +397,7 @@ object TestV114Model {
         check("PsiphonConfig requires the chained upstream (require + isChainedUpstream)",
             read("src/com/renamer/PsiphonConfig.kt").contains("isChainedUpstream(upstreamProxyUrl)"))
         check("PsiphonConnect always chains (no chained parameter, upstream always 127.0.0.1:1819)",
-            read("src/com/renamer/PsiphonConnect.kt").contains("socks5://\$WARP_LEG_SOCKS") &&
+            read("src/com/renamer/PsiphonConnect.kt").contains("socks5://\$activeLegSocks") /* UPDATED for v1.43 (S9: the leg SOCKS may be a reused warm session) */ &&
                 !codeLines(read("src/com/renamer/PsiphonConnect.kt"))
                     .any { it.contains("fun connect(") && it.contains("chained") })
         check("PsiphonConnect leg rotates gateways (ChainLegRotation + nextRankedGateway)",
@@ -449,8 +449,12 @@ object TestV114Model {
         // v1.15 (nSzd log): the auto-pick is the WARP-first race
         // (WARP probed before PSIPHON) — the v1.14 chain-first
         // order made a chain win cost a full re-connect (~74 s).
-        check("auto-pick is the WARP-first race (WARP probed before PSIPHON)",
-            simple.contains("val order = listOf(Engine.WARP, Engine.PSIPHON)"))
+        // UPDATED for v1.43 (S1 / audit §5.2): global auto is no longer a
+        // race — with no location, WARP is still FIRST, and the first
+        // verified connection wins; then the Psiphon ladder.
+        check("auto-pick tries WARP first (UPDATED for v1.43: fallback chain, not a race)",
+            simple.contains("connectWarpStepLimited(ctx, GlobalAutoPure.WARP_STEP_LIMIT_MS)") &&
+                simple.indexOf("connectWarpStepLimited(ctx, GlobalAutoPure.WARP_STEP_LIMIT_MS)") < simple.indexOf("val ok = connectPsiphonLadder("))
         check("PsiphonOptions has psiphonMethod + cdnProvider (v14 prefs)",
             read("src/com/renamer/PsiphonOptions.kt").contains("fun psiphonMethod(") &&
                 read("src/com/renamer/PsiphonOptions.kt").contains("fun cdnProvider(") &&

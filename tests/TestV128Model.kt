@@ -198,9 +198,9 @@ object TestV128Model {
             AutoTierMemoryPure.reorder(plan, "fastly").map { it.tier } ==
                 listOf("fastly") + plan.map { it.tier }.filter { it != "fastly" })
         check("(10) no winner = unchanged", AutoTierMemoryPure.reorder(plan, null) == plan)
-        check("(10) ladder wiring: reorder + remember",
-            connect.contains("AutoTierMemoryPure.reorder(CdnFastPathPure.autoTierPlan(counts, edgeCovered, allFrontedAdds), lastWinner)") &&
-                connect.contains("rememberAutoTier(ctx, step.tier)"))
+        check("(10) UPDATED for v1.43 (approved: no reordering): the ladder never reorders and never remembers a winner",
+            !connect.contains("AutoTierMemoryPure.reorder(") && !connect.contains("rememberAutoTier(ctx, step.tier)") &&
+                !AutoLadderPure.REORDERS)
 
         // ---------- (12 + 14) exit countries ----------
         check("(12) «وارپ» + exit dials direct", ExitPickPure.effectiveMethod("warp", "cdn") == "direct" &&
@@ -252,10 +252,10 @@ object TestV128Model {
                 manifest.contains("android:name=\"com.renamer.VpnActionService\""))
 
         // ---------- (v) version / build ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
         check("(v) build.sh 1.40 (UPDATED for v1.40), release v1 signing off, no debug by default",
-            buildSh.contains("VER=1.42") /* UPDATED for v1.30 */ && buildSh.contains("--v1-signing-enabled false") &&
+            buildSh.contains("VER=1.43") /* UPDATED for v1.30 */ && buildSh.contains("--v1-signing-enabled false") &&
                 buildSh.contains("if [ \"\${SKIP_DEBUG:-1}\" != \"1\" ]; then"))
 
         println("== TestV128Model: passed=$passed failed=$failed ==")

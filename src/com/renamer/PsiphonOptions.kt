@@ -224,10 +224,24 @@ object PsiphonOptions {
     /** The (IP, SNI) pair that last carried a traffic-verified
      *  fronted tunnel ([CdnFastPathPure.encodeLastGood]); the next
      *  dial ranks it first. Main process only. */
-    fun lastGoodPair(ctx: Context): String =
-        prefs(ctx).getString("psiphon_last_good_pair_v127", "") ?: ""
-    fun setLastGoodPair(ctx: Context, v: String) =
-        prefs(ctx).edit().putString("psiphon_last_good_pair_v127", v).apply()
+    // v1.43 (S8): the last-good pair is PER NETWORK KEY — a winner on
+    // one network (Wi-Fi) never leads the dial on another (a SIM).
+    // The v1.27 global key is still written (older readers), but the
+    // dial reads only the current network's entry.
+    fun lastGoodPair(ctx: Context): String {
+        val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+        return LastGoodByNetPure.forKey(
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_v143", "")), key)
+    }
+    fun setLastGoodPair(ctx: Context, v: String) {
+        val key = try { NetworkProfile.currentKey(ctx) } catch (_: Exception) { "unknown" }
+        val map = LastGoodByNetPure.put(
+            LastGoodByNetPure.decode(prefs(ctx).getString("psiphon_last_good_by_net_v143", "")), key, v)
+        prefs(ctx).edit()
+            .putString("psiphon_last_good_pair_v127", v)
+            .putString("psiphon_last_good_by_net_v143", LastGoodByNetPure.encode(map))
+            .apply()
+    }
 
     // ---------- v1.35 (item A): live-DNS anycast IPs ----------
     /** The IPs the dial SNIs resolved to at connect time and that

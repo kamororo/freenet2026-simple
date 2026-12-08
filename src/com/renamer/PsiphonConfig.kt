@@ -292,7 +292,12 @@ object PsiphonConfig {
         @Suppress("NAME_SHADOWING") val verifiedPairs = akamaiPlan.pairs
         val preresolved = if (akamaiPlan.pin != null) AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
             else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
-        val poolSize = if (PsiphonOptions.optimizedMode(opts)) PsiphonConfigPure.OPTIMIZED_WORKER_POOL_SIZE else PsiphonConfigPure.CONNECTION_WORKER_POOL_SIZE
+        // v1.43 (S11): a dial whose map holds ONE verified IP (e.g. the
+        // Akamai pin on a single edge) uses a smaller worker pool — 12
+        // workers on one edge is self-inflicted throttling.
+        val poolSize = WorkerPoolPure.forDial(
+            if (PsiphonOptions.optimizedMode(opts)) PsiphonConfigPure.OPTIMIZED_WORKER_POOL_SIZE else PsiphonConfigPure.CONNECTION_WORKER_POOL_SIZE,
+            PsiphonMethodsPure.sanitizeMethod(method), verifiedPairs.map { it.ip.trim() }.distinct().size)
         // v1.24 (Bug 1): the isolated datastore + the fetch
         // switches are a pure function of (method, provider)
         // — the service derives the SAME dir and the SAME
@@ -465,7 +470,10 @@ object PsiphonConfig {
         @Suppress("NAME_SHADOWING") val verifiedPairs = akamaiPlan.pairs
         val preresolved = if (akamaiPlan.pin != null) AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
             else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
-        val poolSize = if (PsiphonOptions.optimizedMode(opts)) PsiphonConfigPure.OPTIMIZED_WORKER_POOL_SIZE else PsiphonConfigPure.CONNECTION_WORKER_POOL_SIZE
+        // v1.43 (S11): same single-IP pool rule as buildConfigJson.
+        val poolSize = WorkerPoolPure.forDial(
+            if (PsiphonOptions.optimizedMode(opts)) PsiphonConfigPure.OPTIMIZED_WORKER_POOL_SIZE else PsiphonConfigPure.CONNECTION_WORKER_POOL_SIZE,
+            PsiphonMethodsPure.sanitizeMethod(method), verifiedPairs.map { it.ip.trim() }.distinct().size)
         val splitRegions = if (PsiphonOptions.splitTunnelIr(opts) && method == PsiphonMethodsPure.METHOD_DIRECT) listOf("IR") else emptyList()
         // v1.24 (Bug 1): same isolation derivation as
         // buildConfigJson (method + provider from the same

@@ -509,7 +509,9 @@ object PsiphonConnect {
 
     /** The four proof inputs, read fresh from the system. */
     fun disconnectProofInputs(ctx: Context, sinceMs: Long): DisconnectProofPure.ProofInputs {
-        val marker = TunStopHandshakePure.markerProven(readTunStoppedMarkerContent(ctx), sinceMs)
+        // v1.43 (B14): a marker written by ANOTHER run's teardown (a
+        // superseded run's late marker) never proves this stop.
+        val marker = TeardownMarkerPure.provenFor(readTunStoppedMarkerContent(ctx), sinceMs, lastStartedInvocation)
         val serviceDead = isPsiphonServiceDead(ctx)
         val vpnGone = isVpnTransportGone(ctx)
         val heartbeatAbsent = !isHeartbeatFresh(ctx)
@@ -542,7 +544,7 @@ object PsiphonConnect {
     private fun waitForProvenMarker(ctx: Context, sinceMs: Long, budgetMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + budgetMs
         while (System.currentTimeMillis() < deadline) {
-            if (TunStopHandshakePure.markerProven(readTunStoppedMarkerContent(ctx), sinceMs)) return true
+            if (TeardownMarkerPure.provenFor(readTunStoppedMarkerContent(ctx), sinceMs, lastStartedInvocation)) return true
             try { Thread.sleep(200) } catch (_: InterruptedException) { return false }
         }
         return false
@@ -756,8 +758,17 @@ object PsiphonConnect {
         // v1.39 (F): the dead-tunnel marker is per-tap.
         lastDeadTunnelNextIp = ""
         val storedMethod = try { PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT }
-        if (methodOverride == null && PsiphonMethodsPure.isAutoMethod(storedMethod)) {
-            return connectAutoMethod(ctx, log, budgetMs, exitOverride)
+        val storedProvider = try { PsiphonOptions.cdnProvider(ctx) } catch (_: Exception) { PsiphonMethodsPure.CDN_AUTO }
+        // v1.43 (audit §5, user approval 2026-12-08): Psiphon «خودکار»
+        // — the method auto, or cdn with provider auto — is the ONE
+        // fixed ladder WARP+Psiphon → Akamai → Fastly → Bunny → Edge
+        // (connectAutoLadder). A manual provider pick stays locked
+        // (connectWithRetry's pinned branch, unchanged + the B5 fix).
+        if (methodOverride == null && PsiphonEntryPure.usesLadder(storedMethod, storedProvider)) {
+            val region = exitOverride
+                ?: try { PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx)) } catch (_: Exception) { null }
+                ?: ""
+            return connectAutoLadder(ctx, log, region, "psiphon-auto", AutoLadderPure.PSIPHON_AUTO_CAP_MS)
         }
         return connectWithRetry(ctx, log, budgetMs, exitOverride, methodOverride)
     }
@@ -1151,240 +1162,284 @@ object PsiphonConnect {
         budgetMs: Long,
         exitOverride: String?,
     ): Boolean {
+        // v1.43 (B1/B2/B3/B19, audit §1b): the v1.27–v1.42 tier ladder
+        // (12 s tiers, last-winner reorder, 10-min provider demotion,
+        // 0-pair fail-fast, strict edge tier, full teardown between
+        // tiers) is REPLACED by the one fixed ladder below. Kept as a
+        // name only, for the (CDN, provider auto) branch of
+        // connectOneMethod.
+        val region = exitOverride
+            ?: try { PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx)) } catch (_: Exception) { null }
+            ?: ""
+        return connectAutoLadder(ctx, log, region, "psiphon-auto", AutoLadderPure.PSIPHON_AUTO_CAP_MS)
+    }
+
+    /** v1.43 (B5): the last background pair verify (thread, provider,
+     *  start, result) — the in-tap retry joins it and dials its output. */
+    @Volatile private var bgVerifyThread: Thread? = null
+    @Volatile private var bgVerifyProvider: String = ""
+    @Volatile private var bgVerifyStartedMs: Long = 0L
+    @Volatile private var bgVerifyResult: List<PsiphonConfigPure.VerifiedSniPair>? = null
+    private const val BG_VERIFY_REUSE_MS = 90_000L
+
+    /** v1.43: step 1 always leaves the Psiphon dial over the leg at least
+     *  this much of its 34 s. */
+    private const val LADDER_MIN_CHAIN_DIAL_MS = 10_000L
+
+    /** v1.43: what the last ladder step ended on (the fail-line reason). */
+    @Volatile var lastStepOutcome: String = ""
+
+    /** v1.43: the last ladder step ended with the :psiphon service HELD
+     *  (TUN + notification kept for an in-place redial). False when the
+     *  service tore itself down (a failed| verdict) or never started —
+     *  the next step then waits for the old instance to be gone first. */
+    @Volatile private var lastStepHeld: Boolean = false
+
+    /** v1.43: the step-1 WARP leg must go once the next step's
+     *  controller has started (§5.1 "stop the WARP leg only after step
+     *  2's controller has started"). */
+    @Volatile private var pendingLegStop: Boolean = false
+
+    /** v1.43 (S9): the SOCKS address of the live chain leg — the fixed
+     *  1819 session, or a reused warm session's port. */
+    @Volatile var activeLegSocks: String = WARP_LEG_SOCKS
+
+    /** v1.43: one ladder step's context for [connectOneMethod]. */
+    data class LadderCtx(
+        val step: AutoLadderPure.Step,
+        /** keep the :psiphon TUN + notification for the next step */
+        val hold: Boolean,
+        /** a held service from the previous step may be redialled in place */
+        val redial: Boolean,
+        val stepBudgetMs: Long,
+        val notifText: String,
+        val stopLegAfterStart: Boolean,
+    )
+
+    /**
+     * v1.43 — THE Psiphon auto ladder (audit §5.1; user approval
+     * 2026-12-08). One fixed order — WARP+Psiphon → Akamai → Fastly →
+     * Bunny → Edge — never reordered (no last-winner memory), never
+     * filtered (no provider demotion), every step tried until one
+     * verifies real traffic, the user cancels, or the cap ([capMs]:
+     * 150 s Psiphon «خودکار»; global auto passes what is left of its
+     * 170 s) is spent. A step is skipped only when it is structurally
+     * impossible (no WARP record for step 1; 0 entries for the step in
+     * [region]) — logged, never re-targeted to the auto exit. Budgets
+     * per step (34/24/26/12/20 s, short 12/10 s budgets for a single-IP
+     * Akamai pin / 0 pairs) are measured from the service start and
+     * extended once by 15 s when the step shows progress. Between
+     * steps the :psiphon service HOLDS its TUN + notification and the
+     * next step redials in place (no disconnect, no failed| flicker).
+     * Every step logs "Auto ladder step N/5 <name> start/ok/fail".
+     */
+    fun connectAutoLadder(
+        ctx: Context,
+        log: (String) -> Unit,
+        region: String,
+        mode: String,
+        capMs: Long,
+    ): Boolean {
         val startedAt = System.currentTimeMillis()
         lastFailureUserText = ""
+        lastNoticeUserText = ""
+        pendingLegStop = false
+        val r = AutoLadderPure.normRegion(region)
         val cdn = PsiphonMethodsPure.METHOD_CDN
-        val wantedExit = exitOverride
-            ?: PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx))
-            ?: ""
+        val direct = PsiphonMethodsPure.METHOD_DIRECT
         val all = try { PsiphonConfig.serverEntries(ctx) } catch (_: Exception) { emptyList() }
         if (all.isEmpty()) {
-            log("Psiphon CDN auto: no server entries (bundled list not installed yet)")
+            log("AutoLadder: no server entries (bundled list not installed yet)")
             return false
         }
-        fun dialableFor(tier: String, region: String): Int = try {
-            PsiphonConfigPure.dialableCount(
-                PsiphonConfigPure.filterEntriesForDial(all, cdn, CdnFastPathPure.providerForTier(tier)),
-                cdn, region)
+        val hasWarpRecord = try { WarpFree.loadAll(ctx).isNotEmpty() } catch (_: Exception) { false }
+        val liveRegions = try { PsiphonOptions.liveRegions(ctx).map { it.uppercase() }.toSet() } catch (_: Exception) { emptySet() }
+        fun dialable(kind: AutoLadderPure.StepKind): Int = try {
+            if (kind == AutoLadderPure.StepKind.WARP_PSIPHON) {
+                val n = PsiphonConfigPure.dialableCount(
+                    PsiphonConfigPure.filterEntriesForDial(all, direct, PsiphonMethodsPure.CDN_AUTO), direct, r)
+                // Psiphon's live egress list counts for the chain (the
+                // shared datastore holds more than the bundled list).
+                if (n == 0 && r.isNotBlank() && r in liveRegions) -1 else n
+            } else {
+                PsiphonConfigPure.dialableCount(
+                    PsiphonConfigPure.filterEntriesForDial(all, cdn, kind.provider), cdn, r)
+            }
         } catch (_: Exception) { -1 }
-        var region = wantedExit
-        var counts = CdnFastPathPure.AUTO_TIER_ORDER.associateWith { dialableFor(it, region) }
-        if (region.isNotBlank() && counts.values.all { it == 0 }) {
-            log("Psiphon CDN auto: no fronted server in exit $region for any CDN — falling back to auto exit at once")
-            region = ""
-            counts = CdnFastPathPure.AUTO_TIER_ORDER.associateWith { dialableFor(it, region) }
-        }
-        val allFronted = try {
-            PsiphonConfigPure.candidatesForDial(all, cdn, PsiphonMethodsPure.CDN_AUTO, region, null)
-        } catch (_: Exception) { emptyList() }
-        // The pairs: verified ONCE for every tier (short budget,
-        // early stop, known-fast IPs first).
-        val stored = try {
-            PsiphonAutoScanner.filterDemotedPairs(ctx,
-                PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx)))
-        } catch (_: Exception) { emptyList() }
-        val fresh = try {
-            stored.isNotEmpty() && PsiphonAutoScanner.preresolveFresh(ctx) &&
-                PsiphonConfigPure.pairsCoverDialSnis(stored, allFronted) &&
-                PsiphonAutoScanner.preresolveNetworkMatches(ctx) &&
-                // v1.38 (item A): same thin-set rule as the pinned
-                // dial — a 1-pair set never skips the ladder's verify.
-                FreshSkipPure.skipEligible(stored)
-        } catch (_: Exception) { false }
-        if (fresh) {
-            log("Psiphon CDN auto: pair verify skipped — fresh (< 1 h) verified pairs cover every tier (${stored.size} pairs)")
-            // v1.35 (item A): the fresh skip still gets the
-            // live-DNS top-up — the dial SNIs resolve right now
-            // and any new anycast answers join the stored pairs.
-            try { PsiphonAutoScanner.topUpLiveDnsPairs(ctx, allFronted, log) } catch (t: Throwable) {
-                log("Psiphon CDN auto: live-DNS top-up threw ${t.javaClass.simpleName} — tiers dial with the stored pairs")
+        val steps = AutoLadderPure.steps(r)
+        val skipReasons = steps.associate { st -> st.n to AutoLadderPure.skipReason(st.kind, hasWarpRecord, dialable(st.kind), r) }
+        log(AutoLadderPure.ladderStartLine(mode, r,
+            steps.mapNotNull { st -> skipReasons[st.n]?.let { "${st.n} ${st.kind.label}: $it" } }, capMs))
+        // S2 / B13: one pair verify PER PROVIDER, all started now, in
+        // parallel; a step waits <= 3 s for its own provider.
+        val verifies = startLadderVerifies(ctx, all, r, log)
+        val runnable = steps.filter { skipReasons[it.n] == null }
+        val results = ArrayList<AutoLadderPure.StepResult>()
+        // held: a service from an earlier step is HELD (TUN + notification
+        // up) and the next start redials it in place. dying: an earlier
+        // step's service tore itself down (failed| verdict) or was left
+        // dialling without a hold — wait for it to be gone first.
+        var held = false
+        var dying = false
+        for (step in steps) {
+            if (SimpleConnect.cancelled) { log("AutoLadder: cancelled"); break }
+            val skip = skipReasons[step.n]
+            if (skip != null) {
+                log(AutoLadderPure.skipLine(step, skip))
+                results += AutoLadderPure.StepResult(step, "skip", 0L)
+                continue
             }
-        } else if (!SimpleConnect.cancelled) {
-            tierStatus(ctx, "سایفون: تأیید آی‌پی‌های CDN…", "Psiphon: verifying CDN IPs…")
-            try { PsiphonAutoScanner.verifyDialPairs(ctx, allFronted, log) } catch (t: Throwable) {
-                log("Psiphon CDN auto: pair verify threw ${t.javaClass.simpleName} — tiers dial with the stored pairs")
-            }
-        }
-        if (SimpleConnect.cancelled) { log("Psiphon CDN auto: cancelled"); return false }
-        val pairsNow = try {
-            PsiphonAutoScanner.filterDemotedPairs(ctx,
-                PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx)))
-        } catch (_: Exception) { emptyList() }
-        // The edge tier is dialled only when the user's own CDN
-        // edge IPs cover at least one fronted entry (else its dial
-        // fails at once by design — v1.26 edge rule).
-        val edgeCovered = try {
-            // v1.28 (item 8): the same strict edge rule as the edge pick.
-            // v1.37 (item B): the same empty-store rule too — with 0
-            // stored edge IPs the pairs cover the edge tier directly
-            // (no store gate), so a fresh install keeps the edge tier.
-            val edgeIps = EdgeStrictPure.edgeOnlyIps(PsiphonOptions.cdnEdgeIpsFor(ctx, PsiphonMethodsPure.CDN_EDGE)) { CdnPools.detect(it) }
-            val edgeCands = PsiphonConfigPure.candidatesForDial(all, cdn, PsiphonMethodsPure.CDN_EDGE, region, null)
-            val keys = PsiphonConfigPure.verifiedPreresolvedCidrs(
-                EdgeEmptyStorePure.edgePairs(pairsNow, edgeIps), EdgeStrictPure.edgeOnlyEntries(edgeCands)).keys
-            EdgeStrictPure.edgeDialEntries(edgeCands, keys).isNotEmpty()
-        } catch (_: Exception) { false }
-        val specificUnion = HashSet<String>()
-        for (p in listOf(PsiphonMethodsPure.CDN_AKAMAI, PsiphonMethodsPure.CDN_FASTLY, PsiphonMethodsPure.CDN_BUNNY)) {
-            try { specificUnion += PsiphonConfigPure.candidatesForDial(all, cdn, p, region, null) } catch (_: Exception) {}
-        }
-        val allFrontedAdds = allFronted.any { it !in specificUnion }
-        // v1.28 (item 10): the last winning tier dials FIRST (user:
-        // "auto walked Akamai → Fastly … and ended on Fastly" — every
-        // tap re-paid the dead Akamai tier before reaching Fastly).
-        val lastWinner = lastAutoTier(ctx)
-        val basePlan = AutoTierMemoryPure.reorder(CdnFastPathPure.autoTierPlan(counts, edgeCovered, allFrontedAdds), lastWinner)
-        // v1.35 (item B): a provider whose tier just failed is
-        // skipped at the START of this tap (never re-burn a full
-        // tier budget on a just-failed provider). The filter never
-        // empties the ladder (all demoted → full plan) and never
-        // drops the all-fronted catch-all tier.
-        val demoted = try { ProviderDemotionPure.demotedProviders(readProviderDemotions(ctx), System.currentTimeMillis()) } catch (_: Exception) { emptySet() }
-        val plan = ProviderDemotionPure.filterPlan(basePlan, demoted)
-        if (plan.size < basePlan.size) {
-            val skipped = basePlan.filter { it !in plan }
-            log("Psiphon CDN auto: skipping just-failed provider(s) " +
-                skipped.joinToString(", ") { CdnFastPathPure.tierLabelEn(it.tier) } + " (demoted ~10 min)")
-        }
-        if (lastWinner != null && plan.firstOrNull()?.tier == lastWinner) {
-            log("Psiphon CDN auto: last winning tier ${CdnFastPathPure.tierLabelEn(lastWinner)} dials first")
-        }
-        log("Psiphon CDN auto: provider ladder " +
-            CdnFastPathPure.AUTO_TIER_ORDER.joinToString(" → ") { t ->
-                "${CdnFastPathPure.tierLabelEn(t)}(${counts[t] ?: "?"})" +
-                    (if (plan.none { it.tier == t }) "[skip]" else "")
-            } + " — each tier isolated + fronted-meek only, exit ${region.ifBlank { "auto" }}")
-        if (plan.isEmpty()) {
-            val userText = "هیچ سرور CDN قابل اتصالی پیدا نشد — در تنظیمات سایفون «اسکن خودکار» را بزن و دوباره امتحان کن"
-            log("Psiphon CDN auto: no tier has a dialable fronted entry — nothing to dial")
-            lastFailureUserText = userText
-            try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
-            return false
-        }
-        val overallMs = if (budgetMs >= 60_000L) maxOf(budgetMs, CdnFastPathPure.AUTO_TOTAL_BUDGET_MS) else budgetMs
-        val overallDeadline = startedAt + overallMs
-        // v1.36 (item B): a tier with NO verified (IP, SNI) pair is
-        // SKIPPED, not dialled — the library would resolve the meek
-        // host on this network's poisoned DNS (log K7wS: 64 s, 0
-        // tunnels, every dial to the one dead IP 2.21.20.147).
-        // v1.37 (item C): the skip stays, but the all-uncovered case
-        // no longer fails the tap at once — the FIRST plan step
-        // dials once as a bounded last resort (10 s, library DNS)
-        // in the dialable.isEmpty() branch below, so a fresh
-        // install (empty stores) can still connect via CDN.
-        // v1.40 (#2a): a tier is covered by a USER pair too —
-        // a tier with no scanned pair but a user-entered pair
-        // for its provider is dialled (the user value is
-        // attempted even when it is the only candidate for
-        // its SNI). The user pairs are re-derived fresh here
-        // (same single source of truth as connectOneMethod).
-        fun tierCovered(tier: String): Boolean = try {
-            val providerForTier = CdnFastPathPure.providerForTier(tier)
-            val tierEntries = PsiphonConfigPure.candidatesForDial(all, cdn, providerForTier, region, null)
-            val userPairs = try { PsiphonAutoScanner.userPairsForDial(ctx, tierEntries, providerForTier) } catch (_: Exception) { emptyList() }
-            PsiphonConfigPure.verifiedPreresolvedCidrs(pairsNow + userPairs, tierEntries).isNotEmpty()
-        } catch (_: Exception) { true }
-        val coveredByTier = plan.associate { it.tier to tierCovered(it.tier) }
-        val dialable = ZeroPairFailFastPure.dialableSteps(plan, coveredByTier)
-        if (dialable.isEmpty()) {
-            // v1.37 (item C): v1.36 failed the whole tap at once
-            // here (no tier has a verified pair). A fresh install
-            // (empty stores) could then NEVER connect via CDN, so
-            // ONE bounded last-resort dial runs instead: the FIRST
-            // plan step, once, on library DNS, with the 10 s
-            // UNVERIFIED_TIER_BUDGET_MS bound (the v1.34 fallback,
-            // bounded so poisoned DNS cannot burn 30–60 s). Only
-            // when that dial also fails does the tap fail — with
-            // the same clear message — and the background
-            // re-verify/re-scan still runs for the next tap.
-            val lastResortStep = LastResortDialPure.ladderLastResortStep(plan, dialable)
-            if (lastResortStep != null && !SimpleConnect.cancelled) {
-                log("Psiphon CDN auto: no tier has a verified (IP, SNI) pair — ONE last-resort dial of " +
-                    "${CdnFastPathPure.tierLabelEn(lastResortStep.tier)} on library DNS (${CdnFastPathPure.UNVERIFIED_TIER_BUDGET_MS / 1000} s budget)")
-                val ok = try {
-                    connectOneMethod(ctx, log, CdnFastPathPure.UNVERIFIED_TIER_BUDGET_MS, region, cdn,
-                        providerOverride = CdnFastPathPure.providerForTier(lastResortStep.tier),
-                        skipPairVerify = true, tierMode = true, lastResort = true)
-                } catch (t: Throwable) {
-                    log("Psiphon CDN auto: last-resort tier ${CdnFastPathPure.tierLabelEn(lastResortStep.tier)} threw ${t.javaClass.simpleName}")
-                    false
-                }
-                if (ok) {
-                    rememberAutoTier(ctx, lastResortStep.tier)
-                    log("Psiphon CDN auto: ${CdnFastPathPure.tierLabelEn(lastResortStep.tier)} connected on the last-resort dial (ladder total ${(System.currentTimeMillis() - startedAt) / 1000}s)")
-                    return true
-                }
-                if (SimpleConnect.cancelled) { log("Psiphon CDN auto: cancelled"); return false }
-                // v1.35 (item B): this provider just failed — the
-                // next tap skips its tier for ~10 min.
-                try { recordProviderDemotion(ctx, CdnFastPathPure.providerForTier(lastResortStep.tier)) } catch (_: Exception) {}
-                log("Psiphon CDN auto: ${CdnFastPathPure.tierLabelEn(lastResortStep.tier)} did not connect on the last-resort dial — no more tiers")
+            // A previous step whose service tore itself down (failed|
+            // verdict) must be GONE before this start, or the start can
+            // land on the dying instance (the v1.27 quiesce, kept for
+            // this case only — a held service is redialled in place).
+            if (dying) {
                 quiesceService(ctx)
+                dying = false
+                held = false
             }
-            val userText = ZeroPairFailFastPure.autoMessageFa()
-            log("Psiphon CDN auto: no tier has a verified (IP, SNI) pair and the last-resort dial did not connect — NOT dialling any more tiers")
-            lastFailureUserText = userText
-            try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
-            try {
-                if (!SimpleConnect.cancelled) {
-                    PsiphonAutoScanner.refreshPairsInBackground(ctx, allFronted, log, verifyFirst = true)
-                }
-            } catch (_: Exception) {}
-            return false
-        }
-        if (dialable.size < plan.size) {
-            val skipped = plan.filter { it !in dialable }
-            log("Psiphon CDN auto: skipping tier(s) with no verified (IP, SNI) pair: " +
-                skipped.joinToString(", ") { CdnFastPathPure.tierLabelEn(it.tier) })
-        }
-        for ((i, step) in dialable.withIndex()) {
-            if (SimpleConnect.cancelled) { log("Psiphon CDN auto: cancelled"); return false }
-            val left = overallDeadline - System.currentTimeMillis()
-            if (left < 5_000L) {
-                log("Psiphon CDN auto: overall budget (${overallMs / 1000}s) spent — ${dialable.size - i} tier(s) not tried")
+            val elapsed = System.currentTimeMillis() - startedAt
+            if (AutoLadderPure.capReached(elapsed, capMs)) {
+                log("AutoLadder: total cap ${capMs / 1000}s reached — steps from ${step.n}/${AutoLadderPure.STEP_COUNT} not started")
                 break
             }
-            val tierBudget = minOf(step.budgetMs, left)
+            val kind = step.kind
+            var zeroPairs = false
+            var akamaiPinIps = -1
+            var pairNote = ""
+            if (kind != AutoLadderPure.StepKind.WARP_PSIPHON) {
+                waitLadderVerify(verifies, kind.provider)
+                try {
+                    val pairsNow = PsiphonAutoScanner.filterDemotedPairs(ctx,
+                        PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx)))
+                    val entries = PsiphonConfigPure.candidatesForDial(all, cdn, kind.provider, r, null)
+                    val userPairs = try { PsiphonAutoScanner.userPairsForDial(ctx, entries, kind.provider) } catch (_: Exception) { emptyList() }
+                    val covered = PsiphonConfigPure.verifiedPreresolvedCidrs(pairsNow + userPairs, entries)
+                    zeroPairs = covered.isEmpty()
+                    if (kind == AutoLadderPure.StepKind.AKAMAI) {
+                        akamaiPinIps = AkamaiSniPure.plan(PsiphonMethodsPure.CDN_AKAMAI, PsiphonOptions.akamaiSni(ctx), pairsNow, entries).pinIps
+                    }
+                    pairNote = if (zeroPairs) "0 verified pairs -> bounded last-resort dial"
+                        else "${covered.values.sumOf { it.size }} verified IP(s) in the map" +
+                            (if (akamaiPinIps >= 0) ", Akamai pin on $akamaiPinIps IP(s)" else "")
+                } catch (_: Exception) {}
+            } else {
+                pairNote = "WARP leg <= ${AutoLadderPure.WARP_LEG_MS / 1000}s, Psiphon over it <= ${AutoLadderPure.CHAIN_PSIPHON_MS / 1000}s"
+            }
+            val budget = AutoLadderPure.clampToCap(AutoLadderPure.budgetMs(kind, akamaiPinIps, zeroPairs), elapsed, capMs)
+            val laterRunnable = runnable.any { it.n > step.n }
+            val hold = laterRunnable && !AutoLadderPure.capReached(elapsed + budget, capMs)
+            log(AutoLadderPure.startLine(step, budget, pairNote))
+            tierStatus(ctx, AutoLadderPure.progressFa(step), AutoLadderPure.progressEn(step))
             val t0 = System.currentTimeMillis()
-            log("Psiphon CDN auto: tier ${i + 1}/${dialable.size} — ${CdnFastPathPure.tierLabelEn(step.tier)} " +
-                "(budget ${tierBudget / 1000}s)")
-            tierStatus(ctx,
-                "سایفون: امتحان ${CdnFastPathPure.tierLabelFa(step.tier)} (${i + 1}/${dialable.size})…",
-                "Psiphon: trying ${CdnFastPathPure.tierLabelEn(step.tier)} (${i + 1}/${dialable.size})…")
+            lastStepOutcome = ""
+            lastStepHeld = false
+            val invBefore = lastStartedInvocation
+            val stopLeg = pendingLegStop && kind != AutoLadderPure.StepKind.WARP_PSIPHON
             val ok = try {
-                connectOneMethod(ctx, log, tierBudget, region, cdn,
-                    providerOverride = CdnFastPathPure.providerForTier(step.tier),
-                    skipPairVerify = true, tierMode = true)
+                connectOneMethod(ctx, log, budget, r, kind.method,
+                    providerOverride = if (kind.method == cdn) kind.provider else null,
+                    skipPairVerify = true, tierMode = true,
+                    lastResort = zeroPairs && kind.method == cdn,
+                    ladder = LadderCtx(step, hold, held, budget, AutoLadderPure.progressFa(step), stopLeg))
             } catch (t: Throwable) {
-                log("Psiphon CDN auto: tier ${CdnFastPathPure.tierLabelEn(step.tier)} threw ${t.javaClass.simpleName}")
+                lastStepOutcome = "threw ${t.javaClass.simpleName}"
                 false
             }
-            val took = (System.currentTimeMillis() - t0) / 1000
+            if (stopLeg && lastStartedInvocation != invBefore) pendingLegStop = false
+            val took = System.currentTimeMillis() - t0
             if (ok) {
-                rememberAutoTier(ctx, step.tier)
-                log("Psiphon CDN auto: ${CdnFastPathPure.tierLabelEn(step.tier)} connected in ${took}s " +
-                    "(ladder total ${(System.currentTimeMillis() - startedAt) / 1000}s)")
+                log(AutoLadderPure.okLine(step, took))
+                results += AutoLadderPure.StepResult(step, "OK", took)
+                log(AutoLadderPure.summaryLine(results, System.currentTimeMillis() - startedAt))
+                if (pendingLegStop) {
+                    pendingLegStop = false
+                    try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
+                }
                 return true
             }
-            if (SimpleConnect.cancelled) { log("Psiphon CDN auto: cancelled"); return false }
-            // v1.35 (item B): this provider just failed — the
-            // next tap skips its tier for ~10 min. (The
-            // all-fronted tier records nothing: "auto" is not a
-            // provider and its tier is never skipped.)
-            try { recordProviderDemotion(ctx, CdnFastPathPure.providerForTier(step.tier)) } catch (_: Exception) {}
-            log("Psiphon CDN auto: ${CdnFastPathPure.tierLabelEn(step.tier)} did not connect (${took}s) — next tier")
-            quiesceService(ctx)
+            if (SimpleConnect.cancelled) {
+                log(AutoLadderPure.failLine(step, "cancelled", took))
+                results += AutoLadderPure.StepResult(step, "cancelled", took)
+                break
+            }
+            log(AutoLadderPure.failLine(step, lastStepOutcome, took))
+            results += AutoLadderPure.StepResult(step, "fail", took)
+            // Only a step that really started the service changes what is
+            // left behind (held, or dying after a failed| verdict).
+            if (lastStartedInvocation != invBefore) {
+                held = hold && lastStepHeld
+                dying = !held
+            }
+            if (kind == AutoLadderPure.StepKind.WARP_PSIPHON) pendingLegStop = true
+            if (!AutoLadderPure.continuesAfterFailure(SimpleConnect.cancelled, System.currentTimeMillis() - startedAt, capMs)) {
+                if (!SimpleConnect.cancelled) log("AutoLadder: total cap ${capMs / 1000}s reached after step ${step.n}")
+            }
         }
-        val userText = "سایفون از هیچ‌کدام از CDNها (Akamai، Fastly، Bunny، لبهٔ CDN) وصل نشد — «اسکن خودکار» را در تنظیمات سایفون بزن و دوباره امتحان کن"
-        log("Psiphon CDN auto: every tier failed (${(System.currentTimeMillis() - startedAt) / 1000}s) — one background re-verify/re-scan for the next tap")
+        log(AutoLadderPure.summaryLine(results, System.currentTimeMillis() - startedAt))
+        // Nothing connected: the held service (if any) and the step-1
+        // leg go now — no orphan TUN, no orphan leg.
+        quiesceService(ctx)
+        if (pendingLegStop) {
+            pendingLegStop = false
+            try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
+        }
+        if (SimpleConnect.cancelled) return false
+        val userText = AutoLadderPure.failureUserTextFa(r, results.filter { it.outcome != "skip" })
         lastFailureUserText = userText
         try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
         try {
-            if (!SimpleConnect.cancelled) {
-                PsiphonAutoScanner.refreshPairsInBackground(ctx, allFronted, log, verifyFirst = true)
-            }
+            val allFronted = PsiphonConfigPure.candidatesForDial(all, cdn, PsiphonMethodsPure.CDN_AUTO, r, null)
+            PsiphonAutoScanner.refreshPairsInBackground(ctx, allFronted, log, verifyFirst = true)
         } catch (_: Exception) {}
         return false
+    }
+
+    /** v1.43 (S2): start one pair verify per CDN provider, in parallel.
+     *  A provider whose stored pairs are fresh (< 1 h, same network,
+     *  cover its dial SNIs, thick enough) is not re-verified. */
+    private fun startLadderVerifies(ctx: Context, all: List<String>, region: String, log: (String) -> Unit): Map<String, Thread> {
+        val out = LinkedHashMap<String, Thread>()
+        val stored = try {
+            PsiphonAutoScanner.filterDemotedPairs(ctx, PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(ctx)))
+        } catch (_: Exception) { emptyList() }
+        val freshStore = try {
+            stored.isNotEmpty() && PsiphonAutoScanner.preresolveFresh(ctx) &&
+                PsiphonAutoScanner.preresolveNetworkMatches(ctx) && FreshSkipPure.skipEligible(stored)
+        } catch (_: Exception) { false }
+        for (p in listOf(PsiphonMethodsPure.CDN_AKAMAI, PsiphonMethodsPure.CDN_FASTLY, PsiphonMethodsPure.CDN_BUNNY)) {
+            val entries = try { PsiphonConfigPure.candidatesForDial(all, PsiphonMethodsPure.METHOD_CDN, p, region, null) } catch (_: Exception) { emptyList() }
+            if (entries.isEmpty()) continue
+            if (freshStore && try { PsiphonConfigPure.pairsCoverDialSnis(stored, entries) } catch (_: Exception) { false }) {
+                log("AutoLadder: ${PsiphonMethodsPure.providerDisplayName(p)} pairs are fresh (< 1 h, this network) — no verify needed")
+                continue
+            }
+            out[p] = Thread({
+                try {
+                    PsiphonAutoScanner.verifyDialPairs(ctx, entries, log, evictStale = false, mergeLiveDns = true)
+                } catch (t: Throwable) {
+                    log("AutoLadder: ${PsiphonMethodsPure.providerDisplayName(p)} pair verify threw ${t.javaClass.simpleName}")
+                }
+            }, "ladder-verify-$p").apply { isDaemon = true; start() }
+        }
+        if (out.isNotEmpty()) {
+            log("AutoLadder: pair verify started in parallel for ${out.keys.joinToString(", ") { PsiphonMethodsPure.providerDisplayName(it) }} " +
+                "(one pool per provider; a step waits <= ${AutoLadderPure.PAIR_WAIT_MS / 1000}s for its own)")
+        }
+        return out
+    }
+
+    /** v1.43 (S2): a step waits at most 3 s for its provider's verify
+     *  (edge: for all of them, 3 s in total), then dials what is stored. */
+    private fun waitLadderVerify(verifies: Map<String, Thread>, provider: String) {
+        val threads = if (provider == PsiphonMethodsPure.CDN_EDGE) verifies.values.toList()
+            else listOfNotNull(verifies[provider])
+        val until = System.currentTimeMillis() + AutoLadderPure.PAIR_WAIT_MS
+        for (t in threads) {
+            val left = until - System.currentTimeMillis()
+            if (left <= 0) break
+            try { t.join(left) } catch (_: InterruptedException) { break }
+        }
     }
 
     /** v1.27: between two auto tiers — make sure the previous
@@ -1439,6 +1494,10 @@ object PsiphonConnect {
         // failing fast (log M8F4: ZERO "last-resort" lines — the
         // pinned path never reached it).
         pinned: Boolean = false,
+        // v1.43: a step of the fixed auto ladder (connectAutoLadder) —
+        // hold / redial the :psiphon TUN between steps, the step
+        // budgets, no exit fallback, no full stop on a step give-up.
+        ladder: LadderCtx? = null,
     ): Boolean {
         val startedAt = System.currentTimeMillis()
         lastFailureUserText = ""
@@ -1475,7 +1534,7 @@ object PsiphonConnect {
         // fronted-meek-only dial with a short budget. (v1.26 dialled
         // auto as ONE shared-datastore, unlimited dial — PD3y.)
         if (runMethod == PsiphonMethodsPure.METHOD_CDN && providerOverride == null &&
-            provider == PsiphonMethodsPure.CDN_AUTO) {
+            provider == PsiphonMethodsPure.CDN_AUTO && ladder == null) {
             return connectCdnAutoTiers(ctx, log, budgetMs, exitOverride)
         }
         val chained = runMethod == PsiphonMethodsPure.METHOD_DIRECT
@@ -1508,6 +1567,11 @@ object PsiphonConnect {
             }
             log("Psiphon: status says connected but the heartbeat is stale — stale session; stopping it and connecting fresh (no probe)")
             stop(ctx)
+        } else if (ladder?.redial == true && status(ctx).startsWith("connecting|")) {
+            // v1.43 (B11/S5): the previous ladder step's service is HELD
+            // (TUN + notification up, controller stopping) — this step
+            // redials it in place; it is not an orphan.
+            log("Psiphon: ladder step ${ladder.step.n}/${AutoLadderPure.STEP_COUNT} — the previous step's service is held; redialling in place (no teardown)")
         } else if (status(ctx).startsWith("connecting|")) {
             // v1.19 (cNBB supersede): a "connecting|" status with
             // no live main-process claim behind it is an ORPHANED
@@ -1599,6 +1663,7 @@ object PsiphonConnect {
                 "برای ارائه‌دهندهٔ $display در خروج ${exit.ifBlank { "خودکار" }} سرور کارآمدی پیدا نشد — ارائه‌دهندهٔ دیگری امتحان نمی‌شود"
             }
             log("Psiphon: no dialable servers for CDN provider $display (method=cdn region=${exit.ifBlank { "auto" }}) in ${entries.size} entries — NOT dialling another provider, NOT falling back to the WARP chain")
+            lastStepOutcome = "0 entries for $display in ${exit.ifBlank { "auto" }}"
             lastFailureUserText = userText
             try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
             // v1.25 (item 2d) — FAILURE (iii): zero dialable
@@ -1621,6 +1686,13 @@ object PsiphonConnect {
             exit.uppercase() in (try { PsiphonOptions.liveRegions(ctx) } catch (_: Exception) { emptySet() }).map { it.uppercase() }) {
             log("Psiphon: region $exit is not in the bundled list but Psiphon reports it live — dialling it")
             dialable = -1
+        }
+        if (dialable == 0 && exit.isNotBlank() && ladder != null) {
+            // v1.43 (C): a ladder step with a location NEVER falls back
+            // to the auto exit — the step is skipped (the ladder logs it).
+            lastStepOutcome = "0 entries in region ${exit.uppercase()}"
+            log("Psiphon: no dialable servers for method=$runMethod region=$exit — ladder step skipped (NOT re-targeted to the auto exit)")
+            return false
         }
         if (dialable == 0 && exit.isNotBlank()) {
             log("Psiphon: no dialable servers for method=$runMethod region=$exit in ${entries.size} entries — NOT dialling; falling back to auto at once")
@@ -1811,14 +1883,43 @@ object PsiphonConnect {
                 // thread writes the pair store for the NEXT tap;
                 // that is the background refresh's job, not this
                 // dial's.
-                Thread({
-                    try {
-                        pairResult[0] = PsiphonAutoScanner.verifyDialPairs(ctx, cdnCandidates, log)
-                    } catch (t: Throwable) {
-                        log("Psiphon pair verify threw: ${t.javaClass.simpleName}: ${t.message} — continuing without preresolved pairs")
-                        pairResult[0] = emptyList()
-                    }
-                }, "psiphon-pair-verify").apply { isDaemon = true; start() }
+                // v1.43 (B5, log SEQb 17:06:18): the in-tap RETRY
+                // (forceFreshVerify) used to dial the stale pair the
+                // fresh verify dropped 8 s later. Now the retry JOINS a
+                // verify (bounded RetryVerifyPure.JOIN_VERIFY_MAX_MS):
+                // attempt 1's background verify when it ran for this
+                // provider (it finished during attempt 1's 28 s), else a
+                // fresh one — and dials its OUTPUT.
+                val prev = bgVerifyThread
+                if (RetryVerifyPure.joinsVerify(forceFreshVerify) && prev != null && bgVerifyProvider == provider &&
+                    System.currentTimeMillis() - bgVerifyStartedMs < BG_VERIFY_REUSE_MS) {
+                    try { prev.join(RetryVerifyPure.JOIN_VERIFY_MAX_MS) } catch (_: InterruptedException) {}
+                    pairResult[0] = bgVerifyResult
+                    log("Psiphon pair verify (retry): attempt 1's verify ${if (prev.isAlive) "still running after ${RetryVerifyPure.JOIN_VERIFY_MAX_MS / 1000}s — dialling the store re-read" else "finished — the retry dials ITS output (${bgVerifyResult?.size ?: 0} pairs; dropped pairs are gone)"}")
+                    null
+                } else {
+                    val th = Thread({
+                        try {
+                            val r = PsiphonAutoScanner.verifyDialPairs(ctx, cdnCandidates, log)
+                            pairResult[0] = r
+                            bgVerifyResult = r
+                        } catch (t: Throwable) {
+                            log("Psiphon pair verify threw: ${t.javaClass.simpleName}: ${t.message} — continuing without preresolved pairs")
+                            pairResult[0] = emptyList()
+                        }
+                    }, "psiphon-pair-verify")
+                    bgVerifyResult = null
+                    bgVerifyProvider = provider
+                    bgVerifyStartedMs = System.currentTimeMillis()
+                    bgVerifyThread = th
+                    th.apply { isDaemon = true; start() }
+                    if (RetryVerifyPure.joinsVerify(forceFreshVerify)) {
+                        try { th.join(RetryVerifyPure.JOIN_VERIFY_MAX_MS) } catch (_: InterruptedException) {}
+                        log("Psiphon pair verify (retry): joined ${if (th.isAlive) "— still running after ${RetryVerifyPure.JOIN_VERIFY_MAX_MS / 1000}s, dialling the store re-read" else "— the retry dials its output (${pairResult[0]?.size ?: 0} pairs)"}")
+                        if (th.isAlive) pairResult[0] = null
+                        null
+                    } else th
+                }
             }
         } else if (PsiphonAutoScanner.preresolveFresh(ctx) && PsiphonAutoScanner.preresolveNetworkMatches(ctx)) {
             log("Psiphon pre-resolve: skipped — fresh (< 1 h) results already stored")
@@ -1853,12 +1954,14 @@ object PsiphonConnect {
             // v1.28 (item 11): a WARP-leg failure is retried inside
             // the tap too (counts as a real attempt).
             lastAttemptReachedDial = true
-            val legUp = raiseWarpLeg(ctx, log, startedAt, budgetMs, methodOverride)
+            val legUp = raiseWarpLeg(ctx, log, startedAt, budgetMs, methodOverride,
+                legCapOverrideMs = if (ladder != null) AutoLadderPure.WARP_LEG_MS else null)
             if (!legUp) {
                 log("Psiphon: WARP leg failed — chain aborted (Psiphon never started)")
+                lastStepOutcome = "warp-leg-failed"
                 return false
             }
-            upstreamProxyUrl = "socks5://$WARP_LEG_SOCKS"
+            upstreamProxyUrl = "socks5://$activeLegSocks"
             log(ConnectTracePure.phaseLine("Chain: outer leg ready — starting Psiphon through it",
                 System.currentTimeMillis() - startedAt))
         } else {
@@ -2258,11 +2361,19 @@ object PsiphonConnect {
         val svcLinesBefore = if (svcLogCleared) 0 else try {
             serviceLogFile(ctx).readLines().count { it.isNotBlank() }
         } catch (_: Exception) { 0 }
-        val ok = startService(ctx, configJson, exitForDial, log, runMethod, provider, invocationId)
+        val ok = startService(ctx, configJson, exitForDial, log, runMethod, provider, invocationId, ladder,
+            legSocks = if (chained) activeLegSocks else "")
         if (!ok) {
             log("Psiphon: could not start the :psiphon service")
+            lastStepOutcome = "service did not start"
             try { clearConnectingStatus(ctx) } catch (_: Exception) {}
             return false
+        }
+        // v1.43 (§5.1): the step-1 WARP leg goes only once this (later)
+        // step's controller start has been requested.
+        if (ladder?.stopLegAfterStart == true && !chained) {
+            try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
+            log("Psiphon: step-1 WARP leg stopped (step ${ladder.step.n} has started)")
         }
 
         // Wait for the service's verdict. Every poll drains the
@@ -2279,7 +2390,13 @@ object PsiphonConnect {
         // bound (UNVERIFIED_TIER_BUDGET_MS) — poisoned DNS can burn
         // at most ~10 s, never the 260 s connect budget. Any other
         // dial keeps its budget.
-        val dialBudgetMs = LastResortDialPure.dialBudgetMs(budgetMs, lastResortDial)
+        // v1.43: a ladder step dials its own step budget (the ladder
+        // already chose the short 12/10 s budget for a 0-pair / single-
+        // IP step); step 1 gets what is left of its 34 s after the leg.
+        val dialBudgetMs = if (ladder != null) {
+            if (chained) AutoLadderPure.chainDialBudgetMs(ladder.stepBudgetMs, System.currentTimeMillis() - startedAt)
+            else budgetMs
+        } else LastResortDialPure.dialBudgetMs(budgetMs, lastResortDial)
         // v1.40 (#1b): the deadline is EXTENDABLE, once, by the
         // judge grace — a live tunnel (the service's judging
         // signal or live-bytes signal, matched on THIS
@@ -2317,7 +2434,24 @@ object PsiphonConnect {
             drained = next
             serviceLogDrainedUpTo = next
             for (line in lines) log(line)
+            // v1.43 (S6): the Bunny step ends at its first meek 404 /
+            // single-server verdict (its one entry is server-side dead).
+            if (ladder != null && lines.any { AutoLadderPure.bunnyFailFast(ladder.step.kind, it) }) {
+                lastStepOutcome = "meek-404 (server-side, Bunny fail-fast)"
+                if (LadderHoldPure.stopOnGiveUp(ladder.hold)) { try { stopAndWait(ctx) } catch (_: Exception) {} }
+                else lastStepHeld = true
+                return false
+            }
             val s = status(ctx)
+            // v1.43 (B11/S5): a held step failure — the service keeps its
+            // TUN + notification for the next step (no failed| flicker).
+            val heldReason = LadderHoldPure.stepFailedReason(s, invocationId)
+            if (heldReason != null) {
+                lastStepOutcome = heldReason.ifBlank { "no tunnel" }
+                lastStepHeld = true
+                log("Psiphon: step failed — the service holds the TUN for the next step ($lastStepOutcome)")
+                return false
+            }
             if (s.startsWith("connected|")) {
                 val parts = s.split("|")
                 val country = parts.getOrNull(1) ?: ""
@@ -2444,6 +2578,7 @@ object PsiphonConnect {
                         "the server/edge ${deadIp.ifBlank { "?" }} was demoted and the next candidate is tried (in-tap retry / next ladder tier)")
                 }
                 log("Psiphon: failed — ${s.removePrefix("failed|")}")
+                lastStepOutcome = if (s.startsWith("failed|dead-tunnel-next|")) "dead-tunnel" else s.removePrefix("failed|").take(80)
                 // v1.25 (item 2d) — FAILURE (i): the dial failed
                 // with the cached set. Invalidate the stamp (the
                 // next tap re-verifies) and refresh in the
@@ -2495,6 +2630,16 @@ object PsiphonConnect {
         val (tail, _) = drainServiceLog(ctx, drained)
         for (line in tail) log(line)
         log(PsiphonMethodsPure.timeoutLine(dialBudgetMs / 1000, lastProgress(ctx)))
+        lastStepOutcome = "budget ${dialBudgetMs / 1000}s${if (deadlineExtended) " + ${TierLivePure.JUDGE_GRACE_MS / 1000}s progress extension" else ""} spent, no verified tunnel"
+        // v1.43 (B11/S5): a ladder step that holds does NOT stop the
+        // service — the next step's start redials it in place (the
+        // controller is replaced, the TUN + notification stay).
+        if (ladder != null && !LadderHoldPure.stopOnGiveUp(ladder.hold)) {
+            log("Psiphon: ladder step give-up — service kept (TUN + notification) for the next step's in-place redial")
+            if (chained) pendingLegStop = true
+            lastStepHeld = true
+            return false
+        }
         // v1.11 (3bFt L855): the 60 s timeout returned WITHOUT
         // stopping the service — run 1's ladder survived the
         // give-up and killed run 2's tunnel. The service (and a
@@ -2579,7 +2724,8 @@ object PsiphonConnect {
      * gateway — the record gateway stays the fallback.
      */
     private fun raiseWarpLeg(ctx: Context, log: (String) -> Unit, startedAt: Long, budgetMs: Long,
-                             methodOverride: String? = null): Boolean {
+                             methodOverride: String? = null, legCapOverrideMs: Long? = null): Boolean {
+        activeLegSocks = WARP_LEG_SOCKS
         // The leg needs a WARP record. v1.30: it BUILDS one only for
         // a WARP-based pick (وارپ + exit) or the explicit Psiphon
         // "direct" method (the chain itself) — never for the direct
@@ -2616,8 +2762,41 @@ object PsiphonConnect {
         // (never fail the leg for lack of a scan).
         // v1.32: the per-network dial (gateway + SNI) first — the
         // network's remembered pair, or an SNI scan when it has none.
-        val legDial = try { if (rec != null) WarpDial.prepareForConnect(ctx, rec) { SimpleConnect.cancelled } else null } catch (_: Throwable) { null }
+        // v1.43: in the auto ladder (legCapOverrideMs set) the WARP part
+        // of step 1 — a network-pair SNI scan when this network has no
+        // remembered pair, then the leg — is bounded by the leg cap from
+        // the step start, so Psiphon over the leg keeps its share of the
+        // 34 s step.
+        val ladderWarpDeadline = if (legCapOverrideMs != null) startedAt + legCapOverrideMs else Long.MAX_VALUE
+        val legDial = try {
+            if (rec != null) WarpDial.prepareForConnect(ctx, rec) {
+                SimpleConnect.cancelled || System.currentTimeMillis() > ladderWarpDeadline
+            } else null
+        } catch (_: Throwable) { null }
         var gw = legDial?.gw ?: try { SimpleConnect.pickFastestGateway(ctx, recordGw, log) } catch (_: Exception) { recordGw }
+        // v1.43 (S9): a warm WARP session (held by the SNI scan's real-
+        // traffic test, or a just-verified WARP) is handed over as the
+        // leg — ONLY after it passes a live generate_204 right now. Any
+        // failure stops it and raises a fresh leg exactly as before.
+        try {
+            val warmCarrier = legDial?.carrier ?: rec?.alpn ?: "h2"
+            val warm = AetherBridge.takeWarmSession(gw, warmCarrier, rec?.rung ?: WarpFree.RUNG_AETHER)
+            if (warm != null) {
+                val code = try { WarpIdentity.generate204ThroughSocks(warm.port, 5_000) } catch (_: Exception) { -1 }
+                if (WarmLegPure.useWarm(true, code)) {
+                    activeLegSocks = WarmLegPure.socksUrl(warm.port)
+                    log("Chain: WARP leg = the warm session on ${warm.gatewayIp} (SOCKS $activeLegSocks, live check HTTP $code) — handed over, no re-raise (S9)")
+                    try {
+                        WarpDial.remember(ctx, legDial?.key ?: NetworkProfile.currentKey(ctx), warm.gatewayIp,
+                            AetherCli.dialSni, warm.carrier, "chain leg (warm session) verified")
+                    } catch (_: Exception) {}
+                    return true
+                }
+                log("Chain: the warm WARP session failed its live check (HTTP $code) — stopped; raising a fresh leg (S9 fallback)")
+                try { AetherBridge.stopWarmSession() } catch (_: Exception) {}
+                activeLegSocks = WARP_LEG_SOCKS
+            }
+        } catch (_: Throwable) { activeLegSocks = WARP_LEG_SOCKS }
         val rotation = PsiphonMethodsPure.ChainLegRotation()
         // The leg's time cap is half the connect budget (25–60 s)
         // — the Psiphon dial still needs the other half.
@@ -2627,9 +2806,15 @@ object PsiphonConnect {
         // leg ever started, so a leg could time out having tried
         // zero gateways (deterministic on the auto path). The leg
         // still never runs past the connect's remaining budget.
-        val legCapMs = (budgetMs / 2).coerceIn(25_000, 60_000)
+        // v1.43: the ladder's step 1 caps the leg at 12 s
+        // (AutoLadderPure.WARP_LEG_MS); other callers keep the v1.19 cap.
+        val legCapMs = legCapOverrideMs ?: (budgetMs / 2).coerceIn(25_000, 60_000)
         val legStartMs = System.currentTimeMillis()
-        val legDeadline = minOf(legStartMs + legCapMs, startedAt + budgetMs)
+        // v1.43: the ladder keeps >= LADDER_MIN_CHAIN_DIAL_MS of the step
+        // for the Psiphon dial over the leg.
+        val legDeadline = if (legCapOverrideMs != null)
+            minOf(legStartMs + legCapMs, startedAt + budgetMs - LADDER_MIN_CHAIN_DIAL_MS)
+        else minOf(legStartMs + legCapMs, startedAt + budgetMs)
         var refusedRetries = 0
         while (true) {
             // v1.16 (item 2): a cancel tap MUST stop the
@@ -2778,6 +2963,10 @@ object PsiphonConnect {
 
     private fun nextInvocationId(): Long = synchronized(invocationLock) { ++invocationSeq }
 
+    /** v1.43 (B14): the invocation of the last start actually requested
+     *  (0 = none in this process) — the teardown marker must name it. */
+    @Volatile var lastStartedInvocation: Long = 0L
+
     private fun startService(
         ctx: Context,
         configJson: String,
@@ -2786,9 +2975,19 @@ object PsiphonConnect {
         methodOverride: String,
         cdnProvider: String = PsiphonMethodsPure.CDN_AUTO,
         invocationId: Long = nextInvocationId(),
+        ladder: LadderCtx? = null,
+        legSocks: String = "",
     ): Boolean {
         return try {
             val intent = Intent().apply {
+                // v1.43 (B11/S5): the ladder's hold / redial flags and the
+                // step's notification text; (S9) the chain leg's SOCKS.
+                if (ladder != null) {
+                    putExtra(LadderHoldPure.EXTRA_HOLD, ladder.hold)
+                    putExtra(LadderHoldPure.EXTRA_REDIAL, ladder.redial)
+                    putExtra(LadderHoldPure.EXTRA_NOTIF_TEXT, ladder.notifText)
+                }
+                if (legSocks.isNotBlank()) putExtra(LadderHoldPure.EXTRA_LEG_SOCKS, legSocks)
                 component = ComponentName(ctx.packageName, SERVICE_CLASS)
                 putExtra("config_json", configJson)
                 putExtra("exit", exit)
@@ -2813,7 +3012,9 @@ object PsiphonConnect {
                 // (the poll loop warns at 5 s without one).
                 // The exit + invocation id are logged here so a
                 // second concurrent start can never hide again.
-                log("Psiphon: :psiphon service start requested ($name) exit=${exit.ifBlank { "auto" }} invocation=$invocationId gen=${SimpleConnect.connectGen}")
+                lastStartedInvocation = invocationId
+                log("Psiphon: :psiphon service start requested ($name) exit=${exit.ifBlank { "auto" }} invocation=$invocationId gen=${SimpleConnect.connectGen}" +
+                    (if (ladder != null) " ladder step ${ladder.step.n}/${AutoLadderPure.STEP_COUNT} hold=${ladder.hold} redial=${ladder.redial}" else ""))
                 true
             }
         } catch (t: Throwable) {
@@ -2991,7 +3192,7 @@ object PsiphonConnect {
         val switchId = System.currentTimeMillis()
         // v1.21: the switch dials the SAME path as the connect
         // (direct = chained, cdn / conduit = direct dial).
-        val switchUpstream = PsiphonConfigPure.upstreamForMethod(runMethod, WARP_LEG_SOCKS)
+        val switchUpstream = PsiphonConfigPure.upstreamForMethod(runMethod, activeLegSocks)
         // v1.27 (item 6): a session the auto ladder connected
         // switches on the provider tier that WON (its isolated
         // datastore is the one the live controller uses).

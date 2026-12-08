@@ -83,8 +83,9 @@ object TestV142Model {
         check("(2) no pairs -> no pin", AkamaiSniPure.choosePin("", emptyList()) == null)
         check("(2) the SNI with the most verified IPs wins",
             AkamaiSniPure.choosePin("", pairs.take(3)) == "a248.e.akamai.net")
-        check("(2) a stored SNI with a verified pair wins even with fewer IPs",
-            AkamaiSniPure.choosePin("a313.dscr.akamai.net", pairs.take(3)) == "a313.dscr.akamai.net")
+        check("(2) UPDATED for v1.43 (S7, approved): a stored SNI on ONE IP yields to an SNI with >= 2 verified IPs; with >= 2 IPs the stored SNI wins",
+            AkamaiSniPure.choosePin("a313.dscr.akamai.net", pairs.take(3)) == "a248.e.akamai.net" &&
+                AkamaiSniPure.choosePin("a313.dscr.akamai.net", pairs.take(3) + pair("4.4.4.4", "a313.dscr.akamai.net")) == "a313.dscr.akamai.net")
         check("(2) a stored SNI with NO verified pair does not win",
             AkamaiSniPure.choosePin("a999.g.akamai.net", pairs.take(3)) == "a248.e.akamai.net")
         check("(2) ties go to the earlier (faster-ranked) SNI",
@@ -192,9 +193,9 @@ object TestV142Model {
                 pair("5.5.5.5", "custom.example.com") in kept)
         check("(8) eviction is provider-scoped: a Fastly pair survives its IP failing an Akamai SNI",
             pair("151.101.2.137", "j.sni.global.fastly.net") in kept)
-        check("(8) wiring: every tested (IP, provider) outcome is recorded and the store merge evicts",
+        check("(8) wiring: every tested (IP, provider) outcome is recorded and the store merge evicts (UPDATED for v1.43: not for the contended parallel ladder verifies)",
             scanner.contains("outcomes.merge(StalePairEvictionPure.key(c.ip, c.provider), r != null) { a, b -> a || b }") &&
-                scanner.contains("val merged = StalePairEvictionPure.evict(mergedAll, outcomes, snisByProvider)") &&
+                scanner.contains("val merged = if (evictStale) StalePairEvictionPure.evict(mergedAll, outcomes, snisByProvider) else mergedAll") &&
                 scanner.contains("StalePairEvictionPure.logLine("))
         check("(8) wiring: the Akamai verify tests the stored + well-known + 2 generated names, once per verify",
             scanner.contains("AkamaiSniPure.verifySnis(stored,") && scanner.contains("if (!akamaiSnisAdded) {") &&
@@ -273,10 +274,10 @@ object TestV142Model {
 
         // ---------- (13) version + signing ----------
         check("(13) manifest 1.42 / 43 and About fallback 1.42",
-            manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\"") &&
-                home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
+            manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\"") &&
+                home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
         check("(13) build.sh: VER=1.42, freenet-142 paths, Hark cert pin, v1 off, no debug by default",
-            buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out") &&
+            buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5}") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("\${SKIP_DEBUG:-1}") &&
                 buildSh.contains("--ks-pass file:"))

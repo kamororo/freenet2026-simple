@@ -246,12 +246,12 @@ object TestV140Model {
                 scanner.contains("mergeVerifiedSniPairs(stored, scannedPairs)") &&
                 scanner.contains("Psiphon user values: provider \$provider user IPs") &&
                 scanner.contains("fun userPairEvidence("))
-        check("(3) wiring: the connect re-derives the user pairs fresh at every dial, pins them into the map selection, and counts them for tier coverage",
+        check("(3) wiring: the connect re-derives the user pairs fresh at every dial, pins them into the map selection, and counts them for step coverage (UPDATED for v1.43: the ladder)",
             psiphon.contains("PsiphonAutoScanner.userPairsForDial(ctx, cdnCandidates, provider)") &&
                 psiphon.contains("UserDialPure.mergeUserPairsFirst(userPairs, verifiedPairsBase)") &&
                 psiphon.contains("UserDialPure.alwaysIncludeUserIps(userPairsInDial)") &&
-                psiphon.contains("userPairsForDial(ctx, tierEntries, providerForTier)") &&
-                psiphon.contains("verifiedPreresolvedCidrs(pairsNow + userPairs, tierEntries)"))
+                psiphon.contains("PsiphonAutoScanner.userPairsForDial(ctx, entries, kind.provider)") &&
+                psiphon.contains("verifiedPreresolvedCidrs(pairsNow + userPairs, entries)"))
 
         // ---------- (4). The user SNI as the wire TLS SNI ----------
         check("(4) the exact-hostname regex generates ONLY the user SNI (an unescaped '.' would generate a random character)",

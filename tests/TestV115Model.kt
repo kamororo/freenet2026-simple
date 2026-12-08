@@ -179,9 +179,12 @@ object TestV115Model {
 
         // ---------- 5. the auto-method connect (source pins) ----------
         val connect = read("src/com/renamer/PsiphonConnect.kt")
-        check("connect() resolves a stored \"auto\" pick to the quick test, never to a concrete dial",
-            connect.contains("if (methodOverride == null && PsiphonMethodsPure.isAutoMethod(storedMethod))") &&
-                connect.contains("return connectAutoMethod(ctx, log, budgetMs, exitOverride)"))
+        // UPDATED for v1.43 (audit §5): a stored "auto" pick (method auto,
+        // or cdn + provider auto) runs the ONE fixed ladder — still never
+        // a single concrete dial.
+        check("connect() resolves a stored \"auto\" pick to the auto ladder, never to a concrete dial (UPDATED for v1.43)",
+            connect.contains("if (methodOverride == null && PsiphonEntryPure.usesLadder(storedMethod, storedProvider))") &&
+                connect.contains("return connectAutoLadder(ctx, log, region, \"psiphon-auto\", AutoLadderPure.PSIPHON_AUTO_CAP_MS)"))
         // v1.19 (audit BUG-20): the 20 s cap is GONE — each
         // attempt gets the candidate method's own timeout
         // (45/60 s) + watchdog grace, and a cap-kill is logged
@@ -231,7 +234,7 @@ object TestV115Model {
                 simple.contains("socksPortOverride = VpnConfigBuilder.warpLocalSocksPort(ctx)"))
         check("ZERO old 10808 fallbacks left in SimpleConnect (all probe sites use the WARP port; v1.16 adds a 6th call site — the WARP connect-summary thread)",
             !simple.contains("VpnConfigBuilder.socksPort(ctx)") &&
-                Regex("warpLocalSocksPort\\(ctx\\)").findAll(simple).count() == 6)
+                Regex("warpLocalSocksPort\\(ctx\\)").findAll(simple).count() == 7 /* UPDATED for v1.43: + the global-auto WARP summary thread (startWarpSummary) */)
         check("GeoFlag measures egress through the LIVE session port, WARP port as fallback",
             read("src/com/renamer/GeoFlag.kt").contains("VpnClientService.sessionSocksPort.takeIf { it > 0 }") &&
                 read("src/com/renamer/GeoFlag.kt").contains("VpnConfigBuilder.warpLocalSocksPort(ctx)"))
@@ -250,12 +253,14 @@ object TestV115Model {
                 .contains("setFirstRunSetupDone(ctx, true)"))
 
         // ---------- 8. WARP-first race + early-exit guard (source pins) ----------
-        check("the race probes WARP first, chain last (the last probe's session is adopted live)",
-            simple.contains("val order = listOf(Engine.WARP, Engine.PSIPHON)"))
-        check("the early exit is suppressed when an exit is picked (a plain-WARP win never skips the chain probe)",
-            simple.contains("val exitPicked = try {") &&
-                simple.contains("PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx)) != null") &&
-                simple.contains("if (!exitPicked && probe.speedMbps >= RACE_EARLY_EXIT_SPEED_MBPS)"))
+        // UPDATED for v1.43 (S1, B9): no race any more. With no exit,
+        // WARP first and the first verified win stops; with an exit,
+        // plain WARP is never tried (the chain carries the exit).
+        check("global auto: WARP first, first verified win stops (UPDATED for v1.43, S1)",
+            simple.contains("if (GlobalAutoPure.stopAfterWarp(warpOk)) {") && GlobalAutoPure.stopAfterWarp(true))
+        check("global auto with an exit never tries plain WARP (UPDATED for v1.43, B9)",
+            simple.contains("if (entry == GlobalAutoPure.Entry.B_WARP_THEN_LADDER && warpReady) {") &&
+                !GlobalAutoPure.mayAdoptPlainWarp("US") && GlobalAutoPure.mayAdoptPlainWarp(""))
 
         println("== TestV115Model: $passed passed, $failed failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

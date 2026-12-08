@@ -245,12 +245,12 @@ object TestV121Model {
                 connect.contains("putExtra(\"cdn_provider\", cdnProvider)"))
         check("(g) the service filters its own entries, dials per-method upstream, and reads the provider extra",
             service.contains("PsiphonConfigPure.filterEntriesForDial(") &&
-                service.contains("PsiphonConfigPure.upstreamForMethod(method, PsiphonConnect.WARP_LEG_SOCKS)") &&
+                service.contains("PsiphonConfigPure.upstreamForMethod(method, legSocks.ifBlank { PsiphonConnect.WARP_LEG_SOCKS })") /* UPDATED for v1.43 (S9: the leg's SOCKS rides the Intent) */ &&
                 service.contains("getStringExtra(\"cdn_provider\")"))
         check("(g) the switch dials the same path as the connect (per-method upstream + provider extra)",
-            connect.contains("PsiphonConfigPure.upstreamForMethod(runMethod, WARP_LEG_SOCKS)") &&
+            connect.contains("PsiphonConfigPure.upstreamForMethod(runMethod, activeLegSocks)") /* UPDATED for v1.43 (S9) */ &&
                 connect.contains("putExtra(\"cdn_provider\", switchProvider)") &&
-                service.contains("PsiphonConfigPure.upstreamForMethod(oldMethod, PsiphonConnect.WARP_LEG_SOCKS)"))
+                service.contains("PsiphonConfigPure.upstreamForMethod(oldMethod, legSocks.ifBlank { PsiphonConnect.WARP_LEG_SOCKS })"))
         check("(g) the service start line names the real path (chained vs direct dial)",
             service.contains("(direct dial, no WARP leg)"))
 

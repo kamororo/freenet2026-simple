@@ -74,10 +74,10 @@ object TestV130Model {
             connect.contains("val order = PsiphonWarpGatePure.autoMethodOrder(hasWarpRecord)") &&
                 connect.contains("for (candidate in order) {") &&
                 !connect.contains("for (candidate in PsiphonMethodsPure.AUTO_METHOD_ORDER)"))
-        check("(1) raiseWarpLeg builds WARP only via legMayBuildWarp (no unconditional ensureWarpExists)",
+        check("(1) raiseWarpLeg builds WARP only via legMayBuildWarp (no unconditional ensureWarpExists) (UPDATED for v1.43: + the ladder leg cap)",
             connect.contains("PsiphonWarpGatePure.legMayBuildWarp(") &&
                 !connect.contains("WarpFree.loadAll(ctx).isNotEmpty() ||\n                SimpleConnect.ensureWarpExists") &&
-                connect.contains("raiseWarpLeg(ctx, log, startedAt, budgetMs, methodOverride)"))
+                connect.contains("raiseWarpLeg(ctx, log, startedAt, budgetMs, methodOverride,"))
         check("(1) CDN dial path itself has no WARP dependency (unchanged v1.21 gate)",
             connect.contains("val chained = runMethod == PsiphonMethodsPure.METHOD_DIRECT"))
 
@@ -123,9 +123,9 @@ object TestV130Model {
         check("(3) runFirstRunConnect no longer returns on a WARP failure (continues to scan + pick)",
             simple.contains("First connect: WARP build failed — continuing with Psiphon without WARP (the next tap retries WARP).") &&
                 !simple.contains("\"First connect: WARP build failed — the next tap retries.\""))
-        check("(3) connectAuto falls back to connectAutoPsiphonWithoutWarp",
-            simple.contains("return connectAutoPsiphonWithoutWarp(ctx, onStatus)") &&
-                simple.contains("connectSingle(ctx, Engine.PSIPHON, onStatus, PsiphonWarpGatePure.fallbackPsiphonMethod())"))
+        check("(3) UPDATED for v1.43: a failed WARP build never ends global auto — the ladder runs without WARP (step 1 skipped: no WARP record)",
+            simple.contains("ladder step 1 (WARP+Psiphon) are skipped; the Psiphon ladder runs without WARP") &&
+                AutoLadderPure.skipReason(AutoLadderPure.StepKind.WARP_PSIPHON, false, 5, "") == "no WARP record")
 
         // ---------- (4) MASQUE rekey on repeated connect-ip 400 ----------
         val now = 10L * 24 * 3600 * 1000
@@ -167,10 +167,10 @@ object TestV130Model {
             warpFree.contains("val testDeadlineMs = System.currentTimeMillis() + 240_000L"))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"44\"") && manifest.contains("android:versionName=\"1.43\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.43\"") && home.contains("} catch (_: Exception) { \"1.43\" }"))
         check("(v) build.sh 1.40 header + paths (UPDATED for v1.40)",
-            buildSh.contains("v1.42, code 43") && buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out"))
+            buildSh.contains("v1.43, code 44") && buildSh.contains("VER=1.43") && buildSh.contains("/workspace/work/freenet-143/out"))
 
         println("== TestV130Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

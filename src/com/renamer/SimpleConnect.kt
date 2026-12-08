@@ -122,7 +122,9 @@ object SimpleConnect {
     private var connectClaimSinceMs = 0L
     @Volatile var connectGen = 0
     @Volatile var switchingExit = false
-    const val CONNECT_CLAIM_STALE_MS = 150_000L
+    // v1.43: 200 s — the global «خودکار» cap is 170 s (WARP 20 s +
+    // ladder 150 s); a live ladder must never look like a stale claim.
+    const val CONNECT_CLAIM_STALE_MS = 200_000L
 
     fun tryClaimConnect(): Boolean = synchronized(connectLock) {
         val now = System.currentTimeMillis()
@@ -207,7 +209,12 @@ object SimpleConnect {
                 "اتصال قبلی هنوز در حال توقف است؛ منتظر می‌مانیم (حداکثر ${maxMs / 1000} ثانیه).",
                 "A cancelled connect is still unwinding; waiting for it (max ${maxMs / 1000}s) instead of refusing the tap.")
         } catch (_: Exception) {}
-        try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
+        // v1.43 (B8, log SEQb 17:10:15): the previous worker's WARP
+        // session is killed ONLY when that worker was really cancelled
+        // (the location-switch worker was not, and its WARP died here).
+        if (PowerTapPure.mayKillPreviousSession(cancelled)) {
+            try { AetherBridge.stopSessionTunnel() } catch (_: Exception) {}
+        }
         val deadline = System.currentTimeMillis() + maxMs
         while (isConnectStarting() && System.currentTimeMillis() < deadline) {
             try { Thread.sleep(150) } catch (_: Exception) { break }
@@ -986,7 +993,37 @@ object SimpleConnect {
     /** Stop whatever is running: the service session, a WG tunnel,
      *  the aether session, and the WARP stamps. Best-effort; never
      *  throws. */
+    /** v1.43 (B6): when OUR OWN last teardown started — a WARP dial that
+     *  fails < 3 s after it never drops the network's remembered pair. */
+    @Volatile var lastOwnTeardownMs: Long = 0L
+
+    /** v1.43 (B6): wait (bounded 5 s) until our own session is PROVEN
+     *  gone — VpnClientService not running, the aether CLI stopped, no
+     *  live Psiphon, no VPN transport. Returns the proof; logs it. */
+    fun waitOwnTeardown(ctx: Context, why: String): Boolean {
+        val deadline = System.currentTimeMillis() + OwnTeardownPure.PROVEN_TEARDOWN_WAIT_MS
+        var proven = false
+        while (true) {
+            proven = try {
+                OwnTeardownPure.teardownProven(
+                    VpnClientService.isRunning,
+                    AetherBridge.cliProcessAlive,
+                    PsiphonLivePure.isPsiphonLive(PsiphonConnect.status(ctx), PsiphonConnect.heartbeatAgeMs(ctx)),
+                    !PsiphonConnect.isVpnTransportGone(ctx))
+            } catch (_: Exception) { false }
+            if (proven || System.currentTimeMillis() >= deadline || cancelled) break
+            try { Thread.sleep(150) } catch (_: InterruptedException) { break }
+        }
+        try {
+            AppLog.append(ctx, "simple",
+                "توقف جلسهٔ خودمان ($why): ${if (proven) "اثبات شد" else "در ${OwnTeardownPure.PROVEN_TEARDOWN_WAIT_MS / 1000} ثانیه اثبات نشد — ادامه می‌دهیم"}.",
+                "Own teardown ($why): ${if (proven) "proven (VpnClientService stopped, aether CLI stopped, no Psiphon, no VPN transport)" else "NOT proven within ${OwnTeardownPure.PROVEN_TEARDOWN_WAIT_MS / 1000}s — continuing"}.")
+        } catch (_: Exception) {}
+        return proven
+    }
+
     fun disconnect(ctx: Context) {
+        lastOwnTeardownMs = System.currentTimeMillis()
         try { if (WgDirect.isReallyUp(ctx)) WgDirect.disconnectAndWait(ctx, 2_000) } catch (_: Exception) {}
         // v1.7 (audit): a WG-rung WARP session's row is section
         // "warp" (opened at its verdict, above) — WgDirect's own
@@ -1061,10 +1098,14 @@ object SimpleConnect {
         // summary and the next tap — nothing proved the stop
         // was even attempted).
         val wasLive = try { isConnected(ctx) } catch (_: Exception) { false }
+        lastOwnTeardownMs = System.currentTimeMillis()
+        // v1.43 (B17): the line is logged under the LIVE engine's tag (a
+        // WARP disconnect used to read "[psiphon] Disconnect requested").
+        val liveKey = try { liveEngine(ctx)?.key } catch (_: Exception) { null }
         try {
-            AppLog.append(ctx, "psiphon",
-                "قطع درخواست شد (وضعیت قبل از قطع: ${if (wasLive) "وصل" else "قطع"}).",
-                "Disconnect requested (state before stop: ${if (wasLive) "live" else "not live"}).")
+            AppLog.append(ctx, DisconnectTagPure.sectionFor(liveKey),
+                "قطع درخواست شد (وضعیت قبل از قطع: ${if (wasLive) "وصل" else "قطع"}، موتور: ${liveKey ?: "هیچ"}).",
+                "Disconnect requested (state before stop: ${if (wasLive) "live" else "not live"}, engine: ${liveKey ?: "none"}).")
         } catch (_: Exception) {}
         try { WgDirect.disconnect(ctx) } catch (_: Exception) {}
         // v1.7 (audit): same "warp" row close as disconnect()
@@ -1258,6 +1299,11 @@ object SimpleConnect {
         while (System.currentTimeMillis() < deadline && isConnected(ctx)) {
             try { Thread.sleep(200) } catch (_: InterruptedException) { break }
         }
+        // v1.43 (B6, log SEQb 17:09:51): the new dial used to start 40 ms
+        // after a teardown that only checked the connected flag; the
+        // WARP core / aether CLI / TUN were still alive and the good
+        // pair failed and was dropped. Wait for PROVEN teardown first.
+        if (!isConnected(ctx)) waitOwnTeardown(ctx, "location switch")
         if (isConnected(ctx)) {
             // The old session would not die — keep it and say so only
             // if it still really works; the exit pick goes back.
@@ -1526,8 +1572,12 @@ object SimpleConnect {
         // fail fast — a dead GOOL fallback never eats ~46 s
         // of the connect budget).
         var goolWaitCapMs: Long? = null
+        // v1.43 (B6): the remembered pair is re-dialled once (not dropped)
+        // when the failure followed our own teardown within 3 s.
+        var ownTeardownRetryUsed = false
         while (true) {
             if (cancelled) return false
+            val attemptStartMs = System.currentTimeMillis()
             when (connectWarpHeadlessTunOnce(ctx, cur, budget, excludeGateways = tried, goolWaitCapMs = goolWaitCapMs, netEpochAtStart = netEpochAtStart)) {
                 TunResult.Ok -> {
                     // v1.32: the working pair is THIS network's from now on.
@@ -1573,10 +1623,40 @@ object SimpleConnect {
                     // v1.32: a remembered pair that no longer works is
                     // dropped and THIS network is re-scanned once (SNI +
                     // gateway) before the rung fallback.
+                    if (!dialScanRan && identityError == null && !refused && !ownTeardownRetryUsed &&
+                        !OwnTeardownPure.mayForgetPair(attemptStartMs, lastOwnTeardownMs)) {
+                        // v1.43 (B6): this dial started < 3 s after OUR OWN
+                        // teardown — the failure is ours, not the pair's.
+                        // Keep the pair, wait for the proven teardown, and
+                        // re-dial the same pair once.
+                        ownTeardownRetryUsed = true
+                        try {
+                            AppLog.append(ctx, "warp",
+                                "جفت ذخیره‌شده نگه داشته شد — شکست ${attemptStartMs - lastOwnTeardownMs}ms بعد از قطع خودمان بود؛ یک بار دوباره همان جفت.",
+                                "Remembered WARP pair KEPT — the failed dial started ${attemptStartMs - lastOwnTeardownMs}ms after our own teardown (< ${OwnTeardownPure.PAIR_KEEP_WINDOW_MS / 1000}s); waiting for the proven teardown and re-dialling the same pair once.")
+                        } catch (_: Exception) {}
+                        try { stopWarpTunAttempt(ctx, cur.rung == WarpFree.RUNG_AETHER || cur.rung == WarpFree.RUNG_GOOL) } catch (_: Exception) {}
+                        waitOwnTeardown(ctx, "WARP re-dial after own teardown")
+                        if (cancelled) return false
+                        try { AetherBridge.clearRefusedMasque() } catch (_: Exception) {}
+                        continue
+                    }
                     if (!dialScanRan && identityError == null && !refused) {
                         dialScanRan = true
                         val key = dialPrep?.key ?: NetworkProfile.currentKey(ctx)
                         try { WarpDial.forget(ctx, key, "the remembered pair failed") } catch (_: Exception) {}
+                        // v1.43 (B7, log SEQb 17:10:03): the rescan was skipped
+                        // because OUR OWN VPN was still up — stop our own
+                        // attempt and wait (bounded) for it to be gone first.
+                        try { stopWarpTunAttempt(ctx, cur.rung == WarpFree.RUNG_AETHER || cur.rung == WarpFree.RUNG_GOOL) } catch (_: Exception) {}
+                        run {
+                            val until = System.currentTimeMillis() + WarpRescanPure.OWN_VPN_GONE_WAIT_MS
+                            while (System.currentTimeMillis() < until && !cancelled &&
+                                (try { WarpIdentity.isAnyVpnOn(ctx) } catch (_: Exception) { false })) {
+                                try { Thread.sleep(150) } catch (_: InterruptedException) { break }
+                            }
+                        }
+                        if (cancelled) return false
                         val again = try { WarpDial.prepareForConnect(ctx, rec) { cancelled } } catch (_: Throwable) { null }
                         if (cancelled) return false
                         if (again != null) {
@@ -1587,10 +1667,13 @@ object SimpleConnect {
                             continue
                         }
                     }
+                    // v1.43 (B7): the H2 / H3 (Xray MASQUE) rungs get a
+                    // fallback too (to the AETHER session rung) — the
+                    // log-SEQb H2 record gave up after one attempt.
                     if (!rungFallbackTried && identityError == null && !refused &&
-                        (cur.rung == WarpFree.RUNG_AETHER || cur.rung == WarpFree.RUNG_GOOL)) {
+                        WarpRescanPure.rungFallback(cur.rung) != null) {
                         rungFallbackTried = true
-                        val alt = if (cur.rung == WarpFree.RUNG_AETHER) WarpFree.RUNG_GOOL else WarpFree.RUNG_AETHER
+                        val alt = WarpRescanPure.rungFallback(cur.rung) ?: WarpFree.RUNG_AETHER
                         // v1.20 (item 5a): the fallback must not
                         // re-enter with a gateway this connect
                         // already saw refuse (400 / TLS) — the
@@ -2960,206 +3043,169 @@ object SimpleConnect {
         // sweep check at every connect start — fire-and-forget,
         // zero connect cost. v1.31: only on a tap that may use WARP.
         try { if (warpAllowedThisTap) SharedScanner.sweepIfNeeded(ctx) } catch (_: Exception) {}
-        // v1.9 LOGS: the mode is logged at every connect start.
-        // v1.21: auto's FIRST attempt is direct, so it IS the
-        // chain (chained=true with the WARP leg); the cdn
-        // attempt dials direct. Each attempt logs its own real
-        // path in connectOneMethod — this line is the auto
-        // test's start, not either attempt's path.
+        // v1.43 (audit §5.2, user approval 2026-12-08) — global «خودکار»
+        // is a FALLBACK CHAIN, not a speed race (the v1.15–v1.42 race
+        // probed WARP, tore it down, probed Psiphon with the STORED
+        // manual pick, then reconnected the faster one):
+        //  B (no location): plain WARP with a 20 s hard limit — the first
+        //    verified connection wins (S1); else the fixed Psiphon ladder
+        //    to the auto exit, ignoring any stored manual CDN pick (B4).
+        //  C (location X): plain WARP is NOT tried (it cannot exit at X —
+        //    B9); the ladder runs with every step exiting at X (step 1 =
+        //    the WARP→Psiphon chain to X); steps with no server in X are
+        //    skipped and logged, never re-targeted to the auto exit.
+        val location = try { PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx)) } catch (_: Exception) { null } ?: ""
+        val entry = GlobalAutoPure.entry(location)
+        fun log(line: String) { try { AppLog.append(ctx, "simple", line, line) } catch (_: Exception) {} }
         try {
             val chain = ConnectTracePure.Chain(
-                chained = true,
+                chained = entry == GlobalAutoPure.Entry.C_LADDER_TO_LOCATION,
                 warpLeg = PsiphonConnect.WARP_LEG_SOCKS,
-                exit = PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx)) ?: "",
+                exit = location,
             )
             AppLog.append(ctx, "simple",
                 ConnectTracePure.connectStartLine(ConnectTracePure.MODE_AUTO, chain),
                 ConnectTracePure.connectStartLine(ConnectTracePure.MODE_AUTO, chain))
         } catch (_: Exception) {}
-        // v1.9-fix (2026-12-05 device failure): the first auto
-        // attempt "failed" the SAME second MASQUE enrollment
-        // completed (13:24:27.98), with no tunnel attempt and no
-        // reason — and the bare Boolean here cannot say WHY.
-        // Two distinct causes hide behind that one line, and
-        // they need different handling:
-        //  1. The user tapped cancel mid-registration: the
-        //     fetch's isCancelled() check fires right after
-        //     enrollment, which is CORRECT — but the old code
-        //     logged it as "Failed, please try again", so the
-        //     log reads as a spontaneous failure. A cancel is
-        //     now logged as a cancel, never retried.
-        //  2. The fetch died after enrollment before any rung
-        //     ran (transient abort in the fetch's post-enroll
-        //     stretch). That retry now lives INSIDE
-        //     ensureWarpExists() (v1.17 item 1(c) — the same
-        //     fingerprint, shared with the explicit path), so
-        //     this function no longer retries or re-logs the
-        //     fetch failure itself.
-        val warpReady = ensureWarpExists(ctx, onStatus)
-        if (!warpReady) {
-            if (cancelled) {
+        log(GlobalAutoPure.planLine(entry, location))
+        if (!tryClaimConnect()) {
+            logLaunchRefused(ctx, Engine.WARP, "اتصال دیگری در حال شروع است.", "another connect is already starting.")
+            return AutoResult.Failed
+        }
+        try {
+            // The WARP identity (bounded build, v1.30): B dials plain WARP
+            // with it; C needs it for step 1's WARP leg. A failed build
+            // never ends the tap — the ladder skips step 1 and goes on.
+            val warpReady = ensureWarpExists(ctx, onStatus)
+            if (!warpReady && cancelled) {
                 try {
-                    AppLog.append(ctx, "simple",
-                        "لغو شد (حین ساخت وارپ).",
-                        "Cancelled while building WARP.")
+                    AppLog.append(ctx, "simple", "لغو شد (حین ساخت وارپ).", "Cancelled while building WARP.")
                 } catch (_: Exception) {}
                 return AutoResult.Failed
             }
-            // v1.30: WARP could not be built (bounded) — auto goes on
-            // with Psiphon over CDN (no WARP leg) instead of failing.
-            return connectAutoPsiphonWithoutWarp(ctx, onStatus)
-        }
-        // v1.15 (nSzd log): WARP is probed FIRST now. The last
-        // probe's session is the live one at adoption, so the
-        // slow chain connect is adopted live when it wins (no
-        // 22 s re-connect); a WARP win re-connects fast (~7 s).
-        // The v1.14 chain-first order made the chain win cost a
-        // full re-connect (the nSzd 74 s: a 27 s chain probe, a
-        // WARP probe that died on the 10808 port conflict, then
-        // a 22 s chain re-connect from scratch).
-        val order = listOf(Engine.WARP, Engine.PSIPHON)
-        val raceDeadline = SystemClock.elapsedRealtime() + RACE_BUDGET_MS
-        val results = LinkedHashMap<Engine, ProbeResult>()
-        // The engine whose probe session is still live (v1.5):
-        // probeEngine(keepSession = true) leaves a scored
-        // probe's session up; only ever one at a time.
-        var liveProbeEngine: Engine? = null
-        for (engine in order) {
-            val remaining = raceDeadline - SystemClock.elapsedRealtime()
-            if (remaining <= 0) break
-            try {
-                onStatus(AppLanguage.v2rayT(ctx,
-                    "در حال تست سرعت: ${engine.faLabel()}…",
-                    "Testing speed: ${engine.faLabel()}…"))
-            } catch (_: Exception) {}
-            val slice = when (engine) {
-                Engine.WARP -> WARP_SLICE_MS
-                Engine.PSIPHON -> PSIPHON_SLICE_MS
-            }.coerceAtMost(remaining)
-            if (cancelled) {
-                // A live probe session must not survive the cancel.
-                if (liveProbeEngine != null) try { disconnect(ctx) } catch (_: Exception) {}
-                return AutoResult.Failed
+            if (!warpReady) {
+                log("Auto (global): WARP could not be built — " +
+                    (if (entry == GlobalAutoPure.Entry.B_WARP_THEN_LADDER) "plain WARP and " else "") +
+                    "ladder step 1 (WARP+Psiphon) are skipped; the Psiphon ladder runs without WARP")
             }
-            // Stop the previous probe's live session BEFORE
-            // the next probe starts: the next probe's start
-            // replaces a live session when it begins (the
-            // service swaps the session), so it must never
-            // be left to be killed mid-probe.
-            if (liveProbeEngine != null) {
+            val tStart = System.currentTimeMillis()
+            if (entry == GlobalAutoPure.Entry.B_WARP_THEN_LADDER && warpReady) {
+                try {
+                    onStatus(AppLanguage.v2rayT(ctx, "در حال اتصال با وارپ…", "Connecting with WARP…"))
+                } catch (_: Exception) {}
+                log("Auto (global): WARP start (hard limit ${GlobalAutoPure.WARP_STEP_LIMIT_MS / 1000}s)")
+                val warpOk = connectWarpStepLimited(ctx, GlobalAutoPure.WARP_STEP_LIMIT_MS)
+                val warpSecs = (System.currentTimeMillis() - tStart) / 1000
+                if (cancelled) {
+                    try { disconnect(ctx) } catch (_: Exception) {}
+                    return AutoResult.Failed
+                }
+                if (GlobalAutoPure.stopAfterWarp(warpOk)) {
+                    log("Auto (global): WARP ok (real traffic verified, ${warpSecs}s) — first verified connection wins (no speed race, no Psiphon probe, no reconnect)")
+                    startWarpSummary(ctx)
+                    return AutoResult.Connected(Engine.WARP, storedPing(ctx, Engine.WARP))
+                }
+                log("Auto (global): WARP fail (${warpSecs}s) — stopping it (proven) and starting the Psiphon ladder")
                 try { disconnect(ctx) } catch (_: Exception) {}
-                liveProbeEngine = null
+                waitOwnTeardown(ctx, "WARP -> Psiphon ladder")
+                if (cancelled) return AutoResult.Failed
             }
-            val probe = probeEngine(ctx, engine, slice, keepSession = true)
+            val ladderCap = if (entry == GlobalAutoPure.Entry.B_WARP_THEN_LADDER)
+                minOf(AutoLadderPure.PSIPHON_AUTO_CAP_MS, AutoLadderPure.GLOBAL_AUTO_CAP_MS - (System.currentTimeMillis() - tStart))
+            else AutoLadderPure.PSIPHON_AUTO_CAP_MS
+            val ok = connectPsiphonLadder(ctx, GlobalAutoPure.ladderRegion(location),
+                if (entry == GlobalAutoPure.Entry.B_WARP_THEN_LADDER) "global-auto" else "global-auto-location", ladderCap, onStatus)
             if (cancelled) {
                 try { disconnect(ctx) } catch (_: Exception) {}
                 return AutoResult.Failed
             }
-            if (probe.pingMs >= 0) {
-                results[engine] = probe
-                liveProbeEngine = engine
-                // Early exit: a verified speed >= 2 MB/s is
-                // clearly the best on these networks; probing
-                // the rest would only burn tens of seconds for
-                // a marginally better number. The live session
-                // is adopted at once — no disconnect, no
-                // reconnect: the probe just measured ping +
-                // speed through this very session.
-                // v1.15: SUPPRESSED when an exit is picked (the
-                // egress region is set): a plain-WARP early
-                // exit must never skip the chain probe the user
-                // asked for — the chain carries the exit choice.
-                val exitPicked = try {
-                    PsiphonRegions.egressRegion(PsiphonOptions.egressRegion(ctx)) != null
-                } catch (_: Exception) { false }
-                if (!exitPicked && probe.speedMbps >= RACE_EARLY_EXIT_SPEED_MBPS) {
-                    // v1.19 (user item 7): the winner's ping is
-                    // stored for the info box (the Psiphon path
-                    // never recorded one before — see the prover).
-                    if (engine == Engine.PSIPHON && probe.pingMs >= 0) {
-                        try { QuickConnect.recordProven(ctx, QuickConnect.M_PSIPHON, null, probe.pingMs) } catch (_: Exception) {}
-                    }
-                    return AutoResult.Connected(engine, probe.pingMs)
-                }
-            } else {
-                // No ping: probeEngine stopped this session
-                // (not a live winner candidate).
-                liveProbeEngine = null
-            }
-        }
-        // ONE common metric: best SPEED wins; ties break to
-        // the lower ping. A probe with no speed number (-1)
-        // never beats a measured one.
-        val winnerEntry = results.entries
-            .sortedWith(compareByDescending<Map.Entry<Engine, ProbeResult>> { it.value.speedMbps }
-                .thenBy { it.value.pingMs })
-            .firstOrNull() ?: run {
-                // No scored probe: nothing live to keep (a live
-                // session only ever follows a scored probe), but
-                // stop it defensively so the race never leaves a
-                // session up behind a Failed.
-                if (liveProbeEngine != null) try { disconnect(ctx) } catch (_: Exception) {}
+            if (!ok) {
+                log("Auto (global): nothing connected (total ${(System.currentTimeMillis() - tStart) / 1000}s) — " +
+                    PsiphonConnect.lastFailureUserText.ifBlank { "every step failed" })
+                try {
+                    AppLog.append(ctx, "simple",
+                        "ناموفق بود، دوباره تلاش کنید.",
+                        "Failed, please try again.")
+                } catch (_: Exception) {}
                 return AutoResult.Failed
             }
-        val winner = winnerEntry.key
-        val winnerPing = winnerEntry.value.pingMs
-        try {
-            onStatus(AppLanguage.v2rayT(ctx,
-                "در حال اتصال به ${winner.faLabel()}…",
-                "Connecting to ${winner.faLabel()}…"))
-        } catch (_: Exception) {}
-        if (cancelled) {
-            // A live probe session must not survive the cancel.
-            if (liveProbeEngine != null) try { disconnect(ctx) } catch (_: Exception) {}
-            return AutoResult.Failed
+            val ping = try { QuickConnect.lastPingMs(ctx) } catch (_: Exception) { -1L }
+            return AutoResult.Connected(Engine.PSIPHON, ping)
+        } finally {
+            releaseConnect()
         }
-        // ADOPT the winner's live session (v1.5): the winner's
-        // probe session is still up and one generate_204
-        // passes through it right now, so the proven session
-        // is kept — no fresh handshake, no 400 risk. Only when
-        // the live session is gone (another engine won) or the
-        // check fails is it stopped and the winner reconnected
-        // exactly as before.
-        if (liveProbeEngine == winner) {
-            // v1.19 (S-07): a just-verified Psiphon winner is NOT
-            // re-probed — a fresh heartbeat IS the proof (the
-            // winner was verified seconds ago; the re-probe only
-            // burned time and could fail on a slow first download).
-            val heartbeatProves = winner == Engine.PSIPHON &&
-                try { PsiphonConnect.isHeartbeatFresh(ctx) } catch (_: Exception) { false }
-            if (heartbeatProves || liveSessionPassesTraffic(ctx, winner)) {
-                // v1.19 (user item 7): the winner's ping is stored
-                // for the info box.
-                if (winner == Engine.PSIPHON && winnerPing >= 0) {
-                    try { QuickConnect.recordProven(ctx, QuickConnect.M_PSIPHON, null, winnerPing) } catch (_: Exception) {}
-                }
-                return AutoResult.Connected(winner, winnerPing)
+    }
+
+    /** v1.43: the Psiphon ladder entry for global auto — the same
+     *  [PsiphonConnect.connectAutoLadder] the Psiphon tab runs, with the
+     *  home status line wired. */
+    fun connectPsiphonLadder(ctx: Context, region: String, mode: String, capMs: Long, onStatus: ((String) -> Unit)?): Boolean {
+        val log: (String) -> Unit = { line ->
+            try { AppLog.append(ctx, "psiphon", line, line) } catch (_: Exception) {}
+        }
+        PsiphonConnect.statusSink = onStatus
+        return try {
+            PsiphonConnect.connectAutoLadder(ctx, log, region, mode, capMs)
+        } catch (_: Exception) { false } finally {
+            PsiphonConnect.statusSink = null
+        }
+    }
+
+    /** v1.43 (B10): plain WARP with a HARD limit. A step watchdog sets the
+     *  shared cancel flag at the limit (every WARP loop already checks it)
+     *  WITHOUT bumping cancelSeq; afterwards the flag is cleared again
+     *  only when no real user cancel landed meanwhile. */
+    private fun connectWarpStepLimited(ctx: Context, limitMs: Long): Boolean {
+        val rec = try { WarpFree.loadAll(ctx).firstOrNull() } catch (_: Exception) { null } ?: return false
+        val seqAtStart = cancelSeq
+        val done = java.util.concurrent.atomic.AtomicBoolean(false)
+        val fired = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = Thread({
+            val end = System.currentTimeMillis() + limitMs
+            while (System.currentTimeMillis() < end) {
+                if (done.get() || cancelled) return@Thread
+                try { Thread.sleep(200) } catch (_: InterruptedException) { return@Thread }
             }
+            if (!done.get() && !cancelled) {
+                fired.set(true)
+                cancelled = true
+                try {
+                    AppLog.append(ctx, "warp",
+                        "مهلت ${limitMs / 1000} ثانیه‌ای وارپ (خودکار) تمام شد — سراغ سایفون می‌رویم.",
+                        "WARP step hard limit (${limitMs / 1000}s, global auto) reached — moving on to the Psiphon ladder.")
+                } catch (_: Exception) {}
+            }
+        }, "warp-step-limit").apply { isDaemon = true; start() }
+        val ok = try { connectWarpHeadless(ctx, rec) } finally {
+            done.set(true)
+            try { watchdog.interrupt() } catch (_: Exception) {}
         }
-        if (liveProbeEngine != null) {
-            try { disconnect(ctx) } catch (_: Exception) {}
-            liveProbeEngine = null
+        if (fired.get()) {
+            synchronized(cancelLock) {
+                if (StepAbortPure.mayClearAfterStepAbort(true, seqAtStart, cancelSeq)) cancelled = false
+            }
+            return false
         }
-        if (cancelled) return AutoResult.Failed
-        val ok = connectSingle(ctx, winner)
-        if (cancelled) {
-            try { disconnect(ctx) } catch (_: Exception) {}
-            return AutoResult.Failed
-        }
-        if (!ok) {
+        return ok
+    }
+
+    /** The plain-WARP one-line summary (same as connectSingleBody's). */
+    private fun startWarpSummary(ctx: Context) {
+        Thread({
+            val port = try {
+                VpnClientService.sessionSocksPort.takeIf { it > 0 }
+                    ?: VpnConfigBuilder.warpLocalSocksPort(ctx)
+            } catch (_: Exception) { -1 }
+            val sess = try { SessionHistory.open(ctx) } catch (_: Exception) { null }
+            val ping = try { measurePingThroughSocks(port) } catch (_: Exception) { -1L }
+            if (ping >= 0) storePing(ctx, Engine.WARP, ping)
+            val down = try { measureSpeedThroughSocks(port, RACE_SPEED_PROBE_BYTES, 15_000L) } catch (_: Exception) { -1.0 }
+            val up = try { measureUploadThroughSocks(port, RACE_SPEED_PROBE_BYTES, 15_000L) } catch (_: Exception) { -1.0 }
             try {
-                AppLog.append(ctx, "simple",
-                    "ناموفق بود، دوباره تلاش کنید.",
-                    "Failed, please try again.")
+                val line = ConnectTracePure.warpConnectSummaryLine(sess?.exitCountry ?: "", sess?.exitCc ?: "", down, up, ping)
+                AppLog.append(ctx, "simple", line, line)
             } catch (_: Exception) {}
-            return AutoResult.Failed
-        }
-        // v1.19 (user item 7): the reconnected winner's ping is
-        // stored for the info box (Psiphon path).
-        if (winner == Engine.PSIPHON && winnerPing >= 0) {
-            try { QuickConnect.recordProven(ctx, QuickConnect.M_PSIPHON, null, winnerPing) } catch (_: Exception) {}
-        }
-        return AutoResult.Connected(winner, winnerPing)
+        }, "warp-summary").apply { isDaemon = true; start() }
     }
 
 }

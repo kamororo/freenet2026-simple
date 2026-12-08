@@ -366,7 +366,7 @@ object TestV122Model {
         check("(8) the main process writes the run descriptor BEFORE startService and passes the same invocation id to it",
             connect.contains("writeCurrentRun(ctx, PsiphonRunGuardPure.RunDescriptor(") &&
                 connect.contains("val invocationId = nextInvocationId()") &&
-                connect.contains("startService(ctx, configJson, exitForDial, log, runMethod, provider, invocationId)"))
+                connect.contains("startService(ctx, configJson, exitForDial, log, runMethod, provider, invocationId, ladder,") /* UPDATED for v1.43: + the ladder step ctx */)
         check("(8) connectOneMethod passes targetServerEntry = \"\" (the parallel dial hands the whole list; no single target)",
             connect.contains("targetServerEntry = \"\"") &&
                 !connect.contains("targetServerEntry = if (runMethod == PsiphonMethodsPure.METHOD_CDN)"))

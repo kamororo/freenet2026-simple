@@ -154,12 +154,29 @@ object AppUpdater {
             connectTimeout = UpdateCheckPure.CHECK_TIMEOUT_MS
             readTimeout = UpdateCheckPure.CHECK_TIMEOUT_MS
             setRequestProperty("Accept", UpdateCheckPure.GITHUB_API_ACCEPT)
-            setRequestProperty("User-Agent", UpdateCheckPure.USER_AGENT)
+            // v1.43 (B18): a versioned User-Agent + the API version header.
+            setRequestProperty("User-Agent", UpdateFallbackPure.userAgent(installedVersion(ctx)))
+            setRequestProperty(UpdateFallbackPure.API_VERSION_HEADER, UpdateFallbackPure.API_VERSION)
             instanceFollowRedirects = true
         }
         try {
             val code = conn.responseCode
             if (code == 404) return CheckResult.Error("no release published (404)")
+            // v1.43 (B18, log SEQb 17:13:18 "HTTP 403"): the unauthenticated
+            // GitHub API is limited to 60 requests/h PER IP — shared / CGNAT
+            // IPs hit it constantly. A 403 / 429 now falls back to the plain
+            // releases page (no API, no rate limit): the latest-release
+            // redirect names the tag, the expanded-assets page lists the
+            // APK + its .sha256.
+            if (UpdateFallbackPure.apiRefused(code)) {
+                val remaining = try { conn.getHeaderField("X-RateLimit-Remaining") } catch (_: Exception) { null }
+                try {
+                    AppLog.append(ctx, "simple",
+                        "بررسی بروزرسانی: GitHub API کد $code داد — از صفحهٔ انتشارها استفاده می‌شود.",
+                        "Update check: GitHub API HTTP $code (${if (UpdateFallbackPure.isRateLimited(code, remaining)) "rate limit, 60/h per IP" else "refused"}) — falling back to the releases page")
+                } catch (_: Exception) {}
+                return fetchLatestViaReleasesPage(ctx, code)
+            }
             if (code != 200) return CheckResult.Error("HTTP $code")
             val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
             val json = JSONObject(body)
@@ -190,6 +207,51 @@ object AppUpdater {
         } finally {
             try { conn.disconnect() } catch (_: Exception) {}
         }
+    }
+
+    /** v1.43 (B18): the release check WITHOUT the GitHub API. */
+    private fun fetchLatestViaReleasesPage(ctx: Context, apiCode: Int): CheckResult {
+        val repo = UpdateCheckPure.UPDATE_REPO
+        val ua = UpdateFallbackPure.userAgent(installedVersion(ctx))
+        val c1 = (URL(UpdateCheckPure.releasesPageUrl()).openConnection() as HttpURLConnection).apply {
+            connectTimeout = UpdateCheckPure.CHECK_TIMEOUT_MS
+            readTimeout = UpdateCheckPure.CHECK_TIMEOUT_MS
+            setRequestProperty("User-Agent", ua)
+            instanceFollowRedirects = false
+        }
+        val tag = try {
+            c1.responseCode
+            UpdateFallbackPure.tagFromLatestRedirect(c1.getHeaderField("Location"))
+        } catch (_: Exception) { null } finally { try { c1.disconnect() } catch (_: Exception) {} }
+            ?: return CheckResult.Error("HTTP $apiCode (API) and no latest-release redirect")
+        val c2 = (URL(UpdateFallbackPure.expandedAssetsUrl(repo, tag)).openConnection() as HttpURLConnection).apply {
+            connectTimeout = UpdateCheckPure.CHECK_TIMEOUT_MS
+            readTimeout = UpdateCheckPure.CHECK_TIMEOUT_MS
+            setRequestProperty("User-Agent", ua)
+            instanceFollowRedirects = true
+        }
+        val html = try {
+            if (c2.responseCode != 200) "" else c2.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8192)
+                while (out.size() < 512 * 1024) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
+                out.toString("UTF-8")
+            }
+        } catch (_: Exception) { "" } finally { try { c2.disconnect() } catch (_: Exception) {} }
+        val assets = UpdateFallbackPure.assetNamesFromHtml(html, repo, tag).map { name ->
+            UpdateCheckPure.Asset(name, UpdateFallbackPure.downloadUrl(repo, tag, name), 0L)
+        }
+        val apk = UpdateCheckPure.pickApk(assets)
+        val sha = UpdateCheckPure.pickSha256Asset(assets, apk?.name)?.let { a ->
+            try { UpdateCheckPure.sha256FromChecksumFile(fetchSmallText(a.url)) } catch (_: Exception) { null }
+        }
+        val release = UpdateCheckPure.Release(tag, tag, UpdateCheckPure.releaseTagPageUrl(repo, tag), apk, sha)
+        return if (UpdateCheckPure.shouldOffer(installedVersion(ctx), release))
+            CheckResult.Available(release) else CheckResult.Latest(tag)
     }
 
     /** v1.27: a small text asset (the ".sha256" file), redirects

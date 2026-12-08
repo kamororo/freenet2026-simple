@@ -58,7 +58,8 @@ object TestV119Home {
         check("onPowerTap: a tap while disconnecting returns at once (ignored, never cancel/disconnect)",
             tap.contains("if (disconnecting) return"))
         check("onPowerTap: the tap branch names the ignored-disconnecting branch in the log",
-            tap.contains("ignored-disconnecting"))
+            /* UPDATED for v1.43 (B8/B15): the branch comes from PowerTapPure (its labels name ignored-disconnecting) */
+            tap.contains("PowerTapPure.branch(") && PowerTapPure.label(PowerTapPure.Branch.IGNORED_DISCONNECTING) == "ignored-disconnecting")
         // UPDATED for v1.28 (item 9): the disconnect tap is INSTANT —
         // it sets teardownInBackground (UI shows «متصل نیست» at once,
         // the proven stop runs on the worker) instead of a visible
