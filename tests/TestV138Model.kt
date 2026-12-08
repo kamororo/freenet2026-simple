@@ -342,8 +342,8 @@ object TestV138Model {
         // (UPDATED for v1.39: 1.38/39 -> 1.39/40.)
         check("(v) manifest 1.47 / 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"48\"") && manifest.contains("android:versionName=\"1.47\""))
         check("(v) build.sh 1.40 / freenet-140 (UPDATED for v1.40)",
-            buildSh.contains("v1.46, code 47") && buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
-                buildSh.contains("/workspace/work/freenet-146/build") && buildSh.contains("/workspace/work/freenet-146/debug.keystore"))
+            buildSh.contains("v1.47, code 48") && buildSh.contains("VER=1.47") && buildSh.contains("/workspace/work/freenet-147/out") &&
+                buildSh.contains("/workspace/work/freenet-147/build") && buildSh.contains("/workspace/work/freenet-147/debug.keystore"))
         check("(v) About fallback 1.47 (UPDATED for v1.47)",
             home.contains("?: \"1.47\"") && home.contains("} catch (_: Exception) { \"1.47\" }"))
         check("(v) v1.38 notes present in the new pure module (fresh-skip + floor + pinned last-resort + parallel DNS + WARP)",

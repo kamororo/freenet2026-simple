@@ -92,7 +92,7 @@ object TestV120Home {
             manifest.contains("android:versionCode=\"48\"") &&
                 manifest.contains("android:versionName=\"1.47\""))
         check("(UPDATED for v1.40) (c) build.sh comment stamps v1.41, code 42",
-            buildSh.contains("v1.46, code 47"))
+            buildSh.contains("v1.47, code 48"))
         check("(c) About fallback is \"1.47\" (UPDATED for v1.47) (the package version is the source; the fallback only matters if PackageManager fails)",
             home.contains("?: \"1.47\"") &&
                 !home.substringAfter("private fun showAbout()").substringBefore("private fun showLogPopup")

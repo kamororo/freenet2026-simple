@@ -166,7 +166,7 @@ object TestV129Model {
         check("(v) manifest 1.47 / 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"48\"") && manifest.contains("android:versionName=\"1.47\""))
         check("(v) About fallback 1.47 (UPDATED for v1.47)", home.contains("?: \"1.47\"") && home.contains("} catch (_: Exception) { \"1.47\" }"))
         check("(v) build.sh 1.40 paths + v1 signing off + no debug default (UPDATED for v1.40)",
-            buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") /* UPDATED for v1.30 */ &&
+            buildSh.contains("VER=1.47") && buildSh.contains("/workspace/work/freenet-147/out") /* UPDATED for v1.30 */ &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("if [ \"\${SKIP_DEBUG:-1}\" != \"1\" ]; then"))
 
         println("== TestV129Model: passed=$passed failed=$failed ==")

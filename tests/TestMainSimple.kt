@@ -1695,7 +1695,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.40 / code 41 (UPDATED for v1.40)",
-            buildSh.contains("v1.46, code 47"))
+            buildSh.contains("v1.47, code 48"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,

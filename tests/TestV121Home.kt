@@ -109,7 +109,7 @@ object TestV121Home {
             manifest.contains("android:versionCode=\"48\"") &&
                 manifest.contains("android:versionName=\"1.47\""))
         check("(UPDATED for v1.40) (e) build.sh comment stamps v1.41, code 42",
-            buildSh.contains("v1.46, code 47"))
+            buildSh.contains("v1.47, code 48"))
         check("(e) About fallback is \"1.47\" (UPDATED for v1.47)",
             home.contains("?: \"1.47\"") &&
                 home.contains("} catch (_: Exception) { \"1.47\" }"))

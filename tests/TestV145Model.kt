@@ -196,8 +196,8 @@ object TestV145Model {
         check("version: manifest 1.46 / 47, About fallback 1.46, build.sh VER=1.46 + freenet-146 + Muse cert (UPDATED for v1.46)",
             manifest.contains("android:versionCode=\"48\"") && manifest.contains("android:versionName=\"1.47\"") &&
                 home.contains("?: \"1.47\"") && home.contains("} catch (_: Exception) { \"1.47\" }") &&
-                buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
-                buildSh.contains("freenet-146") && !buildSh.contains("freenet-144"))
+                buildSh.contains("VER=1.47") && buildSh.contains("/workspace/work/freenet-147/out") &&
+                buildSh.contains("freenet-147") && !buildSh.contains("freenet-146"))
 
         println("== TestV145Model: $passed passed, $failed failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)
