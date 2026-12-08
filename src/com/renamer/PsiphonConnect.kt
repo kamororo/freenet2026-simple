@@ -847,6 +847,14 @@ object PsiphonConnect {
                 lastFailureUserText = userText
                 try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
             }
+            // v1.42 (sC3C, Bunny): a single-server failure is
+            // server-side (the one Bunny entry answers 404) — the
+            // user reads that plainly instead of "scan again".
+            if (PinnedFailureTextPure.overridesEarlierText(kind)) {
+                val userText = PinnedFailureTextPure.userText(provider, kind)
+                lastFailureUserText = userText
+                try { setStatus(ctx, "failed|$userText") } catch (_: Exception) {}
+            }
             try {
                 if (!SimpleConnect.cancelled) PsiphonAutoScanner.refreshPairsInBackground(ctx, emptyList(), log, verifyFirst = true)
             } catch (_: Exception) {}
@@ -2013,7 +2021,23 @@ object PsiphonConnect {
                 }
             }
         }
-        if (edgePick) {
+        // v1.42 (sC3C, user order): the server list has NO
+        // edge-fronted entry at all (bundled: 13 Akamai + 3 Fastly +
+        // 1 Bunny, 0 other) — the strict v1.28 rule below could
+        // never dial. Edge then dials the fronted entries through the
+        // verified pairs / the user's edge IPs, and with no pair at
+        // all through live DNS of the entries' own fronting
+        // addresses (the bounded last-resort dial further down).
+        // With edge-fronted entries present the strict rule is
+        // unchanged.
+        val edgeFallback = edgePick && EdgeFallbackPure.noEdgeFrontedEntries(cdnCandidates)
+        if (edgeFallback) {
+            verifiedPairs = EdgeFallbackPure.pairsForFallback(verifiedPairs, verifiedPairsAll, cdnCandidates)
+            val keys = PsiphonConfigPure.verifiedPreresolvedCidrs(verifiedPairs, cdnCandidates).keys
+            dialCandidates = EdgeFallbackPure.edgeDialEntries(cdnCandidates, keys)
+            log(EdgeFallbackPure.fallbackLogLine(dialCandidates.size, cdnCandidates.size, verifiedPairs.size))
+        }
+        if (edgePick && !edgeFallback) {
             val edgeOnly = EdgeStrictPure.edgeOnlyEntries(cdnCandidates)
             val keys = PsiphonConfigPure.verifiedPreresolvedCidrs(verifiedPairs, edgeOnly).keys
             dialCandidates = EdgeStrictPure.edgeDialEntries(cdnCandidates, keys)
@@ -2166,9 +2190,19 @@ object PsiphonConnect {
         // generates a random fronting name as before).
         if (runMethod == PsiphonMethodsPure.METHOD_CDN) {
             try {
-                val pin = SniTransformPure.pinForDial(
+                // v1.42: the Akamai plan (same pure call + inputs as
+                // the builder) — its pin wins over the user-SNI pin.
+                val akPlan = AkamaiSniPure.plan(provider, PsiphonOptions.akamaiSni(ctx), rankedPairs, dialCandidates)
+                if (PsiphonMethodsPure.sanitizeCdnProvider(provider) == PsiphonMethodsPure.CDN_AKAMAI) {
+                    log(AkamaiSniPure.pinLogLine(akPlan, rankedPairs.map { it.sni }.distinct()))
+                }
+                val pin = akPlan.pin ?: SniTransformPure.pinForDial(
                     PsiphonOptions.userSniForProvider(ctx, provider), provider, dialCandidates)
                 if (pin != null) log(SniTransformPure.sniPinLogLine(PsiphonMethodsPure.providerDisplayName(provider), pin))
+                if (CdnPinProtocolsPure.appliesTo(provider)) {
+                    val lim = CdnPinProtocolsPure.forDial(provider, PsiphonConfigPure.cdnLimitProtocols(runMethod, PsiphonOptions.cdnProtocols(ctx)), PsiphonConfig.cdnWonProtocols(ctx))
+                    if (lim != null) log(CdnPinProtocolsPure.logLine(provider, lim))
+                }
             } catch (_: Exception) {}
         }
         setStatus(ctx, "connecting|starting-service")
@@ -2982,7 +3016,10 @@ object PsiphonConnect {
                     PsiphonMethodsPure.egressForRung(code), lastEntry,
                 ).let { c ->
                     // v1.28 (item 8): an edge session switches on edge fronts only.
-                    if (PsiphonMethodsPure.sanitizeCdnProvider(switchProvider) == PsiphonMethodsPure.CDN_EDGE)
+                    // v1.42: no edge-fronted entry in the list -> the
+                    // edge session's fronted entries (EdgeFallbackPure).
+                    if (PsiphonMethodsPure.sanitizeCdnProvider(switchProvider) == PsiphonMethodsPure.CDN_EDGE &&
+                        !EdgeFallbackPure.noEdgeFrontedEntries(c))
                         EdgeStrictPure.edgeOnlyEntries(c) else c
                 }
             } catch (_: Exception) { emptyList() }

@@ -36,6 +36,24 @@ object PsiphonConfig {
         PsiphonConfigPure.bundledRegionCounts(bundledEntries(ctx))
 
     /** The remote-list file MLM downloads to (<filesDir>/psiphon_remote_server_list). */
+    /** v1.42: the fronted-meek protocols each pinned CDN provider has
+     *  connected with (written by :psiphon on a verified cdn session,
+     *  read by both config builders — CdnPinProtocolsPure). */
+    const val CDN_WON_PROTOCOLS_FILE = "psiphon_cdn_won_protocols.txt"
+
+    fun cdnWonProtocols(ctx: Context): Map<String, Set<String>> = try {
+        val f = File(ctx.filesDir, CDN_WON_PROTOCOLS_FILE)
+        if (f.exists()) CdnPinProtocolsPure.parseWon(f.readText()) else emptyMap()
+    } catch (_: Exception) { emptyMap() }
+
+    fun recordCdnWin(ctx: Context, provider: String, protocol: String) {
+        try {
+            val f = File(ctx.filesDir, CDN_WON_PROTOCOLS_FILE)
+            val raw = if (f.exists()) f.readText() else ""
+            f.writeText(CdnPinProtocolsPure.recordWon(raw, provider, protocol))
+        } catch (_: Exception) {}
+    }
+
     fun remoteListFile(ctx: Context): File =
         File(ctx.filesDir, PsiphonConfigPure.REMOTE_SERVER_LIST_FILE)
 
@@ -262,7 +280,18 @@ object PsiphonConfig {
         // meek host itself (the v1.22 fallback — logged
         // loudly by the caller, never silent). Direct /
         // conduit keep the range map (unchanged behaviour).
-        val preresolved = preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
+        // v1.42 (sC3C): the Akamai dial pins ONE verified SNI
+        // (AkamaiSniPure) — v1.41 had no Akamai SNI stored, so the
+        // library sent a random SNI on ~half the dials and the map
+        // mixed IPs verified with other names. Only the pairs
+        // verified WITH the pin feed the map (the shadowed
+        // verifiedPairs below); every other provider is unchanged.
+        val akamaiPlan = if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN)
+            AkamaiSniPure.plan(cdnProvider, PsiphonOptions.akamaiSni(opts), verifiedPairs, dialEntries)
+        else AkamaiSniPure.Plan(null, verifiedPairs, 0)
+        @Suppress("NAME_SHADOWING") val verifiedPairs = akamaiPlan.pairs
+        val preresolved = if (akamaiPlan.pin != null) AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
+            else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
         val poolSize = if (PsiphonOptions.optimizedMode(opts)) PsiphonConfigPure.OPTIMIZED_WORKER_POOL_SIZE else PsiphonConfigPure.CONNECTION_WORKER_POOL_SIZE
         // v1.24 (Bug 1): the isolated datastore + the fetch
         // switches are a pure function of (method, provider)
@@ -279,7 +308,7 @@ object PsiphonConfig {
         // by the caller (PsiphonConnect) at dial time; the
         // library's own ConnectingServer lines then show
         // meekSNIServerName=<sni>.
-        val sniPin = if (method == PsiphonMethodsPure.METHOD_CDN) {
+        val sniPin = akamaiPlan.pin ?: if (method == PsiphonMethodsPure.METHOD_CDN) {
             SniTransformPure.pinForDial(
                 PsiphonOptions.userSniForProvider(opts, cdnProvider),
                 cdnProvider,
@@ -300,7 +329,11 @@ object PsiphonConfig {
             // OSSH/SSH/QUIC on the fronted entries' direct IPs).
             // v1.39 (A #6): the limit is the user's ENABLED subset
             // (all three by default — the old value).
-            limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method, PsiphonOptions.cdnProtocols(opts)) ?: limits.limitProtocols,
+            // v1.42: a PINNED provider (Akamai / Bunny) dials TLS 443
+            // only, plus the protocols it has WON with (Fastly: the
+            // port-80 HTTP win, sC3C) — CdnPinProtocolsPure. A user
+            // who unticked a protocol keeps exactly their set.
+            limitProtocols = CdnPinProtocolsPure.forDial(cdnProvider, PsiphonConfigPure.cdnLimitProtocols(method, PsiphonOptions.cdnProtocols(opts)) ?: limits.limitProtocols, cdnWonProtocols(ctx)),
             // v1.39 (B6): EVERY method carries
             // EstablishTunnelTimeoutSeconds=0 (MahsaNG — never
             // times out internally; our bounds are the per-entry
@@ -420,7 +453,18 @@ object PsiphonConfig {
         // v1.23 CORRECTION — same map rule as buildConfigJson
         // (per-hostname-verified pairs for the CDN dial;
         // direct / conduit keep the range map).
-        val preresolved = preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
+        // v1.42 (sC3C): the Akamai dial pins ONE verified SNI
+        // (AkamaiSniPure) — v1.41 had no Akamai SNI stored, so the
+        // library sent a random SNI on ~half the dials and the map
+        // mixed IPs verified with other names. Only the pairs
+        // verified WITH the pin feed the map (the shadowed
+        // verifiedPairs below); every other provider is unchanged.
+        val akamaiPlan = if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN)
+            AkamaiSniPure.plan(cdnProvider, PsiphonOptions.akamaiSni(opts), verifiedPairs, dialEntries)
+        else AkamaiSniPure.Plan(null, verifiedPairs, 0)
+        @Suppress("NAME_SHADOWING") val verifiedPairs = akamaiPlan.pairs
+        val preresolved = if (akamaiPlan.pin != null) AkamaiSniPure.preresolvedWithPin(verifiedPairs, dialEntries, akamaiPlan.pin)
+            else preresolvedForDial(method, cdnProvider, cidrs, verifiedPairs, dialEntries)
         val poolSize = if (PsiphonOptions.optimizedMode(opts)) PsiphonConfigPure.OPTIMIZED_WORKER_POOL_SIZE else PsiphonConfigPure.CONNECTION_WORKER_POOL_SIZE
         val splitRegions = if (PsiphonOptions.splitTunnelIr(opts) && method == PsiphonMethodsPure.METHOD_DIRECT) listOf("IR") else emptyList()
         // v1.24 (Bug 1): same isolation derivation as
@@ -437,7 +481,7 @@ object PsiphonConfig {
         // pinForDial with an empty entry list). This is the
         // service's backstop only — the Intent config is
         // authoritative and carries the fully-gated pin.
-        val sniPin = if (method == PsiphonMethodsPure.METHOD_CDN) {
+        val sniPin = akamaiPlan.pin ?: if (method == PsiphonMethodsPure.METHOD_CDN) {
             SniTransformPure.pinForDial(
                 PsiphonOptions.userSniForProvider(opts, cdnProvider),
                 cdnProvider,
@@ -458,7 +502,11 @@ object PsiphonConfig {
             // OSSH/SSH/QUIC on the fronted entries' direct IPs).
             // v1.39 (A #6): the limit is the user's ENABLED subset
             // (all three by default — the old value).
-            limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method, PsiphonOptions.cdnProtocols(opts)) ?: limits.limitProtocols,
+            // v1.42: a PINNED provider (Akamai / Bunny) dials TLS 443
+            // only, plus the protocols it has WON with (Fastly: the
+            // port-80 HTTP win, sC3C) — CdnPinProtocolsPure. A user
+            // who unticked a protocol keeps exactly their set.
+            limitProtocols = CdnPinProtocolsPure.forDial(cdnProvider, PsiphonConfigPure.cdnLimitProtocols(method, PsiphonOptions.cdnProtocols(opts)) ?: limits.limitProtocols, cdnWonProtocols(ctx)),
             // v1.39 (B6): EVERY method carries
             // EstablishTunnelTimeoutSeconds=0 (MahsaNG — never
             // times out internally; our bounds are the method

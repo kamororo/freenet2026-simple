@@ -151,8 +151,12 @@ object TestV139Model {
                 CdnProtocolPure.sanitize(listOf("bogus")) == CdnProtocolPure.ALL &&
                 PsiphonConfigPure.cdnLimitProtocols("cdn", listOf("FRONTED-MEEK-OSSH")) == listOf("FRONTED-MEEK-OSSH") &&
                 PsiphonConfigPure.cdnLimitProtocols("direct", listOf("FRONTED-MEEK-OSSH")) == null)
-        check("(A) the Android builders pass the protocol subset + DisableReplay + LimitTLSProfiles (both builders)",
-            config.contains("limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method, PsiphonOptions.cdnProtocols(opts))") &&
+        // UPDATED for v1.42: the user's subset is now the INPUT of
+        // CdnPinProtocolsPure.forDial (pinned Akamai/Bunny narrow to
+        // TLS 443 + won protocols; a user-chosen subset is kept
+        // exactly — pinned in TestV142Model (6)).
+        check("(A) the Android builders pass the protocol subset + DisableReplay + LimitTLSProfiles (both builders) (UPDATED for v1.42)",
+            config.contains("limitProtocols = CdnPinProtocolsPure.forDial(cdnProvider, PsiphonConfigPure.cdnLimitProtocols(method, PsiphonOptions.cdnProtocols(opts))") &&
                 config.contains("disableReplay = method == PsiphonMethodsPure.METHOD_CDN") &&
                 config.contains("limitTlsProfiles = SniPinPure.limitTlsProfiles(PsiphonOptions.tlsProfile(opts))"))
         check("(A) the config builder emits DisableReplay + LimitTLSProfiles when asked, omits them otherwise",
@@ -442,12 +446,12 @@ object TestV139Model {
                 !service.contains("TUN created after Psiphon connected (fd="))
 
         // ---------- (v). version stamps ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"42\"") && manifest.contains("android:versionName=\"1.41\""))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
         check("(v) build.sh 1.40 / freenet-140 (UPDATED for v1.40)",
-            buildSh.contains("v1.41, code 42") && buildSh.contains("VER=1.41") && buildSh.contains("/workspace/work/freenet-140/out") &&
-                buildSh.contains("/workspace/work/freenet-140/build") && buildSh.contains("/workspace/work/freenet-140/debug.keystore"))
+            buildSh.contains("v1.42, code 43") && buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out") &&
+                buildSh.contains("/workspace/work/freenet-142/build") && buildSh.contains("/workspace/work/freenet-142/debug.keystore"))
         check("(v) About fallback 1.40 (UPDATED for v1.40)",
-            home.contains("?: \"1.41\"") && home.contains("} catch (_: Exception) { \"1.41\" }"))
+            home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
         check("(v) the v1.39 pure module lists every section (A–K) and the intentional differences kept",
             v139.contains("MahsaPortPure") && v139.contains("FastConnectPure") &&
                 v139.contains("TestedAdmissionPure") && v139.contains("FreeportJudgePure") &&

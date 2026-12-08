@@ -626,6 +626,7 @@ object PsiphonAutoScanner {
     ): Pair<LinkedHashMap<String, LinkedHashSet<String>>, LinkedHashMap<String, List<String>>> {
         val snisByProvider = LinkedHashMap<String, LinkedHashSet<String>>()
         val tokensByProvider = LinkedHashMap<String, List<String>>()
+        var akamaiSnisAdded = false
         for (line in entries) {
             val json = try { PsiphonConfigPure.decodeServerEntry(line) } catch (_: Exception) { null } ?: continue
             val providerId = PsiphonConfigPure.frontingProviderIdOfEntryJson(json) ?: continue
@@ -654,10 +655,22 @@ object PsiphonAutoScanner {
                 }.trim()
                 val storedMatches = stored.isNotEmpty() &&
                     try { Regex(regex).matches(stored) } catch (_: Exception) { false }
-                if (storedMatches) {
+                if (provider == PsiphonMethodsPure.CDN_AKAMAI) {
+                    // v1.42 (sC3C): Akamai verifies the stored SNI (any
+                    // valid host — the pin no longer needs a regex
+                    // match), the well-known Akamai names
+                    // (a248.e.akamai.net, a.akamaized.net) and two
+                    // generated a*.akamai.net names — ONCE per verify
+                    // (v1.41 drew 2 fresh random names per entry, ~20
+                    // SNIs, none ever reused by the dial). The dial
+                    // then pins the best verified one (AkamaiSniPure).
+                    if (!akamaiSnisAdded) {
+                        snis += AkamaiSniPure.verifySnis(stored,
+                            PsiphonAutoScannerPure.akamaiFrontingNames(AkamaiSniPure.GENERATED_NAMES))
+                        akamaiSnisAdded = true
+                    }
+                } else if (storedMatches) {
                     snis += stored
-                } else if (provider == PsiphonMethodsPure.CDN_AKAMAI) {
-                    snis += PsiphonAutoScannerPure.akamaiFrontingNames(2)
                 }
                 continue
             }
@@ -1051,10 +1064,20 @@ object PsiphonAutoScanner {
         } catch (_: Exception) { dialCandidates }
         val wantedSnis = snisByProvider.values.flatten().map { it.trim().lowercase() }.toSet()
         val t0 = System.currentTimeMillis()
+        // v1.42 (sC3C): every tested (IP, provider) outcome — a stored
+        // pair whose IP was tested THIS verify for its provider and
+        // never admitted is dropped from the store below
+        // (StalePairEvictionPure). v1.41 kept 2.20.245.168 after it
+        // failed the probe and dialled it 3 s later.
+        val outcomes = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
         val verified = try {
             PsiphonAutoScannerPure.verifyCandidates(
                 orderedCandidates,
-                { c -> testedVerify(c.ip, c.sni, c.certTokens, log) },
+                { c ->
+                    val r = testedVerify(c.ip, c.sni, c.certTokens, log)
+                    outcomes.merge(StalePairEvictionPure.key(c.ip, c.provider), r != null) { a, b -> a || b }
+                    r
+                },
                 budgetMs = budgetMs,
                 isCancelled = { SimpleConnect.cancelled },
                 stopWhen = { found ->
@@ -1084,7 +1107,11 @@ object PsiphonAutoScanner {
         try {
             synchronized(storeLock) {
                 val stored = PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(appCtx))
-                val merged = PsiphonConfigPure.mergeVerifiedSniPairs(stored, scannedPairs)
+                val mergedAll = PsiphonConfigPure.mergeVerifiedSniPairs(stored, scannedPairs)
+                val merged = StalePairEvictionPure.evict(mergedAll, outcomes, snisByProvider)
+                if (merged.size < mergedAll.size) {
+                    try { log(StalePairEvictionPure.logLine(mergedAll.filter { it !in merged })) } catch (_: Exception) {}
+                }
                 PsiphonOptions.setVerifiedSniPairs(appCtx, PsiphonConfigPure.encodeVerifiedSniPairs(merged))
             }
             stampPreresolve(appCtx)

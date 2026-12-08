@@ -155,9 +155,9 @@ object TestV141Model {
             })
 
         // ---------- (7) version + signing ----------
-        check("(7) manifest 1.41 / 42", manifest.contains("android:versionCode=\"42\"") && manifest.contains("android:versionName=\"1.41\""))
-        check("(7) build.sh VER=1.41, Hark key cert pin da2f011b…, v1 signing off, no debug by default",
-            buildSh.contains("VER=1.41") &&
+        check("(7) manifest 1.42 / 43 (UPDATED for v1.42)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
+        check("(7) build.sh VER=1.42 (UPDATED for v1.42), Hark key cert pin da2f011b…, v1 signing off, no debug by default",
+            buildSh.contains("VER=1.42") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5}") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("\${SKIP_DEBUG:-1}"))
 

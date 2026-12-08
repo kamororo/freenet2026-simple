@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"42\""))
-        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.41\""))
+        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\""))
+        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.42\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1689,7 +1689,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.40 / code 41 (UPDATED for v1.40)",
-            buildSh.contains("v1.41, code 42"))
+            buildSh.contains("v1.42, code 43"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2865,6 +2865,15 @@ object TestMainSimple {
         // DEAD / never demoted (judge + heartbeat), byte deltas
         // accumulated; 1.41/42, Hark key).
         TestV141Model.main(arrayOf())
+
+        // ---------- v1.42 suite ----------
+        // TestV142Model (sC3C: Akamai pins ONE verified SNI and files
+        // only its pairs; pinned Akamai/Bunny dial TLS 443 only (+ won
+        // protocols, Fastly keeps port-80 HTTP); stale pairs evicted;
+        // edge falls back to the fronted entries when the list has no
+        // edge-fronted entry; Bunny single-server text; remote list
+        // through the tunnel; 1.42/43, Hark key).
+        TestV142Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

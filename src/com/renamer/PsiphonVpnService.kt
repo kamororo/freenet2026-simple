@@ -1085,7 +1085,11 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 fallbackConfigJson.isNotBlank()) {
                 // v1.28 (item 8): the SAME strict edge rule as the main
                 // process (EdgeStrictPure — no Akamai/Fastly/Bunny front).
-                EdgeStrictPure.edgeDialEntries(ordered,
+                // v1.42: no edge-fronted entry in the list -> the same
+                // EdgeFallbackPure rule as the main process.
+                if (EdgeFallbackPure.noEdgeFrontedEntries(ordered))
+                    EdgeFallbackPure.edgeDialEntries(ordered, PsiphonConfigPure.preresolvedProviderKeys(fallbackConfigJson))
+                else EdgeStrictPure.edgeDialEntries(ordered,
                     PsiphonConfigPure.preresolvedProviderKeys(fallbackConfigJson))
             } else ordered
         } else entries
@@ -1693,6 +1697,30 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // single target entry (see the note at the top of
             // this function). The last-verified SERVER record
             // above stays.
+            // v1.42: remember the protocol this pinned CDN provider
+            // connected with (CdnPinProtocolsPure — the next pinned
+            // dial keeps it next to TLS 443).
+            if (currentMethod == PsiphonMethodsPure.METHOD_CDN && connectedProtocol.isNotBlank()) {
+                try { PsiphonConfig.recordCdnWin(this, providerForMethod(currentMethod), connectedProtocol) } catch (_: Exception) {}
+            }
+            // v1.42: the remote server list (PsiphonRemoteList, never
+            // called before) refreshes in the background THROUGH this
+            // tunnel's SOCKS port when it is absent / > 24 h old —
+            // fresh entries (live Bunny / edge servers) serve the
+            // NEXT tap; the library's own RSL + tactics stay off for
+            // pinned dials (provider lock).
+            try {
+                val port = activeSocksPort
+                if (RemoteListWiringPure.shouldRefresh(PsiphonRemoteList.isFresh(this), port)) {
+                    val appCtx = applicationContext
+                    Thread({
+                        try {
+                            log(RemoteListWiringPure.startLine(port))
+                            PsiphonRemoteList.refreshThroughTunnel(appCtx, { m -> log(m) }, port)
+                        } catch (_: Throwable) {}
+                    }, "v142-remote-list").apply { isDaemon = true }.start()
+                }
+            } catch (_: Exception) {}
             log("Psiphon traffic verified — real user traffic flows through the tunnel " +
                 "(exit ${name.ifBlank { "?" }}${if (code.isNotBlank()) " ($code)" else ""})")
             armHeartbeat()
@@ -2744,7 +2772,9 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // v1.26 (CDN-edge bug): same edge restriction as runMethod.
             if (PsiphonMethodsPure.sanitizeCdnProvider(switchProvider) == PsiphonMethodsPure.CDN_EDGE &&
                 configJson.isNotBlank()) {
-                EdgeStrictPure.edgeDialEntries(ordered,
+                if (EdgeFallbackPure.noEdgeFrontedEntries(ordered))
+                    EdgeFallbackPure.edgeDialEntries(ordered, PsiphonConfigPure.preresolvedProviderKeys(configJson))
+                else EdgeStrictPure.edgeDialEntries(ordered,
                     PsiphonConfigPure.preresolvedProviderKeys(configJson))
             } else ordered
         } else entries

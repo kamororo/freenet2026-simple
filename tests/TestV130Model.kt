@@ -167,10 +167,10 @@ object TestV130Model {
             warpFree.contains("val testDeadlineMs = System.currentTimeMillis() + 240_000L"))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"42\"") && manifest.contains("android:versionName=\"1.41\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.41\"") && home.contains("} catch (_: Exception) { \"1.41\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"43\"") && manifest.contains("android:versionName=\"1.42\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.42\"") && home.contains("} catch (_: Exception) { \"1.42\" }"))
         check("(v) build.sh 1.40 header + paths (UPDATED for v1.40)",
-            buildSh.contains("v1.41, code 42") && buildSh.contains("VER=1.41") && buildSh.contains("/workspace/work/freenet-140/out"))
+            buildSh.contains("v1.42, code 43") && buildSh.contains("VER=1.42") && buildSh.contains("/workspace/work/freenet-142/out"))
 
         println("== TestV130Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

@@ -58,7 +58,23 @@ object PsiphonRemoteList {
      * the blob was malformed (the old file, if any, is left
      * untouched — a failed refresh never deletes a good list).
      */
-    fun refresh(ctx: Context, log: (String) -> Unit): Int {
+    fun refresh(ctx: Context, log: (String) -> Unit): Int = refreshVia(ctx, log, null)
+
+    /**
+     * v1.42 — the refresh THROUGH a live Psiphon tunnel: the app's
+     * own sockets bypass the TUN (addDisallowedApplication), so the
+     * fetch is sent explicitly to the tunnel's local SOCKS port (the
+     * hostname is resolved by the proxy — OkHttp passes SOCKS
+     * destinations unresolved). Called by :psiphon after traffic is
+     * verified, on a daemon thread, never on the connect path.
+     */
+    fun refreshThroughTunnel(ctx: Context, log: (String) -> Unit, socksPort: Int): Int {
+        if (isFresh(ctx)) return -1
+        val proxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", socksPort))
+        return refreshVia(ctx, log, proxy)
+    }
+
+    private fun refreshVia(ctx: Context, log: (String) -> Unit, proxy: java.net.Proxy?): Int {
         val startedAt = System.currentTimeMillis()
         val urls = try {
             PsiphonConfigPure.remoteServerListUrls()
@@ -71,7 +87,7 @@ object PsiphonRemoteList {
                 return 0
             }
             val bytes = try {
-                fetchUrl(entry.url)
+                fetchUrl(entry.url, proxy)
             } catch (t: Throwable) {
                 log("Psiphon remote list: ${entry.url} failed (${t.javaClass.simpleName}: ${t.message}) — next URL")
                 null
@@ -98,8 +114,8 @@ object PsiphonRemoteList {
     }
 
     /** One URL fetch (plain HTTPS; the mirrors' certs verify normally). */
-    private fun fetchUrl(url: String): ByteArray {
-        val conn = java.net.URL(url).openConnection() as javax.net.ssl.HttpsURLConnection
+    private fun fetchUrl(url: String, proxy: java.net.Proxy? = null): ByteArray {
+        val conn = (if (proxy != null) java.net.URL(url).openConnection(proxy) else java.net.URL(url).openConnection()) as javax.net.ssl.HttpsURLConnection
         conn.connectTimeout = PsiphonRemoteListPure.REFRESH_CONNECT_TIMEOUT_MS
         conn.readTimeout = PsiphonRemoteListPure.REFRESH_READ_TIMEOUT_MS
         conn.setRequestProperty("User-Agent", "Psiphon")

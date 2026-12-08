@@ -1,5 +1,6 @@
 #!/bin/bash
-# FreeNet2026(simple) — v1.41, code 42. Minimal Gradle-free build.
+# FreeNet2026(simple) — v1.42, code 43. Minimal Gradle-free build.
+# v1.42 (Hark build, log sC3C): Akamai pins ONE verified SNI (a248.e.akamai.net / a.akamaized.net / stored / generated a*.akamai.net — TransformHostNameProbability=1.0) and files only pairs verified with it; pinned Akamai/Bunny dial TLS 443 only (+ protocols the provider has won with — Fastly keeps port-80 HTTP); a stored pair whose IP failed this verify is dropped; edge dials the fronted entries when the list has no edge-fronted entry (bundled: 0 of 17); Bunny single-server failure says plainly it is server-side; remote server list refreshed through the tunnel after a verified connection. Signed with the Hark key da2f011b…d1a5.
 # v1.41 (Hark build, log 6RyQ): false-DEAD judge fix — the judge look's own deadline governs SOCKS connect / TLS handshake / reads (v1.39–v1.40 used a fixed 1 s handshake timeout and treated a 1 s read timeout as EOF, so every fronted-meek tunnel was judged DEAD and its working edge demoted); a completed TLS handshake through the tunnel is proof; a tunnel whose library-counted port-forward bytes reach 8 KiB is never DEAD/demoted (judge + heartbeat); onBytesTransferred deltas are accumulated into real totals (notification/widget speeds). Signed with the Hark-held key (cert da2f011b…d1a5) — NOT the Muse key b6dbf8cb… used for v1.34–v1.40: phones on a Muse build must uninstall once.
 # v1.40: KyTx judge fix — judge stamped with the run's durable identity (connect_gen + invocation, not the service-local runGen that reset to 1 per instance), judge starts BEFORE the bridge, live tunnel (ConnectedServer + received > 0) stops the tier timer (judge/live-bytes signals extend the deadline once, +15 s grace); user IP + user SNI reach the dial — user pairs bypass demotion + tested-only admission (TLS/meek-probe are evidence, logged, never a gate), re-derived fresh per dial, pinned into map selection, counted for tier coverage; user SNI sent as the wire TLS SNI via the stock hostname-transform keys (TransformHostNameProbability + CustomHostNameProbability + CustomHostNameRegexes, probability 1.0, exact-hostname regex) — the v1.39 "no stock key" claim was wrong; same v1.34 keystore (installs over v1.39).
 # v1.39: MahsaNG/freeport ports — TUN-first + setVpnMode(true), SponsorId FFFFFFFFFFFFFFFF, establish-timeout 0 for all methods, DisableReplay for cdn, heartbeat-fresh entry guard, background-only pair-verify + list refresh, tested-only scanner admission (meek probe), fresh 479-entry server bundle, freeport judge (dead tunnel → next candidate), 0-byte demotion bites immediately, per-provider user-IP editor + CDN-protocol/TLS-profile rows, conditional manual scan (empty section auto-scans, bounded), failed-connect-with-user-values dialog, 443/HTTPS probe gate; same v1.34 keystore (installs over v1.38).
@@ -21,10 +22,10 @@ set -o pipefail
 TOOLS=${TOOLS:-/workspace/tools}
 FB=${FB:-/workspace/work/freenet-build}
 SRC=${SRC:-$(cd "$(dirname "$0")" && pwd)}
-W=${W:-/workspace/work/freenet-140/build}       # scratch, outside the tree
-FINAL=${FINAL:-/workspace/work/freenet-140/out}
-DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-140/debug.keystore}
-VER=1.41
+W=${W:-/workspace/work/freenet-142/build}       # scratch, outside the tree
+FINAL=${FINAL:-/workspace/work/freenet-142/out}
+DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-142/debug.keystore}
+VER=1.42
 JDK=$TOOLS/jdk
 BT=$TOOLS/sdk/build-tools/34.0.0
 ANDROID_JAR=$TOOLS/sdk/platforms/android-34/android.jar

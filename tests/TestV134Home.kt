@@ -39,13 +39,13 @@ object TestV134Home {
 
         // ---------- (a). version stamps ----------
         check("(a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"42\"") &&
-                manifest.contains("android:versionName=\"1.41\""))
+            manifest.contains("android:versionCode=\"43\"") &&
+                manifest.contains("android:versionName=\"1.42\""))
         check("(a) build.sh comment stamps v1.41, code 42 (UPDATED for v1.40)",
-            buildSh.contains("v1.41, code 42"))
+            buildSh.contains("v1.42, code 43"))
         check("(a) About fallback \"1.40\" (UPDATED for v1.40)",
-            home.contains("?: \"1.41\"") &&
-                home.contains("} catch (_: Exception) { \"1.41\" }"))
+            home.contains("?: \"1.42\"") &&
+                home.contains("} catch (_: Exception) { \"1.42\" }"))
 
         // ---------- (b). the home method picker is unchanged except the Psiphon branch ----------
         val picker = home.substringAfter("private fun showMethodPicker()")
