@@ -340,12 +340,12 @@ object TestV138Model {
 
         // ---------- (v) version stamps ----------
         // (UPDATED for v1.39: 1.38/39 -> 1.39/40.)
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"46\"") && manifest.contains("android:versionName=\"1.45\""))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"47\"") && manifest.contains("android:versionName=\"1.46\""))
         check("(v) build.sh 1.40 / freenet-140 (UPDATED for v1.40)",
-            buildSh.contains("v1.45, code 46") && buildSh.contains("VER=1.45") && buildSh.contains("/workspace/work/freenet-145/out") &&
-                buildSh.contains("/workspace/work/freenet-145/build") && buildSh.contains("/workspace/work/freenet-145/debug.keystore"))
+            buildSh.contains("v1.46, code 47") && buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
+                buildSh.contains("/workspace/work/freenet-146/build") && buildSh.contains("/workspace/work/freenet-146/debug.keystore"))
         check("(v) About fallback 1.40 (UPDATED for v1.40)",
-            home.contains("?: \"1.45\"") && home.contains("} catch (_: Exception) { \"1.45\" }"))
+            home.contains("?: \"1.46\"") && home.contains("} catch (_: Exception) { \"1.46\" }"))
         check("(v) v1.38 notes present in the new pure module (fresh-skip + floor + pinned last-resort + parallel DNS + WARP)",
             v138.contains("FreshSkipPure") && v138.contains("VerifyFloorPure") &&
                 v138.contains("PinnedLastResortPure") && v138.contains("ParallelDnsPure") &&

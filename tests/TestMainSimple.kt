@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"46\""))
-        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.45\""))
+        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"47\""))
+        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.46\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1092,8 +1092,11 @@ object TestMainSimple {
         // .create().also { widenDialog(dlg) } now (the positive
         // button must not dismiss the dialog) — About +
         // clear-confirm keep .show().also { widenDialog(it) }.
-        check("About + logs popup + clear-confirm are widened (3 wide-show sites)",
-            home.split(".show().also { widenDialog(it) }").size - 1 == 2 &&
+        // v1.46: the WARP rescan help dialog joins them — it was
+        // the one themedDialog shown without widenDialog (its
+        // window kept the stock Material grey box).
+        check("About + logs popup + clear-confirm + WARP help are widened (4 wide-show sites)",
+            home.split(".show().also { widenDialog(it) }").size - 1 == 3 &&
                 home.contains(".create().also { dlg ->") &&
                 home.contains("widenDialog(dlg)"))
 
@@ -1692,7 +1695,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.40 / code 41 (UPDATED for v1.40)",
-            buildSh.contains("v1.45, code 46"))
+            buildSh.contains("v1.46, code 47"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -2898,6 +2901,13 @@ object TestMainSimple {
         // Fix 2A Akamai filing gate; Fix 2B MahsaNG-mode Akamai
         // retry; 1.45/46, Muse key).
         TestV145Model.main(arrayOf())
+
+        // ---------- v1.46 suite ----------
+        // TestV146Model (Fix 1 themed WARP rescan help dialog —
+        // widenDialog after show; Fix 2 Psiphon row icons in the
+        // same thin-bordered box as the WARP row, shared
+        // accessoryIconBox/accessoryBoxIcon; 1.46/47, Muse key).
+        TestV146Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

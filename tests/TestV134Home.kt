@@ -39,13 +39,13 @@ object TestV134Home {
 
         // ---------- (a). version stamps ----------
         check("(a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"46\"") &&
-                manifest.contains("android:versionName=\"1.45\""))
+            manifest.contains("android:versionCode=\"47\"") &&
+                manifest.contains("android:versionName=\"1.46\""))
         check("(a) build.sh comment stamps v1.41, code 42 (UPDATED for v1.40)",
-            buildSh.contains("v1.45, code 46"))
+            buildSh.contains("v1.46, code 47"))
         check("(a) About fallback \"1.40\" (UPDATED for v1.40)",
-            home.contains("?: \"1.45\"") &&
-                home.contains("} catch (_: Exception) { \"1.45\" }"))
+            home.contains("?: \"1.46\"") &&
+                home.contains("} catch (_: Exception) { \"1.46\" }"))
 
         // ---------- (b). the home method picker is unchanged except the Psiphon branch ----------
         val picker = home.substringAfter("private fun showMethodPicker()")
@@ -53,12 +53,10 @@ object TestV134Home {
         check("(b) showMethodPicker: exactly the three options (خودکار / وارپ / سایفون) — no «وارپ+سایفون» option",
             picker.contains("arrayOf(L(\"خودکار\", \"Automatic\"), \"وارپ\", \"سایفون\")") &&
                 !picker.contains("وارپ+سایفون"))
-        check("(b) the Psiphon row keeps its gear accessory (the full Psiphon settings stay reachable) + gains the manual-scan icon (UPDATED for v1.39, I; UPDATED for v1.44, UI 5e: the scan icon is the magnifying glass ic_search, not the reload)",
-            picker.contains("SimpleConnect.METHOD_PSIPHON -> LinearLayout(ctx).apply {") &&
-                picker.contains("methodRowIcon(ctx, R.drawable.ic_search,") &&
-                picker.contains("methodRowIcon(ctx, R.drawable.ic_settings,") &&
-                picker.contains("runManualPsiphonScan()") &&
-                picker.contains("showPsiphonSettings(compact = true)") &&
+        check("(b) the Psiphon row keeps its gear accessory (the full Psiphon settings stay reachable) + gains the manual-scan icon (UPDATED for v1.39, I; UPDATED for v1.44, UI 5e: the scan icon is the magnifying glass ic_search, not the reload; UPDATED for v1.46: both icons sit in the SAME thin-bordered box as the WARP row — psiphonAccessory, built from the shared accessoryIconBox/accessoryBoxIcon; methodRowIcon deleted)",
+            picker.contains("SimpleConnect.METHOD_PSIPHON -> psiphonAccessory(ctx)") &&
+                home.contains("runManualPsiphonScan()") &&
+                home.contains("showPsiphonSettings(compact = true)") &&
                 File(src(), "res/drawable/ic_search.xml").isFile)
         check("(b) auto / وارپ keep the one-tap path with the connected-defer toast (BUG-29)",
             picker.contains("setHomeMethod(ctx, keys[which])") &&

@@ -1659,14 +1659,12 @@ class SimpleHomeActivity : Activity() {
                 // the MANUAL scan (ic_search, v1.44 — the
                 // magnifying glass, not the reload) and the
                 // settings gear. The scan is an explicit tap
-                // only; nothing auto-runs.
-                SimpleConnect.METHOD_PSIPHON -> LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    addView(methodRowIcon(ctx, R.drawable.ic_search,
-                        L("اسکن خودکار سایفون", "Auto-scan Psiphon")) { _ -> runManualPsiphonScan() })
-                    addView(methodRowIcon(ctx, R.drawable.ic_settings,
-                        L("تنظیمات سایفون", "Psiphon settings")) { _ -> showPsiphonSettings(compact = true) })
-                }
+                // only; nothing auto-runs. v1.46: the two icons
+                // sit in the SAME thin-bordered box as the WARP
+                // row's icons (psiphonAccessory) — the v1.44
+                // screenshot showed them as two separate, larger,
+                // unboxed buttons.
+                SimpleConnect.METHOD_PSIPHON -> psiphonAccessory(ctx)
                 else -> null
             }
         }
@@ -1766,38 +1764,17 @@ class SimpleHomeActivity : Activity() {
         return HomeMethodLabelPure.pickedPsiphonLabel(storedMethod, pickedProvider, AppLanguage.isEnglish(this))
     }
 
-    /** v1.26 (item 2) — a small tinted icon for a method row.
-     *  32dp touch target, 20dp glyph, consumes its own tap. */
-    private fun methodRowIcon(ctx: Context, res: Int, description: String, onTap: (ImageView) -> Unit): View =
-        ImageView(ctx).apply {
-            setImageResource(res)
-            contentDescription = description
-            try { setColorFilter(Color.parseColor(SimpleTheme.accent(ctx))) } catch (_: Exception) {}
-            val pad = SimpleTheme.dp(ctx, 6)
-            setPadding(pad, pad, pad, pad)
-            background = SimpleTheme.rounded(SimpleTheme.accentSoft(ctx), 10, ctx)
-            // v1.27 (item 1): physical margins (the app is not
-            // RTL-aware, start/end resolve as LTR): a comfortable
-            // gap from the card's edge on the outer side and from
-            // the label on the inner side.
-            val rtl = !AppLanguage.isLtr(ctx)
-            layoutParams = LinearLayout.LayoutParams(SimpleTheme.dp(ctx, 34), SimpleTheme.dp(ctx, 34)).apply {
-                leftMargin = SimpleTheme.dp(ctx, if (rtl) 10 else 8)
-                rightMargin = SimpleTheme.dp(ctx, if (rtl) 8 else 10)
-            }
-            isClickable = true
-            setOnClickListener { onTap(this) }
-        }
-
-    /** v1.44 (UI 5d) — the WARP row's accessory: the reload icon
-     *  (rescan the existing WARP's endpoint IPs) PLUS a "?" on
-     *  the SAME line, on the LEFT side, next to the reload —
-     *  both wrapped in ONE thin-bordered box so the "?" clearly
-     *  belongs to the reload. The icons inside the box carry no
-     *  individual background (the box is the background); the
-     *  box keeps methodRowIcon's physical margins. */
-    private fun warpRescanAccessory(ctx: Context): View {
-        val box = LinearLayout(ctx).apply {
+    /** v1.46 — the ONE thin-bordered box both method rows'
+     *  accessory icons sit in (extracted from the v1.44 WARP
+     *  box, pixel-identical): accentSoft fill, a 1dp accent
+     *  outline, 10dp corners, 4dp padding, the v1.27 physical
+     *  margins (a comfortable gap from the card's edge on the
+     *  outer side and from the label on the inner side). The
+     *  Psiphon row used to build two separate 34dp buttons
+     *  with their own backgrounds instead — the 01:55
+     *  screenshot showed the mismatch. */
+    private fun accessoryIconBox(ctx: Context): LinearLayout =
+        LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = SimpleTheme.roundedOutline(SimpleTheme.accentSoft(ctx), SimpleTheme.accent(ctx), 10, ctx)
@@ -1810,6 +1787,34 @@ class SimpleHomeActivity : Activity() {
                 rightMargin = SimpleTheme.dp(ctx, if (rtl) 8 else 10)
             }
         }
+
+    /** v1.46 — one icon INSIDE an [accessoryIconBox] (the
+     *  WARP reload's shape, extracted verbatim): 30dp, 6dp
+     *  padding, accent tint, NO individual background (the
+     *  box is the background), consumes its own tap. */
+    private fun accessoryBoxIcon(ctx: Context, res: Int, description: String, onTap: (ImageView) -> Unit): View =
+        ImageView(ctx).apply {
+            setImageResource(res)
+            contentDescription = description
+            try { setColorFilter(Color.parseColor(SimpleTheme.accent(ctx))) } catch (_: Exception) {}
+            val pad = SimpleTheme.dp(ctx, 6)
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(SimpleTheme.dp(ctx, 30), SimpleTheme.dp(ctx, 30))
+            isClickable = true
+            setOnClickListener { onTap(this) }
+        }
+
+    /** v1.44 (UI 5d) — the WARP row's accessory: the reload icon
+     *  (rescan the existing WARP's endpoint IPs) PLUS a "?" on
+     *  the SAME line, on the LEFT side, next to the reload —
+     *  both wrapped in ONE thin-bordered box so the "?" clearly
+     *  belongs to the reload. The icons inside the box carry no
+     *  individual background (the box is the background).
+     *  v1.46: the box + the reload are the shared
+     *  [accessoryIconBox] / [accessoryBoxIcon] — the Psiphon
+     *  row uses the identical box now. */
+    private fun warpRescanAccessory(ctx: Context): View {
+        val box = accessoryIconBox(ctx)
         val help = SimpleTheme.textView(ctx, 16f, SimpleTheme.accent(ctx), true).apply {
             text = "?"
             gravity = Gravity.CENTER
@@ -1820,18 +1825,26 @@ class SimpleHomeActivity : Activity() {
             isClickable = true
             setOnClickListener { showWarpRescanHelp() }
         }
-        val reload = ImageView(ctx).apply {
-            setImageResource(R.drawable.ic_reload)
-            contentDescription = L("اسکن دوبارهٔ آی‌پی وارپ", "Rescan WARP IPs")
-            try { setColorFilter(Color.parseColor(SimpleTheme.accent(ctx))) } catch (_: Exception) {}
-            val pad = SimpleTheme.dp(ctx, 6)
-            setPadding(pad, pad, pad, pad)
-            layoutParams = LinearLayout.LayoutParams(SimpleTheme.dp(ctx, 30), SimpleTheme.dp(ctx, 30))
-            isClickable = true
-            setOnClickListener { startWarpRescan(this) }
-        }
+        val reload = accessoryBoxIcon(ctx, R.drawable.ic_reload,
+            L("اسکن دوبارهٔ آی‌پی وارپ", "Rescan WARP IPs")) { startWarpRescan(it) }
         box.addView(help)
         box.addView(reload)
+        return box
+    }
+
+    /** v1.46 — the Psiphon row's accessory: the MANUAL scan
+     *  (ic_search) + the settings gear, BOTH in the SAME
+     *  thin-bordered box as the WARP row's icons
+     *  ([accessoryIconBox] + [accessoryBoxIcon] — same box
+     *  style, same 30dp icon size). Actions unchanged: the
+     *  scan is an explicit tap only (nothing auto-runs), the
+     *  gear opens the same Psiphon settings panel. */
+    private fun psiphonAccessory(ctx: Context): View {
+        val box = accessoryIconBox(ctx)
+        box.addView(accessoryBoxIcon(ctx, R.drawable.ic_search,
+            L("اسکن خودکار سایفون", "Auto-scan Psiphon")) { _ -> runManualPsiphonScan() })
+        box.addView(accessoryBoxIcon(ctx, R.drawable.ic_settings,
+            L("تنظیمات سایفون", "Psiphon settings")) { _ -> showPsiphonSettings(compact = true) })
         return box
     }
 
@@ -1840,7 +1853,13 @@ class SimpleHomeActivity : Activity() {
      *  first; no navigation, no new page. Wording (bug 7):
      *  Hark's proposal, unchanged — after the bug-7 fix the
      *  rescan winner IS kept for the next connect (it becomes
-     *  the remembered pair), so the wording is exactly true. */
+     *  the remembered pair), so the wording is exactly true.
+     *  v1.46: the dialog now goes through [widenDialog] like
+     *  every other dialog — it was the ONE themedDialog that
+     *  showed without it, so its window kept the stock
+     *  Material grey box (the 01:54 screenshot: a light-grey
+     *  box clashing with the dark sheet) instead of the app's
+     *  dark card colour, rounded corners and wide layout. */
     private fun showWarpRescanHelp() {
         val ctx: Context = this
         themedDialog(ctx)
@@ -1849,7 +1868,7 @@ class SimpleHomeActivity : Activity() {
                 "آی‌پی‌های وارپ رو روی اینترنت فعلیت تست می‌کنه و سریع‌ترین رو برای اتصال بعدی نگه می‌داره.",
                 "It tests the WARP IPs on your current network and keeps the fastest one for the next connection."))
             .setPositiveButton(L("باشه", "OK"), null)
-            .show()
+            .show().also { widenDialog(it) }
     }
 
     /** v1.26 (item 2) — the WARP reload icon: rescan the existing
@@ -2923,8 +2942,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.45"
-            } catch (_: Exception) { "1.45" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.46"
+            } catch (_: Exception) { "1.46" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(

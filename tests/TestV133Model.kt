@@ -274,10 +274,10 @@ object TestV133Model {
         check("(R) the fine key itself is unchanged", NetKeyPure.fineKey("wifi", "unknown", "", "", "", "", 197207) == "wifi:as197207")
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"46\"") && manifest.contains("android:versionName=\"1.45\""))
-        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.45\"") && home.contains("} catch (_: Exception) { \"1.45\" }"))
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"47\"") && manifest.contains("android:versionName=\"1.46\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.46\"") && home.contains("} catch (_: Exception) { \"1.46\" }"))
         check("(v) build.sh 1.40 header + paths, release-only signing (UPDATED for v1.40)",
-            buildSh.contains("v1.45, code 46") && buildSh.contains("VER=1.45") && buildSh.contains("/workspace/work/freenet-145/out") &&
+            buildSh.contains("v1.46, code 47") && buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7"))
 

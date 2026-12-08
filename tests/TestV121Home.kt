@@ -106,13 +106,13 @@ object TestV121Home {
         // UPDATED for v1.25 (not a failure — the stamps move
         // with the release; TestV125Home pins 1.25/26 too).
         check("(e) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
-            manifest.contains("android:versionCode=\"46\"") &&
-                manifest.contains("android:versionName=\"1.45\""))
+            manifest.contains("android:versionCode=\"47\"") &&
+                manifest.contains("android:versionName=\"1.46\""))
         check("(UPDATED for v1.40) (e) build.sh comment stamps v1.41, code 42",
-            buildSh.contains("v1.45, code 46"))
+            buildSh.contains("v1.46, code 47"))
         check("(e) About fallback is \"1.40\" (UPDATED for v1.40)",
-            home.contains("?: \"1.45\"") &&
-                home.contains("} catch (_: Exception) { \"1.45\" }"))
+            home.contains("?: \"1.46\"") &&
+                home.contains("} catch (_: Exception) { \"1.46\" }"))
 
         // ---------- (f). untouched: name, icon, v1.20 judge, v1.19 disconnect proof ----------
         check("(f) the label is FreeNet2026(simple) (v1.26 user-ordered rename)",

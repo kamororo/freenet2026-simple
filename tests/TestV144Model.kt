@@ -335,18 +335,19 @@ object TestV144Model {
                 home.contains("SimpleTheme.roundedOutline(SimpleTheme.accentSoft(ctx), SimpleTheme.accent(ctx)") &&
                 home.contains("text = \"?\"") && home.contains("showWarpRescanHelp()") &&
                 home.contains("آی‌پی‌های وارپ رو روی اینترنت فعلیت تست می‌کنه و سریع‌ترین رو برای اتصال بعدی نگه می‌داره."))
-        check("UI 5e: Psiphon row — the scan icon is the magnifying glass (ic_search), and the drawable exists",
-            home.contains("methodRowIcon(ctx, R.drawable.ic_search,") &&
+        check("UI 5e: Psiphon row — the scan icon is the magnifying glass (ic_search), and the drawable exists (UPDATED for v1.46: both icons sit in the shared thin-bordered box — psiphonAccessory via accessoryIconBox/accessoryBoxIcon; methodRowIcon deleted)",
+            home.contains("psiphonAccessory(ctx)") &&
+                home.contains("accessoryBoxIcon(ctx, R.drawable.ic_search,") &&
                 File(src(), "res/drawable/ic_search.xml").isFile &&
                 read("res/drawable/ic_search.xml").contains("<vector"))
-        check("UI 5e: the WARP row keeps the reload icon (no swap there)",
-            home.contains("setImageResource(R.drawable.ic_reload)"))
+        check("UI 5e: the WARP row keeps the reload icon (no swap there) (UPDATED for v1.46: the reload is built by the shared accessoryBoxIcon)",
+            home.contains("accessoryBoxIcon(ctx, R.drawable.ic_reload,"))
 
         // ---------- version ----------
-        check("version: manifest 1.45 / 46, About fallback 1.45, build.sh VER=1.45 + freenet-145 + Muse cert (UPDATED for v1.45)",
-            manifest.contains("android:versionCode=\"46\"") && manifest.contains("android:versionName=\"1.45\"") &&
-                home.contains("?: \"1.45\"") && home.contains("} catch (_: Exception) { \"1.45\" }") &&
-                buildSh.contains("VER=1.45") && buildSh.contains("/workspace/work/freenet-145/out") &&
+        check("version: manifest 1.46 / 47, About fallback 1.46, build.sh VER=1.46 + freenet-146 + Muse cert (UPDATED for v1.45)",
+            manifest.contains("android:versionCode=\"47\"") && manifest.contains("android:versionName=\"1.46\"") &&
+                home.contains("?: \"1.46\"") && home.contains("} catch (_: Exception) { \"1.46\" }") &&
+                buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}"))
 
         println("== TestV144Model: $passed passed, $failed failed ==")

@@ -193,11 +193,11 @@ object TestV145Model {
                 pure.contains("fun targetServerEntryOf(json: String): String?"))
 
         // ---------- (7) version ----------
-        check("version: manifest 1.45 / 46, About fallback 1.45, build.sh VER=1.45 + freenet-145 + Muse cert",
-            manifest.contains("android:versionCode=\"46\"") && manifest.contains("android:versionName=\"1.45\"") &&
-                home.contains("?: \"1.45\"") && home.contains("} catch (_: Exception) { \"1.45\" }") &&
-                buildSh.contains("VER=1.45") && buildSh.contains("/workspace/work/freenet-145/out") &&
-                buildSh.contains("freenet-145") && !buildSh.contains("freenet-144"))
+        check("version: manifest 1.46 / 47, About fallback 1.46, build.sh VER=1.46 + freenet-146 + Muse cert (UPDATED for v1.46)",
+            manifest.contains("android:versionCode=\"47\"") && manifest.contains("android:versionName=\"1.46\"") &&
+                home.contains("?: \"1.46\"") && home.contains("} catch (_: Exception) { \"1.46\" }") &&
+                buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
+                buildSh.contains("freenet-146") && !buildSh.contains("freenet-144"))
 
         println("== TestV145Model: $passed passed, $failed failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

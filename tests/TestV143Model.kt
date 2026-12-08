@@ -346,10 +346,10 @@ object TestV143Model {
 
         // ---------- (I) version + signing ----------
         check("(I) manifest 1.44 / 45 and About fallback 1.44 — UPDATED for v1.44",
-            manifest.contains("android:versionCode=\"46\"") && manifest.contains("android:versionName=\"1.45\"") &&
-                home.contains("?: \"1.45\"") && home.contains("} catch (_: Exception) { \"1.45\" }"))
-        check("(I) build.sh: VER=1.45, freenet-145 paths, Muse cert pin, v1 off, no debug by default, password via file: — UPDATED for v1.44",
-            buildSh.contains("VER=1.45") && buildSh.contains("/workspace/work/freenet-145/out") &&
+            manifest.contains("android:versionCode=\"47\"") && manifest.contains("android:versionName=\"1.46\"") &&
+                home.contains("?: \"1.46\"") && home.contains("} catch (_: Exception) { \"1.46\" }"))
+        check("(I) build.sh: VER=1.46, freenet-146 paths, Muse cert pin, v1 off, no debug by default, password via file: — UPDATED for v1.44",
+            buildSh.contains("VER=1.46") && buildSh.contains("/workspace/work/freenet-146/out") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("\${SKIP_DEBUG:-1}") &&
                 buildSh.contains("--ks-pass file:"))
