@@ -1,5 +1,10 @@
 #!/bin/bash
-# FreeNet2026(simple) — v1.33, code 34. Minimal Gradle-free build.
+# FreeNet2026(simple) — v1.41, code 42. Minimal Gradle-free build.
+# v1.41 (Hark build, log 6RyQ): false-DEAD judge fix — the judge look's own deadline governs SOCKS connect / TLS handshake / reads (v1.39–v1.40 used a fixed 1 s handshake timeout and treated a 1 s read timeout as EOF, so every fronted-meek tunnel was judged DEAD and its working edge demoted); a completed TLS handshake through the tunnel is proof; a tunnel whose library-counted port-forward bytes reach 8 KiB is never DEAD/demoted (judge + heartbeat); onBytesTransferred deltas are accumulated into real totals (notification/widget speeds). Signed with the Hark-held key (cert da2f011b…d1a5) — NOT the Muse key b6dbf8cb… used for v1.34–v1.40: phones on a Muse build must uninstall once.
+# v1.40: KyTx judge fix — judge stamped with the run's durable identity (connect_gen + invocation, not the service-local runGen that reset to 1 per instance), judge starts BEFORE the bridge, live tunnel (ConnectedServer + received > 0) stops the tier timer (judge/live-bytes signals extend the deadline once, +15 s grace); user IP + user SNI reach the dial — user pairs bypass demotion + tested-only admission (TLS/meek-probe are evidence, logged, never a gate), re-derived fresh per dial, pinned into map selection, counted for tier coverage; user SNI sent as the wire TLS SNI via the stock hostname-transform keys (TransformHostNameProbability + CustomHostNameProbability + CustomHostNameRegexes, probability 1.0, exact-hostname regex) — the v1.39 "no stock key" claim was wrong; same v1.34 keystore (installs over v1.39).
+# v1.39: MahsaNG/freeport ports — TUN-first + setVpnMode(true), SponsorId FFFFFFFFFFFFFFFF, establish-timeout 0 for all methods, DisableReplay for cdn, heartbeat-fresh entry guard, background-only pair-verify + list refresh, tested-only scanner admission (meek probe), fresh 479-entry server bundle, freeport judge (dead tunnel → next candidate), 0-byte demotion bites immediately, per-provider user-IP editor + CDN-protocol/TLS-profile rows, conditional manual scan (empty section auto-scans, bounded), failed-connect-with-user-values dialog, 443/HTTPS probe gate; same v1.34 keystore (installs over v1.38).
+# v1.37: scan streams verified edge IPs into the store AS SOON AS verified (under the store lock, logged — log mKXh: the scan verified 94 IPs while the taps read 0, because the store was written only at scan completion and the 30 s sync-scan budget timed out first; the sync-scan guard is now released only when the background scan actually finishes) + edge pick skips the store gate when the store is empty (51 verified pairs, 0 on the user's 0 edge IPs, NOT dialling) + ONE bounded last-resort dial on library DNS (10 s) instead of the absolute 0-pair fail-fast, so a fresh install (empty stores) can connect via CDN + DoH observability (every DoH attempt logged: endpoint, answers, failure reason — log mKXh had ZERO DoH lines) + pair verify resolves the dial SNIs over DNS (DoH first) as its only candidates on an empty store; same v1.34 keystore (installs over v1.36).
+# v1.34: Psiphon PIN LOCK — rotation ONLY when the CDN provider is auto; a pinned provider (Akamai/Fastly/Bunny/edge) locks onto itself, retries once, then fails loudly naming the provider (reverses the v1.33 rotation, user order 2026-12-07, log mW6B); home Psiphon pick is two steps (مستقیم / Cdn fronting, then the CDN provider, default خودکار); the at-rest method box names the picked sub-method + provider; NEW release key (user uninstalls v1.33 first).
 # v1.33: Psiphon CDN pick rotates to the other CDN providers (and the WARP-chained direct method when a WARP record exists) when the pinned provider fails; single-server fail-fast; coarse→fine network-key fallback; no replayed service-log lines.
 # v1.32: WARP SNI scan (TLS pre-filter + real-traffic pair test), per-network dial memory (gateway + SNI + transport per ISP/carrier), IPv6 gateways with -6, stuck-connect fix.
 # v1.31: WARP is built only on a tap whose method uses WARP; fast clean-IP-first registration (8 s legs), parallel GOOL, two-phase build clock.
@@ -16,10 +21,10 @@ set -o pipefail
 TOOLS=${TOOLS:-/workspace/tools}
 FB=${FB:-/workspace/work/freenet-build}
 SRC=${SRC:-$(cd "$(dirname "$0")" && pwd)}
-W=${W:-/workspace/work/freenet-133/build}       # scratch, outside the tree
-FINAL=${FINAL:-/workspace/work/freenet-133/out}
-DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-133/debug.keystore}
-VER=1.33
+W=${W:-/workspace/work/freenet-140/build}       # scratch, outside the tree
+FINAL=${FINAL:-/workspace/work/freenet-140/out}
+DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-140/debug.keystore}
+VER=1.41
 JDK=$TOOLS/jdk
 BT=$TOOLS/sdk/build-tools/34.0.0
 ANDROID_JAR=$TOOLS/sdk/platforms/android-34/android.jar
@@ -116,6 +121,8 @@ $BT/aapt2 dump badging $UA | grep -E "^package:|application-label:|launchable-ac
 # v1.26: RELEASE signing with the NEW FreeNet Simple key (user choice
 # 2026-12-06; the old release.keystore is unavailable). The password is
 # read by apksigner from a file (file:) — never echoed, never stored here.
+# v1.34: a NEW release key again (user choice 2026-12-07; the user
+# uninstalls v1.33 first, so the v1.33 cert is NOT expected any more).
 # Required unless SKIP_RELEASE=1.
 REL_KS=${REL_KS:-/workspace/work/keys/simple-release.keystore}
 REL_PASS=${REL_PASS:-/workspace/work/keys/simple-release.pass}
@@ -132,6 +139,7 @@ if [ "${SKIP_RELEASE:-0}" != "1" ]; then
   rm -f $REL_APK.idsig
   $BT/apksigner verify --print-certs $REL_APK | grep -E "Signer #1 certificate (DN|SHA-256)"
   # v1.27: the release cert MUST be the key on the user's phone.
+  # v1.34: the NEW key (generated for v1.34; the v1.33 cert is retired).
   WANT_CERT=${WANT_CERT:-da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5}
   $BT/apksigner verify --print-certs $REL_APK | grep -q "Signer #1 certificate SHA-256 digest: $WANT_CERT" \
     || { echo "BUILD FAIL: release cert SHA-256 is not $WANT_CERT"; exit 1; }

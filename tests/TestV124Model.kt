@@ -235,17 +235,19 @@ object TestV124Model {
                 scanner.split("synchronized(storeLock)").size - 1 >= 4)
         val pairRegion = scanner.substring(
             scanner.indexOf("    fun verifyDialPairs("),
-            scanner.indexOf("    /** One hostname: direct DNS first"))
+            // UPDATED for v1.36: the resolveOneHost KDoc now leads with DoH, not direct DNS.
+            scanner.indexOf("    /** One hostname: DoH first"))
         check("(7) verifyDialPairs has NO scanning early-return any more: it always verifies and runs alongside a scan",
             !pairRegion.contains("pair verify: skipped") &&
                 pairRegion.contains("runs alongside the scan") &&
                 pairRegion.contains("synchronized(storeLock)"))
-        check("(7) runScan / runProviderScan show a VISIBLE status when a scan is already running (never silent) and chain quick -> full",
+        check("(7) runScan / the manual scan show a VISIBLE status when a scan is already running (never silent) and chain quick -> full (UPDATED for v1.39: runProviderScan deleted — the provider-scoped quickTest is gone; the manual scan is runManualPsiphonScan)",
             home.contains("تست سریع در حال اجراست…") &&
                 home.contains("اسکن در حال اجراست…") &&
                 home.contains("تست سریع شد:") &&
                 home.contains("PsiphonAutoScanner.quickTest(ctx, null,") &&
-                home.contains("PsiphonAutoScanner.quickTest(ctx, provider,"))
+                home.contains("private fun runManualPsiphonScan(") &&
+                !home.contains("PsiphonAutoScanner.quickTest(ctx, provider,"))
 
         println("== TestV124Model: $passed passed, $failed failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

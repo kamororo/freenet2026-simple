@@ -78,7 +78,10 @@ object PsiphonAutoScannerPure {
      * the bundled asset IS that live list (475 entries), so
      * the Bunny entry ships with the app — no refresh is
      * needed to dial Bunny any more (the on-device refresh
-     * stays only as a best-effort fallback).
+     * stays only as a best-effort fallback). v1.39: the bundle
+     * was replaced by the fresh 2026-12-08 snapshot (479
+     * entries; the Bunny entry is now
+     * "forsonic-sprine-disual.b-cdn.net", CA).
      * The same fetch also found a Cloudflare-fronted entry
      * (#121, 3DAEA135DE39F57F, cdnjs.cloudflare.com, US) —
      * recorded, no picker change (auto/edge already dial it).
@@ -421,6 +424,56 @@ object PsiphonAutoScannerPure {
                     if (cert != null && certTokens.any { certMatchesProvider(cert, it) }) {
                         (System.nanoTime() - t0) / 1_000_000L
                     } else null
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * v1.39 (D) — the real meek-protocol / HTTPS probe: an HTTPS
+     * GET to the edge IP with the fronting SNI as the TLS SNI and
+     * the Host header. Returns the HTTP status code, or null when
+     * the edge does not answer as the fronted host. A bare GET to
+     * a fronted meek endpoint returns a 404/403 — that IS a valid
+     * meek response (the server answered AS the fronted host);
+     * what matters is that the edge answered at all on the meek
+     * path. Bare-TLS alone never admits a pair any more (see
+     * [TestedAdmissionPure]): BA26's 151.101.130.107 was
+     * TLS-verified and then carried 0 bytes. A tunnel that
+     * carried bytes both ways is the other admission path (the
+     * connect side records it, [TestedAdmissionPure]).
+     */
+    const val MEEK_PROBE_TIMEOUT_MS = 5_000
+
+    fun meekProbe(ip: String, sni: String, timeoutMs: Int = MEEK_PROBE_TIMEOUT_MS): Int? {
+        if (!PsiphonOptionsPure.isValidIpOrCidr(ip) || ip.contains('/')) return null
+        if (!PsiphonOptionsPure.isValidSniHost(sni)) return null
+        val raw = Socket(Proxy.NO_PROXY)
+        return try {
+            raw.use {
+                raw.connect(InetSocketAddress(InetAddress.getByName(ip), 443), timeoutMs)
+                raw.soTimeout = timeoutMs
+                (tlsFactory.createSocket(raw, sni, 443, true) as SSLSocket).use { s ->
+                    s.sslParameters = s.sslParameters.apply {
+                        serverNames = listOf(SNIHostName(sni))
+                    }
+                    s.startHandshake()
+                    val out = s.outputStream
+                    out.write(
+                        "GET / HTTP/1.1\r\nHost: $sni\r\nConnection: close\r\n\r\n"
+                            .toByteArray(Charsets.US_ASCII),
+                    )
+                    out.flush()
+                    val buf = ByteArray(256)
+                    val n = s.inputStream.read(buf)
+                    if (n <= 0) null else {
+                        val first = String(buf, 0, n, Charsets.US_ASCII)
+                            .lineSequence().firstOrNull() ?: ""
+                        Regex("HTTP/\\S+\\s+(\\d{3})").find(first)
+                            ?.groupValues?.getOrNull(1)?.toIntOrNull()
+                    }
                 }
             }
         } catch (_: Exception) {

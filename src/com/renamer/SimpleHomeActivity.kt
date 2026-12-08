@@ -835,7 +835,11 @@ class SimpleHomeActivity : Activity() {
                 } else null
             } catch (_: Exception) { null }
             homeMethodValue.text = liveLabel
-                ?: HomeMethodLabelPure.label(method, homeExit(ctx), AppLanguage.isEnglish(ctx))
+                // v1.34: at rest the box shows the picked Psiphon
+                // sub-method + provider (pickedMethodLabel), not
+                // the bare «سایفون» — the next tap's dial is
+                // visible without opening the picker.
+                ?: pickedMethodLabel(method, homeExit(ctx))
         }
         if (!::exitBox.isInitialized) return
         val connected = try { SimpleConnect.isConnected(ctx) } catch (_: Exception) { false }
@@ -1639,12 +1643,30 @@ class SimpleHomeActivity : Activity() {
             when (keys[index]) {
                 SimpleConnect.METHOD_WARP -> methodRowIcon(ctx, R.drawable.ic_reload,
                     L("اسکن دوبارهٔ آی‌پی وارپ", "Rescan WARP IPs")) { icon -> startWarpRescan(icon) }
-                SimpleConnect.METHOD_PSIPHON -> methodRowIcon(ctx, R.drawable.ic_settings,
-                    L("تنظیمات سایفون", "Psiphon settings")) { _ -> showPsiphonSettings(compact = true) }
+                // v1.39 (I) — the Psiphon row carries TWO icons:
+                // the MANUAL scan (ic_reload — the same scan the
+                // settings row runs) and the settings gear. The
+                // scan is an explicit tap only; nothing auto-runs.
+                SimpleConnect.METHOD_PSIPHON -> LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(methodRowIcon(ctx, R.drawable.ic_reload,
+                        L("اسکن خودکار سایفون", "Auto-scan Psiphon")) { _ -> runManualPsiphonScan() })
+                    addView(methodRowIcon(ctx, R.drawable.ic_settings,
+                        L("تنظیمات سایفون", "Psiphon settings")) { _ -> showPsiphonSettings(compact = true) })
+                }
                 else -> null
             }
         }
         showOptionPicker(ctx, L("روش اتصال", "Connection method"), items, current, accessory = accessory) { which ->
+            // v1.34 (user order 2026-12-07): a Psiphon pick is TWO
+            // steps — step 1 (مستقیم / Cdn fronting) then, for Cdn
+            // fronting, step 2 (the CDN provider, default خودکار).
+            // Auto / وارپ keep the one-tap path below (incl. the
+            // connected-defer toast).
+            if (keys[which] == SimpleConnect.METHOD_PSIPHON) {
+                showPsiphonMethodStep1()
+                return@showOptionPicker
+            }
             // v1.19 (audit BUG-29): the METHOD picker live-edited
             // prefs while connected — the pick is DEFERRED to the
             // next connect (toast, no repaint from prefs). The
@@ -1658,6 +1680,77 @@ class SimpleHomeActivity : Activity() {
             setHomeMethod(ctx, keys[which])
             refreshSettingsValues()
         }
+    }
+
+    /** v1.34 (user order 2026-12-07) — step 1 of the home Psiphon
+     *  pick: a small page (the app's own showOptionPicker style —
+     *  same dialog, radius, colours, typography as every other
+     *  picker) with two options: مستقیم and Cdn fronting.
+     *  مستقیم saves the pick at once; Cdn fronting saves the
+     *  method and opens step 2 (the CDN provider). Cancelling
+     *  saves nothing — the home method stays as it was. */
+    private fun showPsiphonMethodStep1() {
+        val ctx: Context = this
+        val items = PsiphonMethodPickerPure.step1Labels(AppLanguage.isEnglish(ctx)).toTypedArray()
+        val keys = PsiphonMethodPickerPure.STEP1_KEYS.toTypedArray()
+        val cur = PsiphonMethodPickerPure.step1Current(try { PsiphonOptions.psiphonMethod(ctx) } catch (_: Exception) { "" })
+        showOptionPicker(ctx, L("سایفون", "Psiphon"), items, cur) { which ->
+            val picked = keys[which]
+            if (picked == PsiphonMethodsPure.METHOD_CDN) {
+                // The flow is not finished — step 2 follows, so
+                // no "applies from the next connection" toast yet.
+                applyPsiphonHomePick(ctx, picked, toastIfConnected = false)
+                showCdnProviderStep2()
+            } else {
+                applyPsiphonHomePick(ctx, picked, toastIfConnected = true)
+            }
+        }
+    }
+
+    /** v1.34 — step 2 of the home Psiphon pick: the CDN provider.
+     *  Same picker style as step 1 and as the settings provider
+     *  row; the default is خودکار (the stored provider, or auto
+     *  when nothing was picked before). Cancelling leaves the
+     *  provider as it was (the method is already saved as cdn).
+     *  Deliberately NO provider scan here: the home pick only saves. */
+    private fun showCdnProviderStep2() {
+        val ctx: Context = this
+        val items = PsiphonMethodPickerPure.step2Labels(AppLanguage.isEnglish(ctx)).toTypedArray()
+        val keys = PsiphonMethodPickerPure.STEP2_KEYS.toTypedArray()
+        val cur = PsiphonMethodPickerPure.step2Current(try { PsiphonOptions.cdnProvider(ctx) } catch (_: Exception) { "" })
+        showOptionPicker(ctx, L("ارائه‌دهندهٔ CDN", "CDN provider"), items, cur) { which ->
+            try { PsiphonOptions.setCdnProvider(ctx, keys[which]) } catch (_: Exception) {}
+            if (try { SimpleConnect.isConnected(ctx) } catch (_: Exception) { false }) {
+                Toast.makeText(ctx, L("از اتصال بعدی اعمال می‌شود", "Applies from the next connection"), Toast.LENGTH_SHORT).show()
+            }
+            refreshSettingsValues()
+        }
+    }
+
+    /** v1.34: saves a home Psiphon pick — the home method becomes
+     *  psiphon (which resets the exit to its default, as any home
+     *  method pick does) and the Psiphon sub-method is stored with
+     *  it — then repaints. While connected the pick is deferred to
+     *  the next connect (BUG-29 rule — toast, no live re-dial). */
+    private fun applyPsiphonHomePick(ctx: Context, subMethod: String, toastIfConnected: Boolean) {
+        setHomeMethod(ctx, SimpleConnect.METHOD_PSIPHON)
+        try { PsiphonOptions.setPsiphonMethod(ctx, subMethod) } catch (_: Exception) {}
+        if (toastIfConnected && (try { SimpleConnect.isConnected(ctx) } catch (_: Exception) { false })) {
+            Toast.makeText(ctx, L("از اتصال بعدی اعمال می‌شود", "Applies from the next connection"), Toast.LENGTH_SHORT).show()
+        }
+        refreshSettingsValues()
+    }
+
+    /** v1.34: the at-rest method-box label. For a Psiphon pick it
+     *  names the stored sub-method + provider (what the next tap
+     *  will dial — «سایفون — مستقیم» / «سایفون — CDN fronting
+     *  (Fastly)»); every other method uses the plain
+     *  HomeMethodLabelPure label. */
+    private fun pickedMethodLabel(method: String, exit: String): String {
+        if (method != SimpleConnect.METHOD_PSIPHON) return HomeMethodLabelPure.label(method, exit, AppLanguage.isEnglish(this))
+        val storedMethod = try { PsiphonOptions.psiphonMethod(this) } catch (_: Exception) { PsiphonMethodsPure.METHOD_DIRECT }
+        val pickedProvider = try { PsiphonOptions.cdnProvider(this) } catch (_: Exception) { PsiphonMethodsPure.CDN_AUTO }
+        return HomeMethodLabelPure.pickedPsiphonLabel(storedMethod, pickedProvider, AppLanguage.isEnglish(this))
     }
 
     /** v1.26 (item 2) — a small tinted icon for a method row.
@@ -1822,7 +1915,9 @@ class SimpleHomeActivity : Activity() {
             "httpport", "lansharing", "optimizedmode", "meeksni", "akamaisni", "fastlysni",
             "cdnedgeips", "edgeips", "cleanips", "cleanipmax", "maxcleanips", "splittunnelir",
             "pairinglink", "proxyurl", "proxyserver", "cdnprovider",
-            "cdnedgeakamai", "cdnedgefastly", "cdnedgebunny", "bunnysni")
+            "cdnedgeakamai", "cdnedgefastly", "cdnedgebunny", "bunnysni",
+            // v1.39 A6/A13: the CDN protocol toggles + TLS profile.
+            "cdnprotocols", "tlsprofile")
         /** Rebuild the page for the CURRENT method (v1.12 grouping):
          *  clears the list and re-adds the scan + method rows, the
          *  shared box, and only the picked method's box (all boxes
@@ -1895,113 +1990,6 @@ class SimpleHomeActivity : Activity() {
                 PsiphonMethodsPure.CDN_EDGE -> L("CDN Edge IPs", "CDN Edge IPs")
                 else -> L("خودکار", "Auto")
             }
-            /** v1.16 (item 7): picking a provider triggers ITS
-             *  scan (auto / CDN edge IPs → the full scan).
-             *  Before this the picker only saved the pref and
-             *  nothing ever ran a per-provider scan, so the
-             *  per-provider Edge IPs rows stayed "—" forever.
-             *  Same guards as runScan: never through a live VPN. */
-            fun runProviderScan(provider: String) {
-                if (VpnDetect.isAnyVpnActive(ctx)) {
-                    // v1.29 (item 4): see runScan.
-                    scanStatusFa = VpnScanGatePure.BLOCKED_FA
-                    scanStatusEn = VpnScanGatePure.BLOCKED_EN
-                    refreshRows()
-                    Toast.makeText(ctx, L(scanStatusFa, scanStatusEn), Toast.LENGTH_LONG).show()
-                } else if (PsiphonAutoScanner.isQuickTesting()) {
-                    // v1.24 (Bug 2) — a tap while the quick test
-                    // runs is NEVER silent any more: the row says
-                    // so (the old code did nothing at all here).
-                    scanStatusFa = "تست سریع در حال اجراست…"
-                    scanStatusEn = "Quick test is running…"
-                    refreshRows()
-                } else if (scanRunning || PsiphonAutoScanner.isScanning()) {
-                    // v1.24 (Bug 2) — same visibility fix for a
-                    // running full scan: the row + a toast say so.
-                    scanStatusFa = "اسکن در حال اجراست…"
-                    scanStatusEn = "A scan is already running…"
-                    refreshRows()
-                    Toast.makeText(ctx, L(scanStatusFa, scanStatusEn), Toast.LENGTH_LONG).show()
-                } else {
-                    // v1.24 (Bug 2) — the provider-scoped QUICK
-                    // TEST first (stored IPs only, fields stream
-                    // in within seconds), then the provider scan
-                    // automatically. scanRunning covers the whole
-                    // chain and clears only at the scan's onDone.
-                    scanRunning = true
-                    scanStatusFa = "تست سریع در حال اجراست…"
-                    scanStatusEn = "Quick test is running…"
-                    refreshRows()
-                    PsiphonAutoScanner.quickTest(ctx, provider, guardVpn = true,
-                        onProgress = { fa, en ->
-                            runOnUiThread {
-                                try {
-                                    scanStatusFa = fa
-                                    scanStatusEn = en
-                                    refreshRows()
-                                } catch (_: Exception) {}
-                            }
-                        },
-                        onDone = { quickReport ->
-                            // v1.29 (item 4): a VPN came up (or was on) — stop the chain.
-                            if (quickReport.error == VpnScanGatePure.ERROR_VPN_ON) {
-                                runOnUiThread {
-                                    try {
-                                        scanRunning = false
-                                        scanStatusFa = VpnScanGatePure.ABORTED_FA
-                                        scanStatusEn = VpnScanGatePure.ABORTED_EN
-                                        refreshRows()
-                                        Toast.makeText(ctx, L(scanStatusFa, scanStatusEn), Toast.LENGTH_LONG).show()
-                                    } catch (_: Exception) {}
-                                }
-                                return@quickTest
-                            }
-                            runOnUiThread {
-                                try {
-                                    scanStatusFa = if (quickReport.verifiedAnything)
-                                        "تست سریع شد: ${quickReport.edgeCount} آی‌پی تأیید شد — در حال اسکن…"
-                                    else "تست سریع چیزی تأیید نکرد — در حال اسکن…"
-                                    scanStatusEn = if (quickReport.verifiedAnything)
-                                        "Quick test done: ${quickReport.edgeCount} IPs verified — scanning…"
-                                    else "Quick test verified nothing — scanning…"
-                                    refreshRows()
-                                } catch (_: Exception) {}
-                            }
-                            PsiphonAutoScanner.scanCdnProvider(ctx, provider, guardVpn = true,
-                                onProgress = { fa, en ->
-                                    runOnUiThread {
-                                        try {
-                                            scanStatusFa = fa
-                                            scanStatusEn = en
-                                            refreshRows()
-                                        } catch (_: Exception) {}
-                                    }
-                                },
-                                onDone = { report ->
-                                    runOnUiThread {
-                                        try {
-                                            scanRunning = false
-                                            scanStatusFa = when {
-                                                report.error == VpnScanGatePure.ERROR_VPN_ON -> VpnScanGatePure.ABORTED_FA
-                                                report.alreadyRunning -> "اسکن دیگری در حال اجراست"
-                                                report.verifiedAnything -> "اسکن شد — لیست به‌روز شد"
-                                                else -> "اسکن ناموفق — مقادیر قبلی حفظ شد"
-                                            }
-                                            scanStatusEn = when {
-                                                report.error == VpnScanGatePure.ERROR_VPN_ON -> VpnScanGatePure.ABORTED_EN
-                                                report.alreadyRunning -> "Another scan is already running"
-                                                report.verifiedAnything -> "Scanned — the list is updated"
-                                                else -> "Scan failed — previous values kept"
-                                            }
-                                            refreshRows()
-                                            Toast.makeText(ctx, L(scanStatusFa, scanStatusEn),
-                                                Toast.LENGTH_LONG).show()
-                                        } catch (_: Exception) {}
-                                    }
-                                })
-                        })
-                }
-            }
             fun showCdnProviderPicker() {
                 val items = arrayOf(L("خودکار", "Auto"), "Akamai", "Fastly", "Bunny",
                     L("CDN Edge IPs", "CDN Edge IPs"))
@@ -2013,7 +2001,10 @@ class SimpleHomeActivity : Activity() {
                 showOptionPicker(ctx, L("ارائه‌دهندهٔ CDN", "CDN provider"), items, cur) { which ->
                     PsiphonOptions.setCdnProvider(ctx, keys[which])
                     refreshRows()
-                    runProviderScan(keys[which])
+                    // v1.39 (I): picking a provider only SAVES the
+                    // pick — it never triggers a scan any more
+                    // (the v1.16 runProviderScan is deleted). The
+                    // scan runs only on the explicit scan tap.
                 }
             }
             // v1.14 — every option below renders only when
@@ -2141,29 +2132,70 @@ class SimpleHomeActivity : Activity() {
                     else { PsiphonOptions.setCdnEdgeIps(ctx, raw.trim()); refreshRows(); null }
                 }
             }
-            // v1.15 (item 6) — the per-provider edge IPs: the
-            // scanner fills one list per provider (Akamai /
-            // Fastly / Bunny); the config build scopes the
-            // preresolved map by the picked provider. Read-only
-            // — the row shows the count, tap shows the IPs;
-            // the auto-scan row re-runs the scan.
+            // v1.39 (H) — the per-provider edge IPs: TWO lists per
+            // provider now. The SCAN-filled list (the auto-scan
+            // writes it) and the USER-entered list (this editor
+            // writes it, a separate store — so the app can tell
+            // user values from scanned values). The row shows
+            // both counts; the tap opens the editor (add / edit /
+            // delete one IP, reset to the scanned defaults). User
+            // values feed the pair verify as candidates FIRST and
+            // are still TLS-checked, so a typo or dead entry
+            // cannot poison the dial. The SNI rows are untouched.
             fun edgeCount(provider: String): String {
-                val n = PsiphonOptions.cdnEdgeIpsForProvider(ctx, provider)
+                val scanned = PsiphonOptions.cdnEdgeIpsForProvider(ctx, provider)
                     .split(',', '\n').count { it.trim().isNotEmpty() }
-                return if (n > 0) L("$n آی‌پی", "$n IPs") else "—"
+                val users = try { PsiphonOptions.userEdgeIpsFor(ctx, provider).size } catch (_: Exception) { 0 }
+                return when {
+                    users > 0 && scanned > 0 -> L("$users آی‌پی شما · $scanned اسکن‌شده", "$users yours · $scanned scanned")
+                    users > 0 -> L("$users آی‌پی شما", "$users yours")
+                    scanned > 0 -> L("$scanned آی‌پی", "$scanned IPs")
+                    else -> "—"
+                }
             }
-            fun edgeList(provider: String): String =
-                PsiphonOptions.cdnEdgeIpsForProvider(ctx, provider)
-                    .split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }
-                    .joinToString("\n").ifBlank { "—" }
             optRow("cdnedgeakamai", L("Akamai Edge IPs", "Akamai Edge IPs"), { edgeCount(PsiphonMethodsPure.CDN_AKAMAI) }) {
-                showInfoDialog(ctx, "Akamai Edge IPs", edgeList(PsiphonMethodsPure.CDN_AKAMAI))
+                showCdnIpEditor(ctx, PsiphonMethodsPure.CDN_AKAMAI, "Akamai") { refreshRows() }
             }
             optRow("cdnedgefastly", L("Fastly Edge IPs", "Fastly Edge IPs"), { edgeCount(PsiphonMethodsPure.CDN_FASTLY) }) {
-                showInfoDialog(ctx, "Fastly Edge IPs", edgeList(PsiphonMethodsPure.CDN_FASTLY))
+                showCdnIpEditor(ctx, PsiphonMethodsPure.CDN_FASTLY, "Fastly") { refreshRows() }
             }
             optRow("cdnedgebunny", L("Bunny Edge IPs", "Bunny Edge IPs"), { edgeCount(PsiphonMethodsPure.CDN_BUNNY) }) {
-                showInfoDialog(ctx, "Bunny Edge IPs", edgeList(PsiphonMethodsPure.CDN_BUNNY))
+                showCdnIpEditor(ctx, PsiphonMethodsPure.CDN_BUNNY, "Bunny") { refreshRows() }
+            }
+            // v1.39 (A #6) — the CDN protocols the dial offers
+            // (MahsaNG lets the user uncheck one; ours always sent
+            // all three). Default: all three.
+            optRow("cdnprotocols", L("پروتکل‌های CDN", "CDN protocols"), {
+                CdnProtocolPure.sanitize(PsiphonOptions.cdnProtocols(ctx)).joinToString(" · ")
+            }) {
+                val all = CdnProtocolPure.ALL.toTypedArray()
+                val enabled = CdnProtocolPure.sanitize(PsiphonOptions.cdnProtocols(ctx))
+                val checked = all.map { it in enabled }.toBooleanArray()
+                themedDialog(ctx)
+                    .setTitle(L("پروتکل‌های CDN", "CDN protocols"))
+                    .setMultiChoiceItems(all, checked) { _, which, isChecked -> checked[which] = isChecked }
+                    .setPositiveButton(L("باشه", "OK")) { _, _ ->
+                        PsiphonOptions.setCdnProtocols(ctx, all.filterIndexed { i, _ -> checked[i] })
+                        refreshRows()
+                    }
+                    .setNegativeButton(L("انصراف", "Cancel"), null)
+                    .show()
+            }
+            // v1.39 (A #13) — the TLS profile pick (MahsaNG: auto
+            // (random)). Auto omits LimitTLSProfiles (the library
+            // picks one at random); a named profile emits a
+            // 1-element limit (SniPinPure).
+            optRow("tlsprofile", L("پروفایل TLS", "TLS profile"), {
+                val p = PsiphonOptions.tlsProfile(ctx)
+                if (p.isBlank() || p.equals(SniPinPure.TLS_PROFILE_AUTO, ignoreCase = true)) L("خودکار (تصادفی)", "Auto (random)") else p
+            }) {
+                val items = arrayOf(L("خودکار (تصادفی)", "Auto (random)")) + SniPinPure.SUPPORTED_TLS_PROFILES.toTypedArray()
+                val keys = arrayOf(SniPinPure.TLS_PROFILE_AUTO) + SniPinPure.SUPPORTED_TLS_PROFILES.toTypedArray()
+                val cur = keys.indexOf(PsiphonOptions.tlsProfile(ctx)).coerceAtLeast(0)
+                showOptionPicker(ctx, L("پروفایل TLS", "TLS profile"), items, cur) { which ->
+                    PsiphonOptions.setTlsProfile(ctx, keys[which])
+                    refreshRows()
+                }
             }
             // v1.14 — clean-IP options.
             // v1.16 (item 8): the row shows a COUNT, not the
@@ -2302,8 +2334,9 @@ class SimpleHomeActivity : Activity() {
                 // IPs only, fields stream in within seconds),
                 // then the full scan automatically. scanRunning
                 // covers the whole chain and clears only at the
-                // full scan's onDone. The settings-open auto-run
-                // calls runScan, so it gets this chain too.
+                // full scan's onDone. The scan row (and the home
+                // method picker's scan icon) call runScan — the
+                // ONLY triggers; nothing auto-runs it (v1.39).
                 scanRunning = true
                 scanStatusFa = "تست سریع در حال اجراست…"
                 scanStatusEn = "Quick test is running…"
@@ -2404,24 +2437,17 @@ class SimpleHomeActivity : Activity() {
                 })
             }
         }
-        // v1.12 (user order 2026-12-05) — auto-scan runs BY ITSELF
-        // whenever this page opens, BUT ONLY while the VPN is OFF
-        // (a scan through a live tunnel measures the tunnel, not
-        // the network, so its values would be wrong). Trigger
-        // decision: settings-open with VPN off. The dialog is
-        // modal, so a VPN-off event while it is open cannot be
-        // acted on from here; reopening the page re-checks. The
-        // scan runs when the VPN is off AND the fields are not
-        // already fully filled (never scanned, or clean/edge IPs
-        // missing); a successful scan that filled everything is
-        // not re-run pointlessly. VPN on: no scan, and the scan
-        // row says it waits until the VPN is off.
-        val vpnOff = !SimpleConnect.isConnected(ctx)
-        val fieldsFilled = PsiphonOptions.cleanIps(ctx).isNotBlank() &&
-            PsiphonOptions.cdnEdgeIps(ctx).isNotBlank()
-        if (vpnOff) {
-            if (!PsiphonOptions.autoScanned(ctx) || !fieldsFilled) runScan?.invoke()
-        } else {
+        // v1.39 (I) — NO auto-scan when this page opens any more.
+        // The v1.12 settings-open auto-run is DELETED: the scan
+        // runs ONLY when the user explicitly taps the «اسکن خودکار»
+        // row (or the home method picker's scan icon) — never on
+        // launch, in the background, or on a connect tap. The only
+        // automatic scan left is the CONDITIONAL per-section one in
+        // PsiphonConnect (an EMPTY section auto-scans, bounded,
+        // before its connect attempt). VPN on: the scan row says
+        // it waits until the VPN is off (a scan through a live
+        // tunnel measures the tunnel, not the network).
+        if (SimpleConnect.isConnected(ctx)) {
             scanStatusFa = "منتظر خاموش شدن VPN…"
             scanStatusEn = "Waiting for the VPN to turn off…"
             refreshRows()
@@ -2502,6 +2528,195 @@ class SimpleHomeActivity : Activity() {
             if (err == null) dialog.dismiss()
             else try { Toast.makeText(ctx, err, Toast.LENGTH_LONG).show() } catch (_: Exception) {}
         }
+    }
+
+    /**
+     * v1.39 (H) — the per-provider CDN edge-IP editor (Akamai /
+     * Fastly / Bunny / edge): add / edit / delete ONE user-entered
+     * IP, reset to the scanned defaults, or view both lists. The
+     * user-entered IPs live in their OWN store
+     * ([PsiphonOptions.userEdgeIpsForProvider] — the scan never
+     * writes it), so the app can tell user values from scanned
+     * values (J: user values first, and the post-failure dialog
+     * knows which values were the user's). Every change is
+     * validated by [CdnEditorPure] (IP format; empty/duplicate
+     * refused with a clear Persian message) and the values still
+     * go through the tested-only pair verify before they can feed
+     * a dial — a typo or dead entry cannot poison it. The SNI
+     * rows are untouched. [refreshRows] repaints the settings
+     * rows after a change.
+     */
+    private fun showCdnIpEditor(ctx: Context, provider: String, display: String, refreshRows: () -> Unit) {
+        val userIps = { try { PsiphonOptions.userEdgeIpsFor(ctx, provider) } catch (_: Exception) { emptyList() } }
+        val scannedIps = {
+            try { PsiphonOptionsPure.parseCdnEdgeIps(PsiphonOptions.cdnEdgeIpsForProvider(ctx, provider)) }
+            catch (_: Exception) { emptyList() }
+        }
+        fun save(next: List<String>) {
+            PsiphonOptions.setUserEdgeIpsForProvider(ctx, provider, CdnEditorPure.encodeIps(next))
+            refreshRows()
+        }
+        fun applyEdit(op: CdnEditorPure.EditOp) {
+            val result = CdnEditorPure.editIps(userIps(), op, scannedIps())
+            if (result.errorFa != null) {
+                Toast.makeText(ctx, result.errorFa, Toast.LENGTH_LONG).show()
+            } else {
+                save(result.ips)
+                if (op is CdnEditorPure.EditOp.Reset) {
+                    Toast.makeText(ctx, L("به مقادیر اسکن‌شده برگشت", "Reset to the scanned values"), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        val actions = arrayOf(
+            L("افزودن آی‌پی", "Add an IP"),
+            L("ویرایش آی‌پی", "Edit an IP"),
+            L("حذف آی‌پی", "Delete an IP"),
+            L("بازنشانی به اسکن‌شده", "Reset to scanned"),
+            L("مشاهدهٔ لیست", "View the list"),
+        )
+        showOptionPicker(ctx, "$display Edge IPs", actions, -1) { which ->
+            when (which) {
+                0 -> showTextInput(ctx, L("افزودن آی‌پی ($display)", "Add an IP ($display)"), "",
+                    android.text.InputType.TYPE_CLASS_TEXT) { raw ->
+                    val result = CdnEditorPure.editIps(userIps(), CdnEditorPure.EditOp.Add(raw.trim()), scannedIps())
+                    if (result.errorFa != null) result.errorFa
+                    else { save(result.ips); null }
+                }
+                1 -> {
+                    val users = userIps()
+                    if (users.isEmpty()) {
+                        Toast.makeText(ctx, L("هنوز آی‌پی‌ای وارد نشده", "No IP entered yet"), Toast.LENGTH_LONG).show()
+                    } else {
+                        showOptionPicker(ctx, L("ویرایش کدام آی‌پی؟", "Edit which IP?"), users.toTypedArray(), 0) { pick ->
+                            val old = users[pick]
+                            showTextInput(ctx, L("ویرایش آی‌پی", "Edit IP"), old,
+                                android.text.InputType.TYPE_CLASS_TEXT) { raw ->
+                                val result = CdnEditorPure.editIps(userIps(), CdnEditorPure.EditOp.Edit(old, raw.trim()), scannedIps())
+                                if (result.errorFa != null) result.errorFa
+                                else { save(result.ips); null }
+                            }
+                        }
+                    }
+                }
+                2 -> {
+                    val users = userIps()
+                    if (users.isEmpty()) {
+                        Toast.makeText(ctx, L("هنوز آی‌پی‌ای وارد نشده", "No IP entered yet"), Toast.LENGTH_LONG).show()
+                    } else {
+                        showOptionPicker(ctx, L("حذف کدام آی‌پی؟", "Delete which IP?"), users.toTypedArray(), 0) { pick ->
+                            applyEdit(CdnEditorPure.EditOp.Delete(users[pick]))
+                        }
+                    }
+                }
+                3 -> applyEdit(CdnEditorPure.EditOp.Reset)
+                else -> {
+                    val users = userIps()
+                    val scanned = scannedIps()
+                    showInfoDialog(ctx, "$display Edge IPs",
+                        L("آی‌پی‌های شما", "Your IPs") + "\n" +
+                            (if (users.isEmpty()) "—" else users.joinToString("\n")) + "\n\n" +
+                            L("اسکن‌شده", "Scanned") + "\n" +
+                            (if (scanned.isEmpty()) "—" else scanned.joinToString("\n")))
+                }
+            }
+        }
+    }
+
+    /**
+     * v1.39 (I) — the MANUAL scan, callable from anywhere (the home
+     * method picker's Psiphon-row scan icon, the J-dialog Confirm
+     * path uses scanAndFillSync directly): the SAME scan the
+     * settings row runs (quick test, then the full scan — same
+     * tested-only admission, same 30 s budget), with progress /
+     * result as toasts. Only an explicit tap ever calls it — no
+     * auto-scan on launch, in the background, or on a connect tap
+     * (the conditional per-section auto-scan lives in
+     * PsiphonConnect). [onDone] gets the final report on the UI
+     * thread.
+     */
+    private fun runManualPsiphonScan(onDone: ((PsiphonAutoScanner.ScanReport) -> Unit)? = null) {
+        val ctx: Context = this
+        if (VpnDetect.isAnyVpnActive(ctx)) {
+            Toast.makeText(ctx, L(VpnScanGatePure.BLOCKED_FA, VpnScanGatePure.BLOCKED_EN), Toast.LENGTH_LONG).show()
+            return
+        }
+        if (PsiphonAutoScanner.isQuickTesting() || PsiphonAutoScanner.isScanning()) {
+            Toast.makeText(ctx, L("اسکن در حال اجراست…", "A scan is already running…"), Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(ctx, L("در حال اسکن…", "Scanning…"), Toast.LENGTH_SHORT).show()
+        PsiphonAutoScanner.quickTest(ctx, null, guardVpn = true,
+            onProgress = { _, _ -> },
+            onDone = { quickReport ->
+                if (quickReport.error == VpnScanGatePure.ERROR_VPN_ON) {
+                    runOnUiThread {
+                        Toast.makeText(ctx, L(VpnScanGatePure.ABORTED_FA, VpnScanGatePure.ABORTED_EN), Toast.LENGTH_LONG).show()
+                        onDone?.invoke(quickReport)
+                    }
+                    return@quickTest
+                }
+                PsiphonAutoScanner.scanAndFill(ctx, guardVpn = true,
+                    onProgress = { _, _ -> },
+                    onDone = { report ->
+                        runOnUiThread {
+                            val msg = when {
+                                report.error == VpnScanGatePure.ERROR_VPN_ON -> L(VpnScanGatePure.ABORTED_FA, VpnScanGatePure.ABORTED_EN)
+                                report.alreadyRunning -> L("اسکن دیگری در حال اجراست", "Another scan is already running")
+                                report.verifiedAnything -> {
+                                    val edge = try {
+                                        PsiphonOptions.cdnEdgeIps(ctx).split(',', '\n').count { it.trim().isNotEmpty() }
+                                    } catch (_: Exception) { 0 }
+                                    L("اسکن شد — $edge آی‌پی CDN تأیید شد", "Scanned — $edge CDN edge IPs verified")
+                                }
+                                else -> L("اسکن ناموفق — مقادیر قبلی حفظ شد", "Scan failed — previous values kept")
+                            }
+                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                            try { refreshHomeBoxes() } catch (_: Exception) {}
+                            onDone?.invoke(report)
+                        }
+                    })
+            })
+    }
+
+    /**
+     * v1.39 (J/b-d) — the failed-connect-with-user-values dialog.
+     * Shown AFTER a failed connection whose dial used user-entered
+     * values, once a bounded re-check confirmed none of them still
+     * verifies ([PsiphonConnect.pendingUserValuesDialogFa] +
+     * provider). The dialog names the exact section. Confirm
+     * (تایید / اسکن خودکار) → the auto-scan runs for that section
+     * and REPLACES the user's values with the scanned ones.
+     * Cancel (لغو) → the user's entered values stay completely
+     * unchanged. Consumed once — a second call without a new
+     * failure shows nothing.
+     */
+    private fun showUserValuesDialog() {
+        val fa = try { PsiphonConnect.pendingUserValuesDialogFa } catch (_: Exception) { "" }
+        if (fa.isBlank()) return
+        val provider = try { PsiphonConnect.pendingUserValuesDialogProvider } catch (_: Exception) { "" }
+        try { PsiphonConnect.dismissUserValuesDialog() } catch (_: Exception) {}
+        val ctx: Context = this
+        themedDialog(ctx)
+            .setTitle(L("مقادیر قابل اتصال نیستند", "Values cannot connect"))
+            .setMessage(fa)
+            .setPositiveButton(L("اسکن خودکار", "Auto scan")) { _, _ ->
+                Thread({
+                    try { PsiphonAutoScanner.scanAndFillSync(ctx) } catch (_: Exception) {}
+                    try { PsiphonConnect.replaceUserValuesWithScan(ctx, provider) } catch (_: Exception) {}
+                    runOnUiThread {
+                        try {
+                            Toast.makeText(ctx, L("مقادیر با نتایج اسکن جایگزین شد", "Values were replaced with the scan results"), Toast.LENGTH_LONG).show()
+                        } catch (_: Exception) {}
+                        try { refreshHomeBoxes() } catch (_: Exception) {}
+                    }
+                }, "psiphon-user-values-scan").apply { isDaemon = true; start() }
+            }
+            .setNegativeButton(L("لغو", "Cancel")) { _, _ ->
+                // Cancel: the user's entered values stay completely
+                // unchanged — nothing is written (J/d).
+                try { PsiphonConnect.dismissUserValuesDialog() } catch (_: Exception) {}
+            }
+            .show()
     }
 
     private fun showLanguagePicker() {
@@ -2626,8 +2841,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.33"
-            } catch (_: Exception) { "1.33" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.41"
+            } catch (_: Exception) { "1.41" }
             text = L("نسخه $versionName", "Version $versionName")
             gravity = Gravity.START
             layoutParams = LinearLayout.LayoutParams(
@@ -3826,6 +4041,14 @@ class SimpleHomeActivity : Activity() {
                             setStatus(L("ناموفق بود، دوباره تلاش کنید", "Failed, please try again"))
                         }
                         refreshState()
+                        // v1.39 (J/b) — AFTER the failed connection:
+                        // if the dial used user-entered values and
+                        // the bounded re-check confirmed none of
+                        // them still verifies, PsiphonConnect armed
+                        // the pending dialog — show it (it names the
+                        // exact section and offers the auto-scan).
+                        // No pending dialog → this is a no-op.
+                        try { showUserValuesDialog() } catch (_: Exception) {}
                     }
                 }
             }

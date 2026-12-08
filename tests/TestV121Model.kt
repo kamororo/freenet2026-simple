@@ -23,8 +23,8 @@ import java.io.File
  *  (b) the provider pick is ENFORCED at the entry filter:
  *      fastly dials only Fastly-fronted candidates, akamai
  *      only Akamai, edge/auto free — verified against the real
- *      475-entry bundled asset (8 Akamai-fronted, 2
- *      Fastly-fronted, 1 Bunny-fronted);
+ *      479-entry bundled asset (10 Akamai-fronted, 3
+ *      Fastly-fronted, 1 Bunny-fronted) (UPDATED for v1.39);
  *  (c) bunny is a real pick again (stored, not sanitized to
  *      auto) and the preresolved map is NOT stripped for it —
  *      and since v1.23 the bundled list HAS 1 Bunny-fronted
@@ -84,18 +84,19 @@ object TestV121Model {
                 config.contains("only direct chains"))
 
         // ---------- (b). provider enforcement on the real asset ----------
-        check("(b) bundled asset is 475 lines",
-            hexLines.size == 475)
+        check("(b) bundled asset is 479 lines (UPDATED for v1.39)",
+            hexLines.size == 479)
         val frontedIds = hexLines.mapNotNull { line ->
             PsiphonConfigPure.decodeServerEntry(line)
                 ?.let { PsiphonConfigPure.frontingProviderIdOfEntryJson(it) }
         }
-        // Raw frontingProviderID reads (12 Akamai carry the ID,
-        // 8 of them FRONTED-MEEK-capable — the filter below is
-        // what the dial sees; 2 Fastly, 1 Bunny, 1 Cloudflare).
-        check("(b) frontingProviderID reads: 12 Akamai, 2 Fastly, 1 Bunny in the bundled asset",
-            frontedIds.count { it == "BACEC04E64813F2B" } == 12 &&
-                frontedIds.count { it == "089D05B86ACE8D3B" } == 2 &&
+        // Raw frontingProviderID reads (13 Akamai carry the ID,
+        // 10 of them FRONTED-MEEK-capable — the filter below is
+        // what the dial sees; 3 Fastly, 1 Bunny).
+        // (UPDATED for v1.39: 13/3/1.)
+        check("(b) frontingProviderID reads: 13 Akamai, 3 Fastly, 1 Bunny in the bundled asset",
+            frontedIds.count { it == "BACEC04E64813F2B" } == 13 &&
+                frontedIds.count { it == "089D05B86ACE8D3B" } == 3 &&
                 frontedIds.count { it == "6B25149BBD58DBA0" } == 1)
         check("(b) frontingProviderIdFor: akamai/fastly/bunny map to their Psiphon IDs, auto/edge to null (any)",
             PsiphonConfigPure.frontingProviderIdFor("akamai") == "BACEC04E64813F2B" &&
@@ -103,13 +104,13 @@ object TestV121Model {
                 PsiphonConfigPure.frontingProviderIdFor("bunny") == "6B25149BBD58DBA0" &&
                 PsiphonConfigPure.frontingProviderIdFor("auto") == null &&
                 PsiphonConfigPure.frontingProviderIdFor("cdnedge") == null)
-        check("(b) filterEntriesForDial cdn+akamai keeps exactly the 8 Akamai-fronted entries",
-            PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "akamai").size == 8)
-        check("(b) filterEntriesForDial cdn+fastly keeps exactly the 2 Fastly-fronted entries",
-            PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "fastly").size == 2)
-        // v1.23: the bundled asset IS the live list (475
-        // entries, 1 Bunny-fronted, b-cdn.net, US) — the
-        // Bunny pick dials from the bundle with zero refresh.
+        check("(b) filterEntriesForDial cdn+akamai keeps exactly the 10 Akamai-fronted entries (UPDATED for v1.39)",
+            PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "akamai").size == 10)
+        check("(b) filterEntriesForDial cdn+fastly keeps exactly the 3 Fastly-fronted entries (UPDATED for v1.39 — the third is DE, FRONTED-MEEK-QUIC only)",
+            PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "fastly").size == 3)
+        // v1.23: the bundled asset IS the live list (479
+        // entries since v1.39, 1 Bunny-fronted, b-cdn.net, CA)
+        // — the Bunny pick dials from the bundle with zero refresh.
         check("(b) filterEntriesForDial cdn+bunny keeps exactly the 1 Bunny-fronted entry on the bundled list",
             PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "bunny").size == 1)
         check("(b) the filter MATCHES a synthetic Bunny-fronted entry (live-list shape: b-cdn.net, US, FRONTED-MEEK)",
@@ -118,27 +119,31 @@ object TestV121Model {
                     """0 0 0 0 {"capabilities":["FRONTED-MEEK"],"frontingProviderID":"6B25149BBD58DBA0","meekFrontingDomain":"b-cdn.net","region":"US","signature":"dGVzdA=="}"""
                 )), "cdn", "bunny").size == 1)
         // UPDATED for v1.23 (not a failure — cdn auto/edge now
-        // filter to the 12 FRONTED-MEEK-capable entries, exactly
+        // filter to the 14 FRONTED-MEEK-capable entries, exactly
         // what the library's protocol limit dialled anyway; the
-        // other 463 can never win a fronted-meek dial).
-        check("(b) filterEntriesForDial cdn+auto/edge keeps only the 12 FRONTED-MEEK entries (v1.23); non-cdn methods still pass through",
-            PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "auto").size == 12 &&
-                PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "cdnedge").size == 12 &&
-                PsiphonConfigPure.filterEntriesForDial(hexLines, "direct", "fastly").size == 475 &&
-                PsiphonConfigPure.filterEntriesForDial(hexLines, "conduit", "akamai").size == 475)
-        check("(b) dialableCount per provider: akamai 8, fastly 2, bunny 1 (any region)",
-            PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "akamai") == 8 &&
-                PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "fastly") == 2 &&
+        // other 465 can never win a fronted-meek dial).
+        // (UPDATED for v1.39: 12 -> 14 — the 14th is a Fastly DE
+        // entry carrying only FRONTED-MEEK-QUIC, which the
+        // startsWith rule counts.)
+        check("(b) filterEntriesForDial cdn+auto/edge keeps only the 14 FRONTED-MEEK entries (v1.23); non-cdn methods still pass through",
+            PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "auto").size == 14 &&
+                PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "cdnedge").size == 14 &&
+                PsiphonConfigPure.filterEntriesForDial(hexLines, "direct", "fastly").size == 479 &&
+                PsiphonConfigPure.filterEntriesForDial(hexLines, "conduit", "akamai").size == 479)
+        check("(b) dialableCount per provider: akamai 10, fastly 3, bunny 1 (any region) (UPDATED for v1.39)",
+            PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "akamai") == 10 &&
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "fastly") == 3 &&
                 PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "bunny") == 1)
-        check("(b) dialableRegions per provider: fastly serves JP/US; akamai serves DE/GB/US (the live list rotated — CA/FR/NL lost their fronted entries)",
-            PsiphonConfigPure.dialableRegions(hexLines, "cdn", "fastly") == setOf("JP", "US") &&
-                PsiphonConfigPure.dialableRegions(hexLines, "cdn", "akamai") == setOf("DE", "GB", "US"))
-        check("(b) a Fastly pick for DE has zero candidates (the user's log: Fastly picked, Akamai won — that can no longer happen)",
-            PsiphonConfigPure.dialableCount(hexLines, "cdn", "DE", "fastly") == 0 &&
-                PsiphonConfigPure.dialableCount(hexLines, "cdn", "JP", "fastly") == 1)
-        check("(b) the unfiltered 3-arg counts are unchanged (auto still counts the whole fronted set)",
-            PsiphonConfigPure.dialableCount(hexLines, "cdn", "") == 12 &&
-                PsiphonConfigPure.dialableRegions(hexLines, "cdn") == setOf("DE", "GB", "JP", "US"))
+        check("(b) dialableRegions per provider: fastly serves DE/JP; akamai serves DE/GB/JP/US (UPDATED for v1.39 — Fastly lost US, gained a QUIC-only DE entry; Akamai gained JP)",
+            PsiphonConfigPure.dialableRegions(hexLines, "cdn", "fastly") == setOf("DE", "JP") &&
+                PsiphonConfigPure.dialableRegions(hexLines, "cdn", "akamai") == setOf("DE", "GB", "JP", "US"))
+        check("(b) a Fastly pick for CA has zero candidates (UPDATED for v1.39 — DE now HAS a Fastly entry, QUIC-only; CA is the zero region)",
+            PsiphonConfigPure.dialableCount(hexLines, "cdn", "CA", "fastly") == 0 &&
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "DE", "fastly") == 1 &&
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "JP", "fastly") == 2)
+        check("(b) the unfiltered 3-arg counts are unchanged (auto still counts the whole fronted set) (UPDATED for v1.39: 12 -> 14, +CA)",
+            PsiphonConfigPure.dialableCount(hexLines, "cdn", "") == 14 &&
+                PsiphonConfigPure.dialableRegions(hexLines, "cdn") == setOf("CA", "DE", "GB", "JP", "US"))
 
         // ---------- (c). bunny is a real pick again ----------
         check("(c) bunny is stored as a pick, not sanitized to auto",
@@ -153,21 +158,22 @@ object TestV121Model {
                         listOf("23.32.1.2", "151.101.1.1"), emptyList(), "auto"))
 
         // ---------- (d). zero candidates for a specific pick = visible failure ----------
-        check("(d) a Fastly pick for DE is a zero-candidate fail-fast (dialable 0 + specific provider)",
-            PsiphonConfigPure.dialableCount(hexLines, "cdn", "DE", "fastly") == 0)
-        // v1.23: the bundled asset IS the live list (475
-        // entries, 1 Bunny-fronted, b-cdn.net, US) — the Bunny
-        // pick now HAS a candidate in US; the zero-candidate
-        // fail-fast path is exercised by a region with none
-        // (DE), and the failure wording names the loaded list,
-        // never "Bunny is not a fronting provider".
-        check("(d) a Bunny pick has exactly 1 candidate (US) on the bundled list, and zero in DE (the fail-fast region)",
+        check("(d) a Fastly pick for CA is a zero-candidate fail-fast (dialable 0 + specific provider) (UPDATED for v1.39 — DE has a Fastly entry now)",
+            PsiphonConfigPure.dialableCount(hexLines, "cdn", "CA", "fastly") == 0)
+        // v1.23: the bundled asset IS the live list (479
+        // entries since v1.39, 1 Bunny-fronted, b-cdn.net, CA)
+        // — the Bunny pick now HAS a candidate in CA; the
+        // zero-candidate fail-fast path is exercised by a region
+        // with none (DE), and the failure wording names the
+        // loaded list, never "Bunny is not a fronting provider".
+        check("(d) a Bunny pick has exactly 1 candidate (CA) on the bundled list, and zero in DE (the fail-fast region)",
             PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "bunny") == 1 &&
-                PsiphonConfigPure.dialableCount(hexLines, "cdn", "US", "bunny") == 1 &&
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "CA", "bunny") == 1 &&
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "US", "bunny") == 0 &&
                 PsiphonConfigPure.dialableCount(hexLines, "cdn", "DE", "bunny") == 0)
         check("(d) auto / edge never take the provider fail-fast path (they fall back to another exit, as before)",
             PsiphonMethodsPure.sanitizeCdnProvider("auto") == "auto" &&
-                PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "auto") == 12)
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "auto") == 14)
         check("(d) the connect fail-fast names the provider in the log AND in the user-visible reason (no silent switch, no re-chain)",
             connect.contains("lastFailureUserText") &&
                 connect.contains("NOT dialling another provider, NOT falling back to the WARP chain") &&

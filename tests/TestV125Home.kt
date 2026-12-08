@@ -50,14 +50,14 @@ object TestV125Home {
         val root = File(src())
 
         // ---------- (a). version stamps ----------
-        check("(a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)",
-            manifest.contains("android:versionCode=\"34\"") &&
-                manifest.contains("android:versionName=\"1.33\""))
-        check("(UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34",
-            buildSh.contains("v1.33, code 34"))
-        check("(a) About fallback is \"1.29\" (UPDATED for v1.29) (both sites)",
-            home.contains("?: \"1.33\"") &&
-                home.contains("} catch (_: Exception) { \"1.33\" }"))
+        check("(a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
+            manifest.contains("android:versionCode=\"42\"") &&
+                manifest.contains("android:versionName=\"1.41\""))
+        check("(UPDATED for v1.40) (a) build.sh comment stamps v1.41, code 42",
+            buildSh.contains("v1.41, code 42"))
+        check("(a) About fallback is \"1.40\" (UPDATED for v1.40) (both sites)",
+            home.contains("?: \"1.41\"") &&
+                home.contains("} catch (_: Exception) { \"1.41\" }"))
 
         // ---------- (b). zero Lantern ----------
         val lanternHits = (
@@ -95,9 +95,11 @@ object TestV125Home {
                 methodLabel.contains("\"سایفون + fastly\"") &&
                 methodLabel.contains("\"سایفون + bunny\"") &&
                 methodLabel.contains("\"سایفون + edge\""))
-        check("(d) traffic-verified green still stands: a failed probe fails loudly, never green (the overlap changes timing only)",
-            service.contains("Psiphon traffic verify FAILED at \$stage") &&
-                service.contains("fail(\"no user traffic through the tunnel (\$stage)"))
+        check("(d) traffic-verified green still stands (UPDATED for v1.39, F: the v1.25 traffic-verify failure lines are gone — a dead tunnel is now dropped for the NEXT candidate, never green and never a whole-tap failure)",
+            service.contains("fail(\"dead-tunnel-next|") &&
+                service.contains("connected but nothing loads — the tunnel carried no traffic; trying the next candidate") &&
+                !service.contains("Psiphon traffic verify FAILED") &&
+                !service.contains("no user traffic through the tunnel"))
 
         println("== TestV125Home: $passed passed, $failed failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)

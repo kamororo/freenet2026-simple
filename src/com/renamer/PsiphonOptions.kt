@@ -158,6 +158,52 @@ object PsiphonOptions {
         prefs(ctx).getString(PsiphonOptionsPure.PREF_MEEK_SNI, PsiphonOptionsPure.DEFAULT_MEEK_SNI) ?: PsiphonOptionsPure.DEFAULT_MEEK_SNI
     fun setMeekSni(ctx: Context, v: String) =
         prefs(ctx).edit().putString(PsiphonOptionsPure.PREF_MEEK_SNI, v).apply()
+    // v1.40 (#2b): the user SNI for one provider — the
+    // per-provider SNI the user typed in the CDN editor
+    // (akamai / fastly / bunny only; auto / edge have no
+    // per-provider SNI). The SNI pin for a dial reads it
+    // through here, never through meekSni (the generic
+    // meek SNI is a different value).
+    fun userSniForProvider(ctx: Context, provider: String): String = when (provider.trim().lowercase()) {
+        PsiphonMethodsPure.CDN_AKAMAI -> akamaiSni(ctx)
+        PsiphonMethodsPure.CDN_FASTLY -> fastlySni(ctx)
+        PsiphonMethodsPure.CDN_BUNNY -> bunnySni(ctx)
+        else -> ""
+    }
+
+    // ---------- v1.39 (H): the user-entered edge IPs per provider ----------
+    /** The user-entered IPs for [provider] (raw stored text, one per
+     *  line). Written ONLY by the editor / the J-dialog confirm
+     *  branch — the scan never touches these keys. */
+    fun userEdgeIpsForProvider(ctx: Context, provider: String): String =
+        prefs(ctx).getString(PsiphonOptionsPure.userEdgePrefKey(provider), "") ?: ""
+    fun setUserEdgeIpsForProvider(ctx: Context, provider: String, v: String) =
+        prefs(ctx).edit().putString(PsiphonOptionsPure.userEdgePrefKey(provider), v).apply()
+
+    /** The user-entered IPs for [provider] as a list (empty when
+     *  the user entered nothing — behaviour is exactly the defaults). */
+    fun userEdgeIpsFor(ctx: Context, provider: String): List<String> =
+        PsiphonOptionsPure.parseCdnEdgeIps(userEdgeIpsForProvider(ctx, provider))
+
+    /** True when the user entered ANY edge IP for [provider]. */
+    fun hasUserEdgeIps(ctx: Context, provider: String): Boolean =
+        userEdgeIpsFor(ctx, provider).isNotEmpty()
+
+    // ---------- v1.39 (A #6): CDN protocol toggles ----------
+    /** The CDN protocols the user left enabled (default: all three). */
+    fun cdnProtocols(ctx: Context): List<String> =
+        CdnProtocolPure.parse(prefs(ctx).getString(PsiphonOptionsPure.PREF_CDN_PROTOCOLS, "") ?: "")
+    fun setCdnProtocols(ctx: Context, v: List<String>) =
+        prefs(ctx).edit().putString(PsiphonOptionsPure.PREF_CDN_PROTOCOLS, CdnProtocolPure.encode(v)).apply()
+
+    // ---------- v1.39 (A #13): TLS profile ----------
+    /** The TLS profile pick: "auto" (default — the library picks one
+     *  at random) or a named profile from SniPinPure.SUPPORTED_TLS_PROFILES. */
+    fun tlsProfile(ctx: Context): String =
+        prefs(ctx).getString(PsiphonOptionsPure.PREF_TLS_PROFILE, PsiphonOptionsPure.DEFAULT_TLS_PROFILE)
+            ?: PsiphonOptionsPure.DEFAULT_TLS_PROFILE
+    fun setTlsProfile(ctx: Context, v: String) =
+        prefs(ctx).edit().putString(PsiphonOptionsPure.PREF_TLS_PROFILE, v.trim().ifBlank { PsiphonOptionsPure.DEFAULT_TLS_PROFILE }).apply()
 
     // ---------- v1.23: verified (ip, SNI) pairs ----------
     /** The TLS-verified (ip, SNI) pairs ("ip|sni" one per line)
@@ -182,6 +228,17 @@ object PsiphonOptions {
         prefs(ctx).getString("psiphon_last_good_pair_v127", "") ?: ""
     fun setLastGoodPair(ctx: Context, v: String) =
         prefs(ctx).edit().putString("psiphon_last_good_pair_v127", v).apply()
+
+    // ---------- v1.35 (item A): live-DNS anycast IPs ----------
+    /** The IPs the dial SNIs resolved to at connect time and that
+     *  passed the TLS check ([DialDiversityPure.encodeLiveDnsIps],
+     *  comma-separated) — the dial's pair pick always includes
+     *  pairs on these IPs (the CDN's own current anycast answers,
+     *  filed alongside the scanned pairs). Main process only. */
+    fun liveDnsIps(ctx: Context): String =
+        prefs(ctx).getString("psiphon_live_dns_ips_v135", "") ?: ""
+    fun setLiveDnsIps(ctx: Context, v: String) =
+        prefs(ctx).edit().putString("psiphon_live_dns_ips_v135", v).apply()
 
     // ---------- UAC toggles ----------
     fun optimizedMode(ctx: Context): Boolean =

@@ -48,27 +48,35 @@ object CdnFastPathPure {
     )
 
     /** Per-tier wait budget (the main process kills a tier that
-     *  has no verdict by then). Akamai gets the longest slice —
-     *  it is the user's best provider (MahsaNG connects via
-     *  Akamai within seconds on the same line). A healthy tier
-     *  connects in ~5–10 s; a dead one fails FAST through the
-     *  library fail-fast (12 network dial failures) or its empty
-     *  candidate set long before its budget. */
+     *  has no verdict by then). v1.35 (log c6Fc): every CDN tier
+     *  gets the SAME 12 s — observed CDN connects happen by ~9 s
+     *  (Fastly connected at ~9 s in c6Fc; direct over WARP took
+     *  11 s in mW6B and keeps its own budget), and the old
+     *  15–25 s slices burned 95 s to fail everything (5 tiers).
+     *  A healthy tier connects in ~5–10 s; a dead one fails FAST
+     *  through the library fail-fast or its empty candidate set
+     *  long before its budget. The whole ladder is now 60 s. */
     fun tierBudgetMs(tier: String): Long = when (tier) {
-        PsiphonMethodsPure.CDN_AKAMAI -> 25_000L
-        PsiphonMethodsPure.CDN_FASTLY -> 20_000L
-        PsiphonMethodsPure.CDN_BUNNY -> 15_000L
-        PsiphonMethodsPure.CDN_EDGE -> 15_000L
-        TIER_ALL_FRONTED -> 20_000L
-        else -> 15_000L
+        PsiphonMethodsPure.CDN_AKAMAI -> 12_000L
+        PsiphonMethodsPure.CDN_FASTLY -> 12_000L
+        PsiphonMethodsPure.CDN_BUNNY -> 12_000L
+        PsiphonMethodsPure.CDN_EDGE -> 12_000L
+        TIER_ALL_FRONTED -> 12_000L
+        else -> 12_000L
     }
 
     /** A tier with NO verified pair (library-DNS fallback only)
-     *  gets this short budget instead of its own. */
+     *  gets this short budget instead of its own. v1.36: the ladder
+     *  no longer dials such a tier at all (it is skipped — the
+     *  library would resolve the meek host on poisoned DNS, log
+     *  K7wS). v1.37: the constant is the bound for the ONE
+     *  last-resort dial — the ladder's first plan step when NO tier
+     *  has a pair, and a pinned provider with 0 pairs ([LastResortDialPure]).
+     *  It stays pinned at 10 s: poisoned DNS can burn at most ~10 s. */
     const val UNVERIFIED_TIER_BUDGET_MS = 10_000L
 
     /** The whole auto ladder's minimum overall budget: the sum
-     *  of the tier budgets (95 s). A caller's shorter slice
+     *  of the tier budgets (60 s in v1.35). A caller's shorter slice
      *  (60 s) is raised to this for an auto pick only, so the
      *  later tiers are reached at all. */
     val AUTO_TOTAL_BUDGET_MS: Long = AUTO_TIER_ORDER.sumOf { tierBudgetMs(it) }

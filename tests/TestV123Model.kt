@@ -38,9 +38,9 @@ import java.io.File
  *      the actual-elapsed failure line — plus the Android
  *      wiring (descriptor before startService, guards in
  *      onStartCommand, truncate after the guards);
- *  (5) the bundled asset IS the live list: 475 lines, the
- *      Bunny entry present (b-cdn.net, US), fastly JP+US,
- *      akamai 8;
+ *  (5) the bundled asset IS the live list: 479 lines, the
+ *      Bunny entry present (b-cdn.net, CA), fastly JP only,
+ *      akamai 10 (UPDATED for v1.39);
  *  (6) the pair-verification wiring: verifyDialPairs
  *      (SNIs from the dial's own entries, provider-scoped
  *      + clean + merged IPs, verifyCandidates under the
@@ -89,21 +89,24 @@ object TestV123Model {
         val akamaiJson = PsiphonConfigPure.decodeServerEntry(akamaiHex)!!
         val bunnyHex = PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "bunny").first()
         val bunnyJson = PsiphonConfigPure.decodeServerEntry(bunnyHex)!!
-        val cloudflareHex = hexLines.first {
-            PsiphonConfigPure.decodeServerEntry(it)
-                ?.let { j -> PsiphonConfigPure.frontingProviderIdOfEntryJson(j) } ==
-                PsiphonAutoScannerPure.CLOUDFLARE_PROVIDER_ID
-        }
+        // v1.39: the live list NO LONGER carries a Cloudflare-
+        // fronted entry (the v1.38 bundle's #121, 3DAEA135DE39F57F,
+        // cdnjs.cloudflare.com, US, rotated out), so the
+        // Cloudflare half of these checks uses a SYNTHETIC entry
+        // in that exact shape (DisableSNI — no SNI to verify).
+        val cloudflareEntryJson =
+            """0 0 0 0 {"capabilities":["FRONTED-MEEK"],"frontingProviderID":"3DAEA135DE39F57F","meekFrontingDomain":"cdnjs.cloudflare.com","meekFrontingHost":"cdnjs.cloudflare.com","meekFrontingDisableSNI":true,"region":"US","signature":"dGVzdA=="}"""
+        val cloudflareHex = PsiphonRemoteListPure.encodeHexLine(cloudflareEntryJson)
         val cloudflareJson = PsiphonConfigPure.decodeServerEntry(cloudflareHex)!!
         val autoCandidates = PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "", null)
 
         // ---------- (1). the pair gate: per-hostname-verified only ----------
-        check("(1) dialSnisOfEntryJson: Fastly lists j+k, Akamai is regex-generated (empty), Bunny is its host, Cloudflare disables SNI (empty)",
+        check("(1) dialSnisOfEntryJson: Fastly lists k+j (UPDATED for v1.39 — the first Fastly entry lists k first), Akamai is regex-generated (empty), Bunny is its host (forsonic now), Cloudflare disables SNI (empty)",
             PsiphonConfigPure.dialSnisOfEntryJson(fastlyJson) ==
-                listOf("j.sni.global.fastly.net", "k.sni.global.fastly.net") &&
+                listOf("k.sni.global.fastly.net", "j.sni.global.fastly.net") &&
                 PsiphonConfigPure.dialSnisOfEntryJson(akamaiJson).isEmpty() &&
                 PsiphonConfigPure.dialSnisOfEntryJson(bunnyJson) ==
-                    listOf("zinink-licent-reasing.b-cdn.net") &&
+                    listOf("forsonic-sprine-disual.b-cdn.net") &&
                 PsiphonConfigPure.dialSnisOfEntryJson(cloudflareJson).isEmpty())
         check("(1) the SNI readers: Fastly addresses list, Akamai regex (unescaped, matches the akamai pattern), Bunny host, Cloudflare DisableSNI",
             PsiphonConfigPure.meekFrontingAddressesOfEntryJson(fastlyJson).size == 2 &&
@@ -112,7 +115,7 @@ object TestV123Model {
                 PsiphonConfigPure.meekFrontingRegexOfEntryJson(akamaiJson)
                     ?.contains("\\.") == true &&
                 PsiphonConfigPure.meekFrontingHostOfEntryJson(bunnyJson) ==
-                    "zinink-licent-reasing.b-cdn.net" &&
+                    "forsonic-sprine-disual.b-cdn.net" &&
                 PsiphonConfigPure.meekFrontingDisableSniOfEntryJson(cloudflareJson) &&
                 !PsiphonConfigPure.meekFrontingDisableSniOfEntryJson(fastlyJson) &&
                 !PsiphonConfigPure.meekFrontingDisableSniOfEntryJson(akamaiJson) &&
@@ -125,17 +128,20 @@ object TestV123Model {
                 !PsiphonConfigPure.sniMatchesDial("a477.akamai.net", akamaiJson) &&
                 !PsiphonConfigPure.sniMatchesDial("b477.dscna.akamai.net", akamaiJson))
         check("(1) sniMatchesDial: the Bunny host passes, another b-cdn host does not; the Cloudflare entry matches NOTHING (DisableSNI — no SNI to verify)",
-            PsiphonConfigPure.sniMatchesDial("zinink-licent-reasing.b-cdn.net", bunnyJson) &&
+            PsiphonConfigPure.sniMatchesDial("forsonic-sprine-disual.b-cdn.net", bunnyJson) &&
                 !PsiphonConfigPure.sniMatchesDial("tmdb-image-prod.b-cdn.net", bunnyJson) &&
                 !PsiphonConfigPure.sniMatchesDial("cdnjs.cloudflare.com", cloudflareJson) &&
-                !PsiphonConfigPure.sniMatchesDial("zinink-licent-reasing.b-cdn.net", cloudflareJson) &&
+                !PsiphonConfigPure.sniMatchesDial("forsonic-sprine-disual.b-cdn.net", cloudflareJson) &&
                 !PsiphonConfigPure.sniMatchesDial("", fastlyJson) &&
                 !PsiphonConfigPure.sniMatchesDial("j.sni.global.fastly.net", akamaiJson))
         val goodPairs = listOf(
             PsiphonConfigPure.VerifiedSniPair("23.32.1.2", "j.sni.global.fastly.net"),
             PsiphonConfigPure.VerifiedSniPair("23.32.1.3", "a477.dscna.akamai.net"),
-            PsiphonConfigPure.VerifiedSniPair("45.79.200.135", "zinink-licent-reasing.b-cdn.net"),
+            PsiphonConfigPure.VerifiedSniPair("45.79.200.135", "forsonic-sprine-disual.b-cdn.net"),
             PsiphonConfigPure.VerifiedSniPair("2001:db8::1", "k.sni.global.fastly.net"),
+            // v1.39: the new list's third Fastly entry (DE) dials
+            // m/n/quic.map — j/k alone no longer cover the auto list.
+            PsiphonConfigPure.VerifiedSniPair("23.32.1.4", "m.sni.global.fastly.net"),
         )
         val map = PsiphonConfigPure.verifiedPreresolvedCidrs(goodPairs, autoCandidates)
         check("(1) verifiedPreresolvedCidrs files each IP under the provider whose dial uses its SNI (Fastly/Akamai/Bunny IDs), as single-host /32 (IPv4) and /128 (IPv6)",
@@ -251,7 +257,9 @@ object TestV123Model {
                 service.contains("waitForMethodUntil(switchDeadlineMs, myGen)") &&
                 // UPDATED for v1.27 (item 4): the switch files the
                 // RANKED top pairs of the same stored set.
-                connect.contains("CdnFastPathPure.selectDialPairs(switchPairs,") &&
+                // UPDATED for v1.35 (item A): the diversified pick
+                // (top 6/SNI, max 3/IP, live-DNS always included).
+                connect.contains("DialDiversityPure.selectDiversifiedDialPairs(switchPairs,") &&
                 connect.contains("dialEntries = switchCandidates"))
         check("(3) the parallel dial keeps the provider filter REAL (only the picked provider's entries are handed to the library)",
             service.contains("PsiphonConfigPure.filterEntriesForDial(") &&
@@ -309,21 +317,22 @@ object TestV123Model {
                     service.indexOf("truncate the service log file HERE (after"))
 
         // ---------- (5). the bundled asset IS the live list ----------
-        check("(5) the bundled asset is 475 lines (the live snapshot, not the 493-entry MLM list)",
-            hexLines.size == 475 &&
-                PsiphonConfigPure.BUNDLED_ENTRY_COUNT_LIVE == 475)
-        check("(5) the bundled asset contains exactly 1 Bunny-fronted entry (b-cdn.net, US, the zinink host) — the Bunny pick dials from the bundle with ZERO refresh",
+        check("(5) the bundled asset is 479 lines (the live snapshot, not the 493-entry MLM list) (UPDATED for v1.39)",
+            hexLines.size == 479 &&
+                PsiphonConfigPure.BUNDLED_ENTRY_COUNT_LIVE == 479)
+        check("(5) the bundled asset contains exactly 1 Bunny-fronted entry (b-cdn.net, CA, the forsonic host) — the Bunny pick dials from the bundle with ZERO refresh (UPDATED for v1.39)",
             PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "bunny").size == 1 &&
-                PsiphonConfigPure.dialableCount(hexLines, "cdn", "US", "bunny") == 1 &&
-                PsiphonConfigPure.meekFrontingHostOfEntryJson(bunnyJson) == "zinink-licent-reasing.b-cdn.net" &&
-                PsiphonConfigPure.regionOfEntryJson(bunnyJson) == "US")
-        check("(5) the bundled counts: akamai 8 (DE 1, US 5, GB 2), fastly 2 (JP 1, US 1, CA 0), auto/edge 12",
-            PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "akamai", "", null).size == 8 &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "JP", null).size == 1 &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "US", null).size == 1 &&
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "CA", "bunny") == 1 &&
+                PsiphonConfigPure.meekFrontingHostOfEntryJson(bunnyJson) == "forsonic-sprine-disual.b-cdn.net" &&
+                PsiphonConfigPure.regionOfEntryJson(bunnyJson) == "CA")
+        check("(5) the bundled counts: akamai 10 (DE 2, US 6, GB 1, JP 1), fastly 3 (JP 2, DE 1, US 0, CA 0), auto/edge 14 (UPDATED for v1.39)",
+            PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "akamai", "", null).size == 10 &&
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "JP", null).size == 2 &&
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "DE", null).size == 1 &&
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "US", null).isEmpty() &&
                 PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "CA", null).isEmpty() &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "", null).size == 12 &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "cdnedge", "", null).size == 12)
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "", null).size == 14 &&
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "cdnedge", "", null).size == 14)
 
         // ---------- (6). the pair-verification wiring ----------
         check("(6) verifyDialPairs exists: SNIs from the dial's own entries (addresses / regex-stored-or-generated / host), DisableSNI skipped, provider-scoped + clean + merged IPs, verifyCandidates under the pre-resolve budget",
@@ -349,8 +358,8 @@ object TestV123Model {
                 connect.contains("pairsCoverDialSnis(storedPairs, cdnCandidates)") &&
                 connect.contains("fresh (< 1 h) verified (IP, SNI) pairs already cover this dial") &&
                 connect.contains("pairResult[0] = storedPairs"))
-        check("(6) an empty pair set is logged LOUDLY (never a silent fake map) and the config is built with the pairs + the candidates",
-            connect.contains("NO verified (IP, SNI) pairs for this dial — the preresolved map is EMPTY") &&
+        check("(6) an empty pair set is logged LOUDLY and takes the ONE bounded last-resort dial (UPDATED for v1.37: never a silent fake map, and never an absolute refusal any more — log mKXh: a fresh install (empty stores) failed fast on every provider; the log text lives in LastResortDialPure.logLine, pinned in TestV137Model; the config is still built with the pairs + the candidates when pairs exist)",
+            connect.contains("log(LastResortDialPure.logLine(display))") &&
                 // UPDATED for v1.27 (item 4): the config gets the
                 // RANKED pairs (top per SNI, last-good first).
                 connect.contains("verifiedPairs = rankedPairs") &&

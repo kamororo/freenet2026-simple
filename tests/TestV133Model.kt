@@ -61,8 +61,8 @@ object TestV133Model {
             p3.map { it.provider } == listOf(BU, ALL, PsiphonMethodsPure.METHOD_DIRECT))
         val p4 = PsiphonRotationPure.plan(FA, emptyMap(), false, true, true)
         check("(A) an unknown count is never silently dropped", p4.map { it.provider } == listOf(AK, BU, ALL, PsiphonMethodsPure.METHOD_DIRECT))
-        check("(A) step budgets: CDN tiers keep their tier budgets, direct 45 s",
-            p1[0].budgetMs == 25_000L && p1[1].budgetMs == 20_000L && p1.last().budgetMs == 45_000L)
+        check("(A) step budgets: CDN tiers keep their tier budgets, direct 45 s (UPDATED for v1.35: every CDN tier 12 s)",
+            p1[0].budgetMs == 12_000L && p1[1].budgetMs == 12_000L && p1.last().budgetMs == 45_000L)
         check("(A) pinned detection: auto is not pinned; akamai/fastly/bunny/edge are",
             !PsiphonRotationPure.isPinnedProvider("auto") && listOf(AK, FA, BU, ED).all { PsiphonRotationPure.isPinnedProvider(it) })
 
@@ -103,14 +103,23 @@ object TestV133Model {
         ff.note(cand)
         val seq = listOf(f404, fConn, fConn, fConn, f404)
         val early = seq.map { ff.note(it) }
-        check("(C) 5 failures of the single server: not yet", early.none { it })
+        check("(C) a meek 404 kills the single-server run on the FIRST 404 (UPDATED for v1.35: m6rC's 404 at 13:56:46 ends the run ~30 s before the user's cancel at 13:57:16 — no 6× retry of an unrouted host)",
+            early[0] && early[4] && !early[1] && !early[2] && !early[3] && ff.failures == 5 && ff.lastKillWas404)
+        val ff2 = SingleServerFailFastPure()
+        ff2.note(cand)
+        val early2 = (1..5).map { ff2.note(fConn) }
+        check("(C) 5 non-404 failures of the single server: not yet", early2.none { it } && ff2.failures == 5)
         check("(C) the 6th failure fails the attempt fast (m6rC: ~13:57:03 instead of the user's cancel at 13:57:16)",
-            ff.note(fConn) && ff.failures == SingleServerFailFastPure.THRESHOLD)
+            ff2.note(fConn) && ff2.failures == SingleServerFailFastPure.THRESHOLD)
         val many = SingleServerFailFastPure()
         many.note(cand.replace("\"count\":1", "\"count\":12"))
         check("(C) a 12-candidate run never trips the single-server rule", (1..20).none { many.note(fConn) })
+        val many404 = SingleServerFailFastPure()
+        many404.note(cand.replace("\"count\":1", "\"count\":12"))
+        check("(C) a 12-candidate run never trips on 404s either (the library moves on to the other candidates)",
+            (1..20).none { many404.note(f404) } && many404.failures == 20)
         ff.reset()
-        check("(C) reset clears count and failures", ff.candidateCount == -1 && ff.failures == 0)
+        check("(C) reset clears count, failures and the 404 flag", ff.candidateCount == -1 && ff.failures == 0 && !ff.lastKillWas404)
 
         // ---------- (D) network-key migration ----------
         val store = mapOf("wifi" to "W", "mci" to "M")
@@ -136,25 +145,24 @@ object TestV133Model {
                 ServiceLogDrainPure.startOffset(-3, false) == 0)
 
         // ---------- (W) Android wiring anchors ----------
-        check("(W) connectWithRetry rotates a pinned CDN provider",
-            psiphon.contains("val rotating = runMethod == PsiphonMethodsPure.METHOD_CDN && PsiphonRotationPure.isPinnedProvider(provider)") &&
-                psiphon.contains("return rotateAfterPinnedFailure(ctx, log, provider, pinnedDialable, kind, t0, overall, exitOverride)"))
+        // v1.34 (UPDATED for v1.34 — pin lock, user order 2026-12-07):
+        // the v1.33 pinned rotation is gone. A pinned provider locks
+        // onto itself (same-provider retry, then a loud failure naming
+        // the provider); rotateAfterPinnedFailure no longer exists and
+        // no connect path calls PsiphonRotationPure.plan.
+        check("(W) v1.34 pin lock: connectWithRetry never rotates a pinned provider (UPDATED for v1.34)",
+            psiphon.contains("val pinned = runMethod == PsiphonMethodsPure.METHOD_CDN && PsiphonRotationPure.isPinnedProvider(provider)") &&
+                !psiphon.contains("rotateAfterPinnedFailure") &&
+                !psiphon.contains("PsiphonRotationPure.plan(") &&
+                psiphon.contains("PsiphonPinLockPure.pinnedFailureLog(provider, kind, (System.currentTimeMillis() - t0) / 1000))") &&
+                psiphon.contains("PsiphonPinLockPure.pinnedFailureUserText(provider)"))
         check("(W) the same-provider retry is skipped for a single-server provider",
             psiphon.contains("if (!PsiphonRotationPure.skipSameProviderRetry(pinnedDialable) &&"))
-        check("(W) the direct step needs an existing WARP record (no WARP build from a CDN tap)",
-            psiphon.contains("val hasRecord = try { WarpFree.loadAll(ctx).isNotEmpty() } catch (_: Exception) { false }\n        val steps = PsiphonRotationPure.plan(pinned, info.counts, info.edgeCovered, info.allFrontedAdds, hasRecord)") &&
-                psiphon.contains("is NOT tried from a CDN tap (a CDN tap never builds WARP)"))
-        check("(W) each step dials with a provider override (CDN) or the direct method, in tier mode",
-            psiphon.contains("connectOneMethod(ctx, log, b, exitForSteps, PsiphonMethodsPure.METHOD_DIRECT, tierMode = true)") &&
-                psiphon.contains("providerOverride = CdnFastPathPure.providerForTier(step.provider), tierMode = true)"))
-        check("(W) every step is logged with what it dials and why; success names the step and keeps the pick",
-            psiphon.contains("log(\"Psiphon rotation step \${i + 1}/\${steps.size}: \${PsiphonRotationPure.stepLabel(step)}, budget") &&
-                psiphon.contains("— your pick stays \${PsiphonMethodsPure.providerDisplayName(pinned)}") &&
-                psiphon.contains("did not connect (\${took}s) — \$why — next"))
-        check("(W) a cancel stops the rotation", psiphon.contains("if (SimpleConnect.cancelled) { log(\"Psiphon rotation: cancelled\"); return false }"))
-        check("(W) the stored provider is never rewritten by the rotation",
-            !psiphon.substringAfter("private fun rotateAfterPinnedFailure(").substringBefore("/** v1.28: true once").contains("setCdnProvider") &&
-                !psiphon.substringAfter("private fun rotateAfterPinnedFailure(").substringBefore("/** v1.28: true once").contains("setPsiphonMethod"))
+        check("(W) v1.34 pin lock: the pinned failure is loud (specific text kept, else the generic pinned text) and the pick is never rewritten (UPDATED for v1.34)",
+            psiphon.contains("if (lastFailureUserText.isBlank()) {") &&
+                !psiphon.contains("setCdnProvider") && !psiphon.contains("setPsiphonMethod"))
+        check("(W) a cancel still short-circuits the pinned path (UPDATED for v1.34)",
+            psiphon.contains("if (pinned) {\n            if (SimpleConnect.cancelled) return false"))
         check("(W) the «خودکار» CDN ladder is not wrapped (auto keeps its own tiers)",
             psiphon.contains("if ((runMethod == PsiphonMethodsPure.METHOD_CDN && provider == PsiphonMethodsPure.CDN_AUTO) ||\n            !ConnectRetryPure.retryAllowed(budgetMs)) {\n            return connectOneMethod(ctx, log, budgetMs, exitOverride, methodOverride)"))
         check("(W) the service-log file is cleared before each start, drain offset from ServiceLogDrainPure",
@@ -266,10 +274,10 @@ object TestV133Model {
         check("(R) the fine key itself is unchanged", NetKeyPure.fineKey("wifi", "unknown", "", "", "", "", 197207) == "wifi:as197207")
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.33 / 34", manifest.contains("android:versionCode=\"34\"") && manifest.contains("android:versionName=\"1.33\""))
-        check("(v) About fallback 1.33", home.contains("?: \"1.33\"") && home.contains("} catch (_: Exception) { \"1.33\" }"))
-        check("(v) build.sh 1.33 header + paths, release-only signing",
-            buildSh.contains("v1.33, code 34") && buildSh.contains("VER=1.33") && buildSh.contains("/workspace/work/freenet-133/out") &&
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"42\"") && manifest.contains("android:versionName=\"1.41\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.41\"") && home.contains("} catch (_: Exception) { \"1.41\" }"))
+        check("(v) build.sh 1.40 header + paths, release-only signing (UPDATED for v1.40)",
+            buildSh.contains("v1.41, code 42") && buildSh.contains("VER=1.41") && buildSh.contains("/workspace/work/freenet-140/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"))
 

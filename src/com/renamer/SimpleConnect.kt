@@ -851,8 +851,14 @@ object SimpleConnect {
             // (status + toast via PsiphonConnect.lastFailureUserText).
             warpBuildFailedThisTap = true
             val timedOut = budgetHit.get()
-            val fa = WarpBuildBudgetPure.failMessageFa(timedOut)
-            val en = WarpBuildBudgetPure.failMessageEn(timedOut)
+            // v1.38 (item E): the message names the real phase — a
+            // registration timeout says 45 s + the endpoint (log M8F4:
+            // the fetch died in registration at ~47 s while the line
+            // claimed "2 minutes", which is only true for the
+            // gateway-test phase). regDone() <= 0 means registration
+            // never finished.
+            val fa = WarpFailMessagePure.failMessageFa(timedOut, regDone() > 0L)
+            val en = WarpFailMessagePure.failMessageEn(timedOut, regDone() > 0L)
             lastWarpBuildFailureFa = fa
             val shown = try { AppLanguage.v2rayT(ctx, fa, en) } catch (_: Exception) { fa }
             try { PsiphonConnect.setFailureUserText(shown) } catch (_: Exception) {}

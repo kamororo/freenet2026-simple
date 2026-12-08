@@ -47,9 +47,11 @@ object TestV117Home {
         // v1.19 (audit BUG-28): when CONNECTED the label is the
         // LIVE method, with the HomeMethodLabelPure label as the
         // fallback for the disconnected state.
-        check("refreshHomeBoxes: the method label comes from HomeMethodLabelPure (method + exit + language)",
+        // v1.34 (UPDATED for v1.34): at rest the label is
+        // pickedMethodLabel (Psiphon sub-method + provider).
+        check("refreshHomeBoxes: the method label comes from pickedMethodLabel (method + exit)",
             home.contains("homeMethodValue.text = liveLabel") &&
-                home.contains("?: HomeMethodLabelPure.label(method, homeExit(ctx), AppLanguage.isEnglish(ctx))"))
+                home.contains("?: pickedMethodLabel(method, homeExit(ctx))"))
         val picker = home.substringAfter("private fun showMethodPicker()")
             .substringBefore("/** v1.14 — the Psiphon settings page")
         check("showMethodPicker: exactly the three options (خودکار / وارپ / سایفون) — no «وارپ+سایفون» option",

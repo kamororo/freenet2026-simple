@@ -61,8 +61,11 @@ object TestV121Home {
         check("(a) while connecting the box shows the PICKED provider (connectingPsiphonLabel, busy + psiphon method)",
             boxes.contains("else if (busy && method == SimpleConnect.METHOD_PSIPHON)") &&
                 boxes.contains("HomeMethodLabelPure.connectingPsiphonLabel(storedMethod, pickedProvider)"))
-        check("(a) the disconnected fallback is still HomeMethodLabelPure.label (stored picks only)",
-            boxes.contains("?: HomeMethodLabelPure.label(method, homeExit(ctx), AppLanguage.isEnglish(ctx))"))
+        // v1.34 (UPDATED for v1.34): the disconnected fallback is now
+        // pickedMethodLabel — a Psiphon pick names its sub-method +
+        // provider; other methods keep the plain label inside it.
+        check("(a) the disconnected fallback is pickedMethodLabel (stored picks only)",
+            boxes.contains("?: pickedMethodLabel(method, homeExit(ctx))"))
         check("(a) the pure labels spell the box exactly as ordered (lowercase providers)",
             labelPure.contains("\"سایفون + akamai\"") &&
                 labelPure.contains("\"سایفون + fastly\"") &&
@@ -102,14 +105,14 @@ object TestV121Home {
         // ---------- (e). version stamps ----------
         // UPDATED for v1.25 (not a failure — the stamps move
         // with the release; TestV125Home pins 1.25/26 too).
-        check("(e) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)",
-            manifest.contains("android:versionCode=\"34\"") &&
-                manifest.contains("android:versionName=\"1.33\""))
-        check("(UPDATED for v1.29) (e) build.sh comment stamps v1.33, code 34",
-            buildSh.contains("v1.33, code 34"))
-        check("(e) About fallback is \"1.29\" (UPDATED for v1.29)",
-            home.contains("?: \"1.33\"") &&
-                home.contains("} catch (_: Exception) { \"1.33\" }"))
+        check("(e) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)",
+            manifest.contains("android:versionCode=\"42\"") &&
+                manifest.contains("android:versionName=\"1.41\""))
+        check("(UPDATED for v1.40) (e) build.sh comment stamps v1.41, code 42",
+            buildSh.contains("v1.41, code 42"))
+        check("(e) About fallback is \"1.40\" (UPDATED for v1.40)",
+            home.contains("?: \"1.41\"") &&
+                home.contains("} catch (_: Exception) { \"1.41\" }"))
 
         // ---------- (f). untouched: name, icon, v1.20 judge, v1.19 disconnect proof ----------
         check("(f) the label is FreeNet2026(simple) (v1.26 user-ordered rename)",

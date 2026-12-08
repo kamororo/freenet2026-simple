@@ -1,7 +1,10 @@
 package com.renamer
 
 import android.content.Context
+import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.Proxy
+import java.net.URL
 import java.util.Collections
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -282,19 +285,182 @@ object PsiphonAutoScanner {
      *  demotion alone. Pairs the scans wrote bypass
      *  verifyDialPairs' filter, so this is the choke point
      *  that guarantees a dial never files a demoted IP.
-     *  Never throws; returns the input unchanged on any error. */
+     *  v1.35 (item B): the pair-level demotion runs SECOND —
+     *  a pair (IP, SNI) that produced connect-but-0-bytes, a
+     *  meek 404 or a meek 500 is dropped for ~10 min (one
+     *  strike, short window; per-SNI floor 1). Never throws;
+     *  returns the input unchanged on any error. */
     fun filterDemotedPairs(
         ctx: Context,
         pairs: List<PsiphonConfigPure.VerifiedSniPair>,
     ): List<PsiphonConfigPure.VerifiedSniPair> {
         return try {
+            if (pairs.isEmpty()) return pairs
+            val now = System.currentTimeMillis()
+            var out = pairs
             val failures = readMeekFailures(ctx)
-            if (failures.isEmpty() || pairs.isEmpty()) return pairs
-            val groups = LinkedHashMap<String, MutableList<String>>()
-            for (p in pairs) groups.getOrPut(p.sni) { ArrayList() } += p.ip
-            val kept = MeekDemotionPure.keptIpsBySni(groups, failures, System.currentTimeMillis())
-            pairs.filter { p -> p.ip in (kept[p.sni] ?: emptySet()) }
+            if (failures.isNotEmpty()) {
+                val groups = LinkedHashMap<String, MutableList<String>>()
+                for (p in out) groups.getOrPut(p.sni) { ArrayList() } += p.ip
+                val kept = MeekDemotionPure.keptIpsBySni(groups, failures, now)
+                out = out.filter { p -> p.ip in (kept[p.sni] ?: emptySet()) }
+            }
+            val pairFailures = readPairFailures(ctx)
+            if (pairFailures.isNotEmpty() && out.isNotEmpty()) {
+                out = PairDemotionPure.filterPairs(out, pairFailures, now)
+            }
+            out
         } catch (_: Exception) { pairs }
+    }
+
+    // ---------- v1.35 (item B): the pair-failure store ----------
+    //
+    // Same multi-process reason as the v1.25 meek-failure file:
+    // the :psiphon service records (a "failed to connect to"
+    // line, or a connected tunnel that transferred 0 bytes) and
+    // the main process reads at dial time; SharedPreferences is
+    // not multi-process safe — a file read is always fresh.
+    // Format is PairDemotionPure's "ip|sni=ts1,ts2;…".
+
+    private const val PAIR_FAILURES_FILE = "psiphon_pair_failures.txt"
+    private val pairFailuresLock = Any()
+
+    /** Record one pair failure (service hook). Never throws. */
+    fun recordPairFailure(ctx: Context, ip: String, sni: String) {
+        val cleanIp = ip.trim()
+        val cleanSni = sni.trim()
+        if (cleanIp.isEmpty() || !PsiphonOptionsPure.isValidIpOrCidr(cleanIp) ||
+            cleanIp.contains(':') || cleanIp.contains('/')) return
+        if (cleanSni.isEmpty() || !PsiphonOptionsPure.isValidSniHost(cleanSni)) return
+        try {
+            synchronized(pairFailuresLock) {
+                val now = System.currentTimeMillis()
+                val updated = PairDemotionPure.recordFailure(readPairFailuresLocked(ctx), cleanIp, cleanSni, now)
+                writePairFailuresLocked(ctx, updated)
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** The decoded pair-failure map. Never throws. */
+    fun readPairFailures(ctx: Context): Map<String, List<Long>> {
+        return try {
+            synchronized(pairFailuresLock) { readPairFailuresLocked(ctx) }
+        } catch (_: Exception) { emptyMap() }
+    }
+
+    /** The demoted pair keys right now. Never throws. */
+    fun demotedPairKeys(ctx: Context, nowMs: Long = System.currentTimeMillis()): Set<String> {
+        return try {
+            PairDemotionPure.demotedKeys(readPairFailures(ctx), nowMs)
+        } catch (_: Exception) { emptySet() }
+    }
+
+    /** v1.36 (item C) — record one IP-level failure (the service
+     *  hook for a connect-but-0-bytes tunnel): the IP itself is
+     *  demoted for ~10 min, all its (IP, SNI) pairs. Same file +
+     *  lock as the pair store ([PairDemotionPure.recordIpFailure],
+     *  an "ip|*" entry). Never throws. */
+    fun recordIpFailure(ctx: Context, ip: String) {
+        val cleanIp = ip.trim()
+        if (cleanIp.isEmpty() || !PsiphonOptionsPure.isValidIpOrCidr(cleanIp) ||
+            cleanIp.contains(':') || cleanIp.contains('/')) return
+        try {
+            synchronized(pairFailuresLock) {
+                val now = System.currentTimeMillis()
+                val updated = PairDemotionPure.recordIpFailure(readPairFailuresLocked(ctx), cleanIp, now)
+                writePairFailuresLocked(ctx, updated)
+            }
+        } catch (_: Exception) {}
+    }
+
+    /** v1.36 (item C) — the IP-demoted set right now (an IP that
+     *  failed meek under 2+ SNIs, or a connect-but-0-bytes
+     *  tunnel). Never throws. */
+    fun demotedIps(ctx: Context, nowMs: Long = System.currentTimeMillis()): Set<String> {
+        return try {
+            PairDemotionPure.demotedIps(readPairFailures(ctx), nowMs)
+        } catch (_: Exception) { emptySet() }
+    }
+
+    /**
+     * v1.39 (J) — re-check ONLY the user's entered pairs for a
+     * provider, after a failed connect that used them: each user
+     * (IP, SNI) pair gets the same tested-only check (TLS +
+     * meek-probe). Returns true when ANY user pair still verifies
+     * (the values may still work — no dialog), false when NONE
+     * does (the values are confirmed not connectable — the
+     * caller owes the user the J dialog). Bounded (10 s), never
+     * throws. The scan never writes the user store — a Confirm
+     * replaces it explicitly, a Cancel leaves it byte-identical.
+     */
+    fun reverifyUserPairs(
+        ctx: Context,
+        provider: String,
+        userPairs: List<PsiphonConfigPure.VerifiedSniPair>,
+        log: (String) -> Unit,
+    ): Boolean {
+        if (userPairs.isEmpty()) return true
+        val providerId = try { PsiphonConfigPure.frontingProviderIdFor(provider) } catch (_: Exception) { null }
+            ?: return true
+        val tokens = try { PsiphonAutoScannerPure.certTokensForFrontingProviderId(providerId) } catch (_: Exception) { emptyList() }
+        if (tokens.isEmpty()) return true
+        val candidates = userPairs.map {
+            PsiphonAutoScannerPure.ScanCandidate(it.ip, provider, it.sni, tokens.first(), tokens)
+        }
+        val verified = try {
+            PsiphonAutoScannerPure.verifyCandidates(
+                candidates,
+                { c -> testedVerify(c.ip, c.sni, c.certTokens, log) },
+                budgetMs = 10_000L,
+                isCancelled = { SimpleConnect.cancelled },
+            )
+        } catch (_: Exception) { emptyList() }
+        log("Psiphon user values: re-checked ${userPairs.size} user pair(s) for ${PsiphonMethodsPure.providerDisplayName(provider)} — ${verified.size} still verify")
+        return verified.isNotEmpty()
+    }
+
+    /** v1.36 (item C) — drop verify candidates the pair demotion
+     *  already condemns: a pair (IP, SNI) with a live failure, or
+     *  ANY pair of an IP-demoted IP. The per-SNI floor
+     *  ([PairDemotionPure.filterPairs]) never re-admits an
+     *  IP-demoted pair — the v1.35 verify set kept the dead
+     *  2.21.20.147 alive through the meek-failure floor (log K7wS:
+     *  "9 demoted candidates held back, floor 2 per SNI kept").
+     *  Never throws; returns the input unchanged on any error. */
+    private fun dropDemotedCandidates(
+        ctx: Context,
+        candidates: List<PsiphonAutoScannerPure.ScanCandidate>,
+    ): List<PsiphonAutoScannerPure.ScanCandidate> {
+        return try {
+            if (candidates.isEmpty()) return candidates
+            val failures = readPairFailures(ctx)
+            if (failures.isEmpty()) return candidates
+            val now = System.currentTimeMillis()
+            val pairs = candidates.map { PsiphonConfigPure.VerifiedSniPair(it.ip, it.sni) }
+            val kept = PairDemotionPure.filterPairs(pairs, failures, now)
+            val keptKeys = kept.map { "${it.ip}|${it.sni}" }.toSet()
+            candidates.filter { "${it.ip}|${it.sni}" in keptKeys }
+        } catch (_: Exception) { candidates }
+    }
+
+    private fun readPairFailuresLocked(ctx: Context): Map<String, List<Long>> {
+        return try {
+            val f = java.io.File(ctx.filesDir, PAIR_FAILURES_FILE)
+            if (!f.exists()) emptyMap()
+            else PairDemotionPure.decodeFailures(f.readText())
+        } catch (_: Exception) { emptyMap() }
+    }
+
+    private fun writePairFailuresLocked(ctx: Context, failures: Map<String, List<Long>>) {
+        try {
+            val pruned = PairDemotionPure.prunedFailures(failures, System.currentTimeMillis())
+            val f = java.io.File(ctx.filesDir, PAIR_FAILURES_FILE)
+            if (pruned.isEmpty()) {
+                if (f.exists()) f.delete()
+            } else {
+                f.writeText(PairDemotionPure.encodeFailures(pruned))
+            }
+        } catch (_: Exception) {}
     }
 
     private fun readMeekFailuresLocked(ctx: Context): Map<String, List<Long>> {
@@ -387,7 +553,13 @@ object PsiphonAutoScanner {
                     continue
                 }
                 pool.submit {
-                    val ips = resolveOneHost(host)
+                    // v1.37 (item D): the log rides along, so the
+                    // next device log shows every DoH attempt and
+                    // names the resolver for each answer (log mKXh
+                    // had ZERO DoH lines — the pre-resolve's real
+                    // Akamai IPs could have come from DoH or from
+                    // direct DNS, and nothing said which).
+                    val ips = resolveOneHost(host, log)
                     result[host] = ips
                     try {
                         if (ips.isNotEmpty()) log("Psiphon pre-resolve: $host -> ${ips.joinToString(", ")}")
@@ -440,58 +612,18 @@ object PsiphonAutoScanner {
     }
 
     /**
-     * v1.23 — the connect-time pair verification pass.
-     *
-     * WHY (Q7Hf, v1.22): the CDN dial hung because the library
-     * resolved the meek host itself on poisoned DNS, and the
-     * stored edge IPs carried no record of WHICH SNI each was
-     * verified with — so no preresolved map could be built
-     * honestly. This pass closes that gap BEFORE the config
-     * is built: for every candidate entry it takes the SNI(s)
-     * THAT entry's dial will use (its meekFrontingAddresses,
-     * its fronting-address regex via the stored/generated
-     * provider SNI, or its meekFrontingHost), TLS-verifies
-     * the stored edge + clean IPs against those exact SNIs,
-     * and records the verified (ip, SNI) pairs. The config
-     * build then files ONLY those pairs into the preresolved
-     * map ([PsiphonConfigPure.verifiedPreresolvedCidrs]).
-     * Entries with meekFrontingDisableSNI (the Cloudflare
-     * entry — literal-IP addresses) have no SNI to verify
-     * with and are skipped. Bounded by PRE_RESOLVE_BUDGET_MS;
-     * never throws; an empty result is an honest "no pairs
-     * verified" (the caller logs it loudly and the dial
-     * falls back to library DNS — never a silent fake map).
-     * While a settings scan runs, the stored pairs win
-     * (same guard as [preResolveFrontingHosts]).
+     * v1.35 — the SNIs each candidate entry's dial will use, by
+     * provider, with the cert tokens per provider. Extracted
+     * verbatim from [verifyDialPairs] so the live-DNS top-up
+     * ([topUpLiveDnsPairs]) resolves exactly the same SNIs the
+     * full verify would. Entries with meekFrontingDisableSNI
+     * (the Cloudflare entry — literal-IP addresses) have no SNI
+     * to verify with and are skipped.
      */
-    fun verifyDialPairs(
-        ctx: Context,
+    private fun dialSnis(
         entries: List<String>,
-        log: (String) -> Unit,
-        // v1.27 (item 4): the connect-time verify is SHORT (8 s,
-        // was 15 s) and stops EARLY once every dial SNI has
-        // CdnFastPathPure.EARLY_STOP_PAIRS_PER_SNI verified pairs;
-        // the IPs that were fast before are verified first.
-        budgetMs: Long = DIAL_VERIFY_BUDGET_MS,
-        earlyStop: Boolean = true,
-    ): List<PsiphonConfigPure.VerifiedSniPair> {
-        val appCtx = ctx.applicationContext
-        if (entries.isEmpty()) return emptyList()
-        // v1.24 (Bug 2, NQ67) — the scanning early return is
-        // REMOVED: the pair verify ALWAYS runs now (15 s
-        // budget, stored IPs only). The old skip ("a scan is
-        // already running") fired on EVERY connect in NQ67
-        // (L193/L459/L733/L980) because a scan was nearly
-        // always running — and with it the pre-resolve was
-        // skipped too. A scan running alongside only changes
-        // the log line; the pair-store merge below is
-        // serialised on storeLock, so the two writers cannot
-        // clobber each other.
-        if (scanning.get()) {
-            try { log("Psiphon pair verify: a scan is running — the pair verify runs alongside the scan (merged under the store lock)") } catch (_: Exception) {}
-        }
-        if (SimpleConnect.cancelled) return emptyList()
-        // The SNIs each candidate entry's dial will use.
+        appCtx: Context,
+    ): Pair<LinkedHashMap<String, LinkedHashSet<String>>, LinkedHashMap<String, List<String>>> {
         val snisByProvider = LinkedHashMap<String, LinkedHashSet<String>>()
         val tokensByProvider = LinkedHashMap<String, List<String>>()
         for (line in entries) {
@@ -531,7 +663,240 @@ object PsiphonAutoScanner {
             }
             PsiphonConfigPure.meekFrontingHostOfEntryJson(json)?.let { snis += it }
         }
+        return snisByProvider to tokensByProvider
+    }
+
+    /**
+     * v1.35 (item A) — the live-DNS top-up for the fresh-skip
+     * path. When the stored pairs are fresh (< 1 h) the full
+     * verify is skipped — but the skip must not mean "no live
+     * DNS": resolve each dial SNI right now, TLS-verify ONLY
+     * those answers (never the stored IPs), and file the
+     * verified ones as pairs ALONGSIDE the scanned pairs.
+     * Bounded by [LIVE_DNS_TOP_UP_BUDGET_MS] (5 s) with an
+     * early stop at 1 verified pair per SNI — typically 1–2 s.
+     * Never throws; a failure only means the dial uses the
+     * stored pairs as before.
+     */
+    fun topUpLiveDnsPairs(
+        ctx: Context,
+        entries: List<String>,
+        log: (String) -> Unit,
+    ): List<PsiphonConfigPure.VerifiedSniPair> {
+        val appCtx = ctx.applicationContext
+        if (entries.isEmpty() || SimpleConnect.cancelled) return emptyList()
+        return try {
+            val (snisByProvider, tokensByProvider) = dialSnis(entries, appCtx)
+            if (snisByProvider.isEmpty()) return emptyList()
+            // v1.38 (item C): the dial SNIs resolve in PARALLEL (8
+            // threads, 10 s total budget) — the sequential loop is
+            // what burned ~98 s on the Akamai tap (log M8F4). The
+            // log rides along (v1.37 item D): the top-up's DoH
+            // attempts are visible in the next device log, like the
+            // pair verify's.
+            val resolvedBySni = LinkedHashMap<String, List<String>>()
+            val snisToResolve = snisByProvider.values.flatten().distinct()
+            val resolvedAll = try { resolveHostsParallel(snisToResolve, log) } catch (_: Exception) { emptyMap<String, List<String>>() }
+            for ((_, snis) in snisByProvider) {
+                for (sni in snis) {
+                    if (sni !in resolvedBySni) resolvedBySni[sni] = resolvedAll[sni] ?: emptyList()
+                }
+            }
+            val storedKeys = try {
+                PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(appCtx))
+                    .map { "${it.ip}|${it.sni}" }.toSet()
+            } catch (_: Exception) { emptySet() }
+            val extrasRaw = try {
+                PsiphonAutoScannerPure.dnsExtraCandidates(snisByProvider, tokensByProvider, resolvedBySni, storedKeys)
+            } catch (_: Exception) { emptyList() }
+            // v1.36 (item C): the top-up's fresh DNS answers are NOT
+            // exempt from demotion — a DoH answer on a just-demoted
+            // IP is the same dead edge (log K7wS). The per-SNI floor
+            // never re-admits an IP-demoted pair (see
+            // dropDemotedCandidates).
+            // v1.38 (item A): the same verify floor as verifyDialPairs —
+            // when the drop would leave zero extras, the least-suspect
+            // pairs are restored for the TLS check ONLY.
+            val extras = applyVerifyFloor(appCtx, extrasRaw, dropDemotedCandidates(appCtx, extrasRaw), log)
+            if (extras.isEmpty()) return emptyList()
+            val wantedSnis = snisByProvider.values.flatten().map { it.trim().lowercase() }.toSet()
+            val t0 = System.currentTimeMillis()
+            val verified = try {
+                PsiphonAutoScannerPure.verifyCandidates(
+                    extras,
+                    { c -> testedVerify(c.ip, c.sni, c.certTokens, log) },
+                    budgetMs = LIVE_DNS_TOP_UP_BUDGET_MS,
+                    isCancelled = { SimpleConnect.cancelled },
+                    stopWhen = { found ->
+                        CdnFastPathPure.enoughPerSni(found.map { it.sni }, wantedSnis, perSni = 1)
+                    },
+                )
+            } catch (_: Exception) { emptyList() }
+            if (verified.isEmpty()) return emptyList()
+            try { recordPairLatencies(appCtx, verified) } catch (_: Exception) {}
+            val pairs = PsiphonAutoScannerPure.pairsFromVerified(verified)
+            try {
+                PsiphonOptions.setLiveDnsIps(appCtx, DialDiversityPure.encodeLiveDnsIps(verified.map { it.ip }))
+            } catch (_: Exception) {}
+            try {
+                synchronized(storeLock) {
+                    val stored = PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(appCtx))
+                    val merged = PsiphonConfigPure.mergeVerifiedSniPairs(stored, pairs)
+                    PsiphonOptions.setVerifiedSniPairs(appCtx, PsiphonConfigPure.encodeVerifiedSniPairs(merged))
+                }
+            } catch (_: Exception) {}
+            try { log("Psiphon pair verify: live-DNS top-up filed ${pairs.size} pairs in ${System.currentTimeMillis() - t0} ms (fresh skip path)") } catch (_: Exception) {}
+            pairs
+        } catch (_: Exception) { emptyList() }
+    }
+
+    /**
+     * v1.40 (#2a) — the user-entered (IP, SNI) pairs for ONE
+     * provider's dial, re-derived fresh from the user store
+     * (never from the verified-pairs store). Single source of
+     * truth for "the user's values for this provider": the
+     * connect path calls it in [PsiphonConnect] so a user pair
+     * is in the dial even when the verify never admitted it,
+     * and [verifyDialPairs] calls it for the same pairs so the
+     * two paths can never disagree. A pair is user IP × dial
+     * SNI (the SNIs this provider's entries will actually
+     * dial, via [dialSnis] — so the SNI is one the dial uses,
+     * not a stale stored one). Invalid IPs / SNIs are
+     * dropped; an empty user store yields an empty list.
+     * The pairs are NOT persisted anywhere (no "verified"
+     * claim is made about them — see [UserDialPure]).
+     */
+    fun userPairsForDial(
+        ctx: Context,
+        entries: List<String>,
+        provider: String,
+    ): List<PsiphonConfigPure.VerifiedSniPair> {
+        val appCtx = ctx.applicationContext
+        if (entries.isEmpty()) return emptyList()
+        val (snisByProvider, _) = try { dialSnis(entries, appCtx) } catch (_: Exception) { return emptyList() }
+        val snis = snisByProvider[provider.trim().lowercase()] ?: return emptyList()
+        val userIps = try { PsiphonOptions.userEdgeIpsFor(ctx, provider) } catch (_: Exception) { emptyList() }
+        return UserDialPure.userPairs(userIps, snis.toList())
+    }
+
+    /**
+     * v1.40 (#2a) — the evidence check for one user pair:
+     * TLS (latency ms, or null when the handshake / cert-token
+     * check fails) + the meek probe (HTTP status, or null when
+     * the edge does not answer). The result is LOGGED
+     * ([UserDialPure.userPairEvidenceLogLine]) and NEVER gates
+     * admission — the pair is attempted regardless, by user
+     * choice. The v1.39 tested-only path returned null SILENTLY
+     * on a TLS failure, so the KyTx log never showed why the
+     * user's IP dropped; this line is the proof either way.
+     * Runs on a daemon thread (started by [verifyDialPairs])
+     * so the dial never waits for it.
+     */
+    private fun userPairEvidence(
+        ip: String,
+        sni: String,
+        tokens: List<String>,
+        log: (String) -> Unit,
+    ) {
+        val tlsMs = try { tlsVerifyCached(ip, sni, tokens) } catch (_: Exception) { null }
+        val status = try { PsiphonAutoScannerPure.meekProbe(ip, sni) } catch (_: Exception) { null }
+        try { log(UserDialPure.userPairEvidenceLogLine(ip, sni, tlsMs, status)) } catch (_: Exception) {}
+    }
+
+    /**
+     * v1.23 — the connect-time pair verification pass.
+     *
+     * WHY (Q7Hf, v1.22): the CDN dial hung because the library
+     * resolved the meek host itself on poisoned DNS, and the
+     * stored edge IPs carried no record of WHICH SNI each was
+     * verified with — so no preresolved map could be built
+     * honestly. This pass closes that gap BEFORE the config
+     * is built: for every candidate entry it takes the SNI(s)
+     * THAT entry's dial will use (its meekFrontingAddresses,
+     * its fronting-address regex via the stored/generated
+     * provider SNI, or its meekFrontingHost), TLS-verifies
+     * the stored edge + clean IPs against those exact SNIs,
+     * and records the verified (ip, SNI) pairs. The config
+     * build then files ONLY those pairs into the preresolved
+     * map ([PsiphonConfigPure.verifiedPreresolvedCidrs]).
+     * Entries with meekFrontingDisableSNI (the Cloudflare
+     * entry — literal-IP addresses) have no SNI to verify
+     * with and are skipped. Bounded by PRE_RESOLVE_BUDGET_MS;
+     * never throws; an empty result is an honest "no pairs
+     * verified" (the caller logs it loudly and the dial
+     * falls back to the ONE bounded last-resort dial on library
+     * DNS (v1.37, item C — 10 s, never a silent fake map).
+     * v1.37 (item E): the pair verify NO LONGER returns early
+     * when the edge-IP store is empty — a fresh install has no
+     * stored IPs, and the DNS answers (DoH first) are the only
+     * candidates that can produce pairs; the return fires only
+     * when BOTH the store AND the DNS answers are empty.
+     * While a settings scan runs, the stored pairs win
+     * (same guard as [preResolveFrontingHosts]).
+     */
+    fun verifyDialPairs(
+        ctx: Context,
+        entries: List<String>,
+        log: (String) -> Unit,
+        // v1.27 (item 4): the connect-time verify is SHORT (8 s,
+        // was 15 s) and stops EARLY once every dial SNI has
+        // CdnFastPathPure.EARLY_STOP_PAIRS_PER_SNI verified pairs;
+        // the IPs that were fast before are verified first.
+        budgetMs: Long = DIAL_VERIFY_BUDGET_MS,
+        earlyStop: Boolean = true,
+    ): List<PsiphonConfigPure.VerifiedSniPair> {
+        val appCtx = ctx.applicationContext
+        if (entries.isEmpty()) return emptyList()
+        // v1.24 (Bug 2, NQ67) — the scanning early return is
+        // REMOVED: the pair verify ALWAYS runs now (15 s
+        // budget, stored IPs only). The old skip ("a scan is
+        // already running") fired on EVERY connect in NQ67
+        // (L193/L459/L733/L980) because a scan was nearly
+        // always running — and with it the pre-resolve was
+        // skipped too. A scan running alongside only changes
+        // the log line; the pair-store merge below is
+        // serialised on storeLock, so the two writers cannot
+        // clobber each other.
+        if (scanning.get()) {
+            try { log("Psiphon pair verify: a scan is running — the pair verify runs alongside the scan (merged under the store lock)") } catch (_: Exception) {}
+        }
+        if (SimpleConnect.cancelled) return emptyList()
+        // The SNIs each candidate entry's dial will use.
+        val (snisByProvider, tokensByProvider) = dialSnis(entries, appCtx)
         if (snisByProvider.isEmpty()) return emptyList()
+        // v1.40 (#2a): the user-entered pairs for each provider
+        // — built from the user store, EXEMPT from the demotion
+        // filters and the tested-only admission below (the TLS +
+        // meek-probe results are evidence, logged by the
+        // evidence thread, never a gate). The store contents
+        // are logged per provider, so the next device log
+        // PROVES whether the user's value was present at all
+        // (KyTx: 185.25.50.89 appeared ZERO times anywhere,
+        // and nothing in the log could say whether it was
+        // even in the store).
+        val userPairsByProvider = LinkedHashMap<String, List<PsiphonConfigPure.VerifiedSniPair>>()
+        for ((provider, snis) in snisByProvider) {
+            val userIps = try { PsiphonOptions.userEdgeIpsFor(appCtx, provider) } catch (_: Exception) { emptyList() }
+            if (userIps.isNotEmpty()) {
+                try { log("Psiphon user values: provider $provider user IPs ${userIps.joinToString(", ")} (from psiphon_user_edge_$provider)") } catch (_: Exception) {}
+            }
+            val pairs = UserDialPure.userPairs(userIps, snis.toList())
+            if (pairs.isNotEmpty()) userPairsByProvider[provider] = pairs
+        }
+        val userPairs = userPairsByProvider.values.flatten()
+        if (userPairs.isNotEmpty()) {
+            Thread({
+                try {
+                    for ((provider, pairs) in userPairsByProvider) {
+                        val tokens = tokensByProvider[provider] ?: continue
+                        for (p in pairs) {
+                            if (SimpleConnect.cancelled) return@Thread
+                            userPairEvidence(p.ip, p.sni, tokens, log)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }, "v140-user-pair-evidence").apply { isDaemon = true }.start()
+        }
         // The IPs to verify: the provider-scoped edge lists,
         // the clean IPs, and the merged edge list (dedup,
         // IPv4 only — the dial is IPv4-only, S-12).
@@ -543,13 +908,31 @@ object PsiphonAutoScanner {
             }
         }
         for (provider in snisByProvider.keys) {
+            // v1.39 (H): the USER-entered IPs for this provider go
+            // FIRST (J(a) — user values lead the dial). They enter
+            // the same tested-only verify below, so a typo or dead
+            // entry fails the TLS + meek-probe check and never
+            // becomes a pair.
+            try { addIps(PsiphonOptions.userEdgeIpsForProvider(appCtx, provider)) } catch (_: Exception) {}
+        }
+        for (provider in snisByProvider.keys) {
             try { addIps(PsiphonOptions.cdnEdgeIpsForProvider(appCtx, provider)) } catch (_: Exception) {}
         }
         try { addIps(PsiphonOptions.cleanIps(appCtx)) } catch (_: Exception) {}
         try { addIps(PsiphonOptions.cdnEdgeIps(appCtx)) } catch (_: Exception) {}
+        // v1.37 (item E): NO early return on an empty store any
+        // more. A fresh install has no stored edge IPs, and the
+        // old return fired BEFORE the DNS resolution below — so
+        // the pinned path never reached DoH at all (log mKXh: the
+        // pair verify returned at "no stored edge IPs to verify"
+        // and the dial had no preresolved map). The DNS answers
+        // below (DoH first) are the only candidates that can
+        // produce pairs on a fresh install; they still enter the
+        // same TLS check, so a poisoned answer fails it and never
+        // becomes a pair. The return below fires only when BOTH
+        // the store AND the DNS answers are empty.
         if (ips.isEmpty()) {
-            try { log("Psiphon pair verify: no stored edge IPs to verify — the dial has no preresolved map") } catch (_: Exception) {}
-            return emptyList()
+            try { log("Psiphon pair verify: no stored edge IPs — the dial SNIs resolve over DNS (DoH first) as the only candidates") } catch (_: Exception) {}
         }
         val candidates = ArrayList<PsiphonAutoScannerPure.ScanCandidate>()
         for ((provider, snis) in snisByProvider) {
@@ -562,46 +945,102 @@ object PsiphonAutoScanner {
         }
         // v1.25 (item 5) — DNS-resolved IPs as EXTRA candidates
         // alongside the scanner IPs: resolve each dial SNI right
-        // now (existing resolveOneHost: direct DNS + system
-        // fallback) and offer the answers as candidates with the
-        // EXACT SNI + tokens. They are NOT trusted: they enter
+        // now (existing resolveOneHost: DoH first since v1.36,
+        // direct DNS + system fallback) and offer the answers as
+        // candidates with the EXACT SNI + tokens. They are NOT trusted: they enter
         // the same verifyCandidates below, so only an answer that
         // passes the same TLS check (exact SNI + cert-token
         // match) can become a pair. Q7Hf proved this network's
         // DNS is poisoned (mirror hostnames -> 10.10.34.36) — a
         // poisoned answer fails the TLS check and never enters.
         val alreadyHave = candidates.map { "${it.ip}|${it.sni}" }.toSet()
+        // v1.38 (item C): the dial SNIs resolve in PARALLEL (8 threads,
+        // 10 s total budget) — log M8F4: the sequential loop burned ~98 s
+        // on ~30 hostnames before the dial. The log rides along (v1.37
+        // item D): the pair verify's DoH attempts are visible in the
+        // next device log.
         val resolvedBySni = LinkedHashMap<String, List<String>>()
+        val snisToResolve = snisByProvider.values.flatten().distinct()
+        val resolvedAll = try { resolveHostsParallel(snisToResolve, log) } catch (_: Exception) { emptyMap<String, List<String>>() }
         for ((_, snis) in snisByProvider) {
             for (sni in snis) {
-                if (sni !in resolvedBySni) {
-                    resolvedBySni[sni] = try { resolveOneHost(sni) } catch (_: Exception) { emptyList() }
-                }
+                if (sni !in resolvedBySni) resolvedBySni[sni] = resolvedAll[sni] ?: emptyList()
             }
         }
         val dnsExtras = try {
             PsiphonAutoScannerPure.dnsExtraCandidates(snisByProvider, tokensByProvider, resolvedBySni, alreadyHave)
         } catch (_: Exception) { emptyList() }
+        // v1.35 (item A): the live-DNS answers are the dial's
+        // always-include IPs — record them so the pair pick
+        // (DialDiversityPure) always files pairs on them. Only
+        // overwritten when DNS actually answered (a DNS outage
+        // keeps the last known-good anycast set).
+        if (dnsExtras.isNotEmpty()) {
+            try {
+                PsiphonOptions.setLiveDnsIps(appCtx, DialDiversityPure.encodeLiveDnsIps(dnsExtras.map { it.ip }))
+            } catch (_: Exception) {}
+        }
         if (dnsExtras.isNotEmpty()) {
             try { log("Psiphon pair verify: ${dnsExtras.size} DNS-resolved extra candidates (TLS check still applies)") } catch (_: Exception) {}
             candidates += dnsExtras
         }
+        // v1.37 (item E): the return fires only when BOTH the
+        // store AND the DNS answers are empty — the old return
+        // on an empty store alone is gone (a fresh install has
+        // no stored IPs but may still verify DNS answers).
+        if (candidates.isEmpty()) {
+            try { log("Psiphon pair verify: no stored edge IPs and no DNS answers — the dial has no preresolved map") } catch (_: Exception) {}
+            return emptyList()
+        }
+        // v1.40 (#2a): user candidates are EXEMPT from the
+        // demotion filters — split them out BEFORE the filters
+        // (a user IP demoted by earlier failures is still
+        // attempted: the user's explicit value outranks the
+        // heuristic demotion, and the KyTx log's "51 demoted
+        // candidates held back" never named them, so a
+        // demoted user value died silently). The filters below
+        // apply to scanned candidates only; the user
+        // candidates rejoin FIRST.
+        val userKeys = userPairs.map { "${it.ip}|${it.sni}" }.toSet()
+        val userCandidates = candidates.filter { "${it.ip}|${it.sni}" in userKeys }
+        val scannedCandidates = candidates.filter { "${it.ip}|${it.sni}" !in userKeys }
         // v1.25 (item 4) — meek-failure demotion with counts +
         // decay (NOT one-strike): an IP that failed the meek dial
         // 3+ times in 24 h is dropped from this dial's candidates,
         // but each SNI keeps at least 2 IPs (floor) so a flaky
         // network can never empty the map. A single failure never
         // demotes (143.244.50.90 failed 302 then connected).
-        val dialCandidates = try {
+        // v1.40: scanned candidates only (see above).
+        val meekKept = try {
             val groups = LinkedHashMap<String, MutableList<String>>()
-            for (c in candidates) groups.getOrPut(c.sni) { ArrayList() } += c.ip
+            for (c in scannedCandidates) groups.getOrPut(c.sni) { ArrayList() } += c.ip
             val kept = MeekDemotionPure.keptIpsBySni(groups, readMeekFailures(appCtx), System.currentTimeMillis())
-            val demotedNow = candidates.count { c -> c.ip !in (kept[c.sni] ?: emptySet()) }
+            val demotedNow = scannedCandidates.count { c -> c.ip !in (kept[c.sni] ?: emptySet()) }
             if (demotedNow > 0) {
                 try { log("Psiphon pair verify: $demotedNow demoted candidates held back (meek failures, floor ${MeekDemotionPure.FLOOR_PER_SNI} per SNI kept)") } catch (_: Exception) {}
             }
-            candidates.filter { c -> c.ip in (kept[c.sni] ?: emptySet()) }
-        } catch (_: Exception) { candidates }
+            scannedCandidates.filter { c -> c.ip in (kept[c.sni] ?: emptySet()) }
+        } catch (_: Exception) { scannedCandidates }
+        // v1.36 (item C): the pair/IP demotion also applies to the
+        // verify set — a dead IP must not be TLS re-verified through
+        // the meek-failure floor above (log K7wS: the floor kept
+        // 2.21.20.147 in the set). The per-SNI floor never re-admits
+        // an IP-demoted pair (see dropDemotedCandidates).
+        // v1.40: scanned candidates only (see above).
+        val dialCandidatesDropped = dropDemotedCandidates(appCtx, meekKept)
+        // v1.38 (item A): stage counts, so the next log PROVES where
+        // candidates went (log M8F4's "0 pairs in 16 ms" could not tell
+        // an empty set from instant TLS failures — no stage counts
+        // existed). And the verify floor: when the drop would leave
+        // ZERO candidates although the store/DNS produced some (log
+        // M8F4: the Akamai dial IP-demoted the store's only IP, so
+        // every later verify checked nothing in 0 ms), the
+        // least-suspect pairs are restored FOR THE TLS CHECK ONLY.
+        try {
+            log("Psiphon pair verify: candidates built=${candidates.size} (user ${userCandidates.size} + scanned ${scannedCandidates.size}) after-meek=${meekKept.size} after-drop=${dialCandidatesDropped.size}")
+        } catch (_: Exception) {}
+        val scannedAfterFloor = applyVerifyFloor(appCtx, meekKept, dialCandidatesDropped, log)
+        val dialCandidates = userCandidates + scannedAfterFloor
         // v1.27 (item 4): known-fast IPs first + early stop.
         val latencyNow = try {
             CdnFastPathPure.latencyIndex(
@@ -615,7 +1054,7 @@ object PsiphonAutoScanner {
         val verified = try {
             PsiphonAutoScannerPure.verifyCandidates(
                 orderedCandidates,
-                { c -> PsiphonAutoScannerPure.tlsVerify(c.ip, c.sni, c.certTokens) },
+                { c -> testedVerify(c.ip, c.sni, c.certTokens, log) },
                 budgetMs = budgetMs,
                 isCancelled = { SimpleConnect.cancelled },
                 stopWhen = { found ->
@@ -631,20 +1070,29 @@ object PsiphonAutoScanner {
                 "(budget ${budgetMs / 1000}s${if (earlyStop) ", early stop at ${CdnFastPathPure.EARLY_STOP_PAIRS_PER_SNI}/SNI" else ""}; " +
                 "fastest ${verified.firstOrNull()?.let { "${it.ip} ${it.latencyMs} ms" } ?: "—"})")
         } catch (_: Exception) {}
-        val pairs = PsiphonAutoScannerPure.pairsFromVerified(verified)
+        // v1.40 (#2a): user pairs LEAD the returned list (the
+        // dial attempts them first); the store merge writes
+        // SCANNED-verified pairs ONLY — a user pair is never
+        // persisted as "verified", so its provenance survives
+        // (the J-flow re-derives it from the user store at
+        // every dial instead of trusting the store).
+        val scannedPairs = PsiphonAutoScannerPure.pairsFromVerified(verified)
+        val pairs = UserDialPure.mergeUserPairsFirst(userPairs, scannedPairs)
         // v1.24 (Bug 2): the pair-store read-merge-write is
         // serialised on storeLock (a scan's merge and this
         // connect-time merge can no longer interleave).
         try {
             synchronized(storeLock) {
                 val stored = PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(appCtx))
-                val merged = PsiphonConfigPure.mergeVerifiedSniPairs(stored, pairs)
+                val merged = PsiphonConfigPure.mergeVerifiedSniPairs(stored, scannedPairs)
                 PsiphonOptions.setVerifiedSniPairs(appCtx, PsiphonConfigPure.encodeVerifiedSniPairs(merged))
             }
             stampPreresolve(appCtx)
         } catch (_: Exception) {}
         try {
-            log("Psiphon pair verify: ${pairs.size} (IP, SNI) pairs verified for this dial " +
+            log("Psiphon pair verify: ${scannedPairs.size} scanned (IP, SNI) pairs verified" +
+                (if (userPairs.isNotEmpty()) " + ${userPairs.size} user-entered pairs (attempted regardless — see the user-value lines above)" else "") +
+                " for this dial " +
                 "(${snisByProvider.entries.joinToString { "${it.key}: ${it.value.joinToString("/")}" }}) — the preresolved map files ONLY these")
         } catch (_: Exception) {}
         return pairs
@@ -710,21 +1158,164 @@ object PsiphonAutoScanner {
         }, "psiphon-refresh-after-failure").apply { isDaemon = true; start() }
     }
 
-    /** One hostname: direct DNS first, system resolver as the pre-TUN fallback.
-     *  v1.19 (S-12): IPv6 answers are skipped — the dial is IPv4-only
-     *  (the CLI appends -4; an IPv6 seed could never be dialled). */
-    private fun resolveOneHost(host: String): List<String> {
+    /** One hostname: DoH first, direct DNS second, system resolver
+     *  as the pre-TUN fallback.
+     *  v1.36 (item A): DNS-over-HTTPS is tried FIRST — this network's
+     *  system DNS returns one dead/poisoned IP for every Akamai host
+     *  (log K7wS: 2.21.20.147 for 15+ hostnames), so when DoH answers,
+     *  its answers are the ONLY source (the old paths would re-add
+     *  the poisoned IP). When DoH answers nothing (blocked /
+     *  unreachable), the old direct-DNS + system path runs exactly
+     *  as before, silently — DoH never breaks the working direct /
+     *  WARP paths or the scan. v1.19 (S-12): IPv6 answers are skipped
+     *  — the dial is IPv4-only (the CLI appends -4; an IPv6 seed
+     *  could never be dialled).
+     *  v1.37 (item D): DoH is OBSERVABLE now — every attempt logs
+     *  (endpoint, answers, failure reason) through [log], and the
+     *  fallback source is logged too, so the next device log names
+     *  the resolver for every answer (log mKXh had ZERO DoH lines:
+     *  DoH ran silently and the pair verify never reached DNS at
+     *  all on the pinned path). A null [log] keeps the old silent
+     *  shape (the quick test has no log sink). */
+    private fun resolveOneHost(host: String, log: ((String) -> Unit)? = null): List<String> {
+        val h = host.trim()
+        // v1.38 (item C): a hostname whose full chain answered nothing
+        // < 10 min ago is not re-resolved at all (log M8F4: the same
+        // ~25 dead Akamai hostnames were re-resolved on every tap).
+        if (h.isNotEmpty() && negativeDnsCache.isNegative(h)) {
+            try { log?.invoke("Psiphon DNS: $h -> skipped (negative-cached, dead <10 min ago)") } catch (_: Exception) {}
+            return emptyList()
+        }
+        val doh = try { resolveOneHostDoh(host, log) } catch (_: Exception) { emptyList() }
+        if (doh.isNotEmpty()) return doh.filter { !it.contains(':') }
         val direct = try {
             PsiphonAutoScannerPure.resolveHostViaDns(host)
         } catch (_: Exception) {
             emptyList()
         }
-        if (direct.isNotEmpty()) return direct.filter { !it.contains(':') }
-        return try {
+        if (direct.isNotEmpty()) {
+            val ips = direct.filter { !it.contains(':') }
+            try { log?.invoke(DohTracePure.fallbackLogLine(host, "direct DNS", ips)) } catch (_: Exception) {}
+            return ips
+        }
+        val system = try {
             InetAddress.getAllByName(host).map { it.hostAddress ?: "" }
                 .filter { PsiphonOptionsPure.isValidIpOrCidr(it) && !it.contains(':') }.distinct()
         } catch (_: Exception) {
             emptyList()
+        }
+        try { log?.invoke(DohTracePure.fallbackLogLine(host, "system resolver", system)) } catch (_: Exception) {}
+        // v1.38 (item C): the full chain answered nothing — remember it
+        // briefly so the next tap does not pay the chain again.
+        if (system.isEmpty() && h.isNotEmpty()) negativeDnsCache.record(h)
+        return system
+    }
+
+    /** v1.38 (item C): one shared negative-DNS cache for the whole
+     *  process — a hostname whose full chain (DoH + direct + system)
+     *  answered nothing is not re-resolved for 10 min. In-memory
+     *  only (no prefs key). */
+    private val negativeDnsCache = NegativeDnsCache()
+
+    /** v1.38 (item C): resolve several dial SNIs in parallel (8
+     *  threads, 10 s total budget) instead of one by one — log M8F4:
+     *  the Akamai tap burned ~98 s resolving ~30 hostnames
+     *  sequentially (~19 s per dead one) before a 28 s dial. A host
+     *  still resolving at the budget reports empty; the negative
+     *  cache is consulted inside [resolveOneHost]. */
+    private fun resolveHostsParallel(
+        hosts: List<String>,
+        log: ((String) -> Unit)? = null,
+        totalBudgetMs: Long = ParallelDnsPure.DNS_TOTAL_BUDGET_MS,
+    ): Map<String, List<String>> =
+        ParallelDnsPure.resolveAll(hosts,
+            { h -> try { resolveOneHost(h, log) } catch (_: Exception) { emptyList() } },
+            totalBudgetMs,
+            // v1.38 (item C): a cached-negative host never even gets
+            // a resolver thread (resolveOneHost would return empty
+            // for it anyway — this is the cheap path).
+            isNegative = { h -> try { negativeDnsCache.isNegative(h) } catch (_: Exception) { false } })
+
+    /** v1.38 (item A): the verify's demotion floor, shared by
+     *  [verifyDialPairs] and [topUpLiveDnsPairs] — when the demotion
+     *  filters would leave the verify with ZERO candidates although
+     *  the store/DNS produced some, restore the least-suspect pairs
+     *  per SNI for the TLS check ONLY (the dial map still excludes
+     *  demoted pairs). Returns the input unchanged when it is
+     *  non-empty. */
+    private fun applyVerifyFloor(
+        ctx: android.content.Context,
+        candidates: List<PsiphonAutoScannerPure.ScanCandidate>,
+        filtered: List<PsiphonAutoScannerPure.ScanCandidate>,
+        log: ((String) -> Unit)?,
+    ): List<PsiphonAutoScannerPure.ScanCandidate> {
+        if (filtered.isNotEmpty() || candidates.isEmpty()) return filtered
+        val restored = try {
+            VerifyFloorPure.restoreForCheck(candidates, readPairFailures(ctx), System.currentTimeMillis())
+        } catch (_: Exception) { emptyList() }
+        if (restored.isEmpty()) return filtered
+        try { log?.invoke(VerifyFloorPure.restoreLogLine(restored.size, candidates.size)) } catch (_: Exception) {}
+        return restored
+    }
+
+    /** v1.36 (item A) — the DoH blocked-cooldown: when both DoH
+     *  endpoints fail for one host, DoH is skipped for the next
+     *  minute instead of paying ~6 s of timeouts per SNI (the
+     *  verify resolves several SNIs in a row). */
+    @Volatile private var dohBlockedUntilMs: Long = 0L
+
+    /** v1.36 (item A) — resolve one host over DNS-over-HTTPS
+     *  (cloudflare-dns.com, then dns.google — JSON API, see
+     *  [DohPure]). Short timeouts (~3 s per endpoint). Never
+     *  throws; empty when DoH is blocked or answers nothing (the
+     *  caller falls back to direct DNS + the system resolver).
+     *  Runs on the caller's background thread (verify / top-up /
+     *  scan) — never the UI thread — with the same early-stop
+     *  behaviour as the current top-up (the answers feed the same
+     *  verifyCandidates fan-out). The answers are DNS answers only:
+     *  each one still passes the same TLS check (exact SNI +
+     *  cert-token match) before it can become a pair.
+     *  v1.37 (item D): every attempt is LOGGED through [log]
+     *  ([DohTracePure] — endpoint, answers, failure reason), and
+     *  a cooldown skip logs too. Log mKXh had ZERO DoH lines, so
+     *  the next log must show whether DoH answered, failed, or
+     *  was skipped — never silent again. */
+    fun resolveOneHostDoh(host: String, log: ((String) -> Unit)? = null): List<String> {
+        if (System.currentTimeMillis() < dohBlockedUntilMs) {
+            try { log?.invoke(DohTracePure.cooldownLogLine(host)) } catch (_: Exception) {}
+            return emptyList()
+        }
+        val trace = try {
+            DohTracePure.resolveHostTraced(host) { url -> dohGet(url) }
+        } catch (_: Exception) { DohTracePure.DohTrace(host, emptyList(), emptyList()) }
+        for (attempt in trace.attempts) {
+            try { log?.invoke(DohTracePure.attemptLogLine(host, attempt)) } catch (_: Exception) {}
+        }
+        val answers = trace.answers
+        if (answers.isEmpty()) {
+            dohBlockedUntilMs = System.currentTimeMillis() + DohPure.DOH_BLOCKED_COOLDOWN_MS
+        }
+        return answers
+    }
+
+    /** One DoH JSON GET, direct (Proxy.NO_PROXY) — the ConnVerify
+     *  httpsGetDirect shape: no proxy, no tunnel leg, system CA
+     *  trust (both endpoints serve valid certificates). Never
+     *  throws; null on any failure (timeout, non-200, empty body). */
+    private fun dohGet(url: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+            conn.connectTimeout = DohPure.DOH_TIMEOUT_MS
+            conn.readTimeout = DohPure.DOH_TIMEOUT_MS
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Accept", "application/dns-json")
+            conn.setRequestProperty("User-Agent", "InternetAzad2026")
+            if (conn.responseCode != 200) return null
+            conn.inputStream.bufferedReader().use { it.readText() }.trim()
+                .take(65536).takeIf { it.isNotEmpty() }
+        } catch (_: Exception) { null } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 
@@ -754,6 +1345,33 @@ object PsiphonAutoScanner {
         } catch (_: Exception) { null }
         if (ms != null) markTripleVerified(ip, host, token)
         return ms
+    }
+
+    /**
+     * v1.39 (D) — the tested-only verifier: TLS first, then the
+     * real meek-protocol probe. Returns the TLS latency ONLY when
+     * BOTH pass, and logs the per-IP test evidence
+     * ([TestedAdmissionPure]) through [log] when given. Bare TLS
+     * alone never admits a pair into the stores any more: BA26's
+     * 151.101.130.107 was TLS-verified and then carried 0 bytes.
+     * Every verifyCandidates site + the direct
+     * findVerifiedSniForProvider checks go through here.
+     */
+    fun testedVerify(
+        ip: String,
+        host: String,
+        tokens: List<String>,
+        log: ((String) -> Unit)? = null,
+    ): Long? {
+        val ms = try { tlsVerifyCached(ip, host, tokens) } catch (_: Exception) { null }
+        if (ms == null) return null
+        val status = try { PsiphonAutoScannerPure.meekProbe(ip, host) } catch (_: Exception) { null }
+        val evidence = TestedAdmissionPure.TestEvidence(
+            ip, host, TestedAdmissionPure.TestKind.MEEK_PROBE_HTTP,
+            System.currentTimeMillis(), status, null, null,
+        )
+        try { log?.invoke(TestedAdmissionPure.admissionLogLine(evidence)) } catch (_: Exception) {}
+        return if (TestedAdmissionPure.isAdmitted(evidence)) ms else null
     }
 
     /**
@@ -837,6 +1455,12 @@ object PsiphonAutoScanner {
         if (!scanning.compareAndSet(false, true)) {
             return ScanReport(verifiedAnything = false, alreadyRunning = true)
         }
+        // v1.37 (item A): true once the scan is on scanExecutor —
+        // the finally below releases the guard ONLY when the scan
+        // was never submitted (early return / throw before the
+        // submit); a submitted scan releases the guard itself
+        // when it actually finishes (see the future's finally).
+        var submitted = false
         try {
             if (isVpnLive(appCtx)) {
                 try {
@@ -853,7 +1477,27 @@ object PsiphonAutoScanner {
             // (minutes on a slow network) before the first
             // connect could start. On timeout the caller
             // continues with the previous values.
-            val future = scanExecutor.submit<ScanReport> { runScan(appCtx, { _, _ -> }, isCancelled) }
+            // v1.37 (item A): on timeout the scan is NOT orphaned
+            // — the future keeps running on scanExecutor and its
+            // own finally releases the `scanning` guard when the
+            // scan actually finishes. The old shape cleared the
+            // guard in scanAndFillSync's finally at once, so a
+            // second scan could start on top of the still-running
+            // one (log mKXh: the 30 s timeout fired at 18:40:14
+            // while the scan ran until 18:40:25). The 30 s budget
+            // itself is unchanged (the first connect must not
+            // wait minutes) — the stall is fixed because the scan
+            // now streams verified IPs into the store as it goes
+            // (see streamVerifiedEdgeIp), so the tap that timed
+            // out finds a partially-filled store instead of 0.
+            val future = scanExecutor.submit<ScanReport> {
+                try {
+                    runScan(appCtx, { _, _ -> }, isCancelled)
+                } finally {
+                    scanning.set(false)
+                }
+            }
+            submitted = true
             val report = try {
                 future.get(FIRST_RUN_SCAN_BUDGET_MS, TimeUnit.MILLISECONDS)
             } catch (_: java.util.concurrent.TimeoutException) {
@@ -882,7 +1526,10 @@ object PsiphonAutoScanner {
             }
             return ScanReport(verifiedAnything = false, error = t.javaClass.simpleName)
         } finally {
-            scanning.set(false)
+            // v1.37 (item A): a submitted scan releases the guard
+            // itself when it finishes — clearing here would let a
+            // second scan start on top of the still-running one.
+            if (!submitted) scanning.set(false)
         }
     }
 
@@ -1079,7 +1726,9 @@ object PsiphonAutoScanner {
         val verified = try {
             PsiphonAutoScannerPure.verifyCandidates(
                 candidates,
-                { c -> tlsVerifyCached(c.ip, c.sni, c.certTokens) },
+                { c -> testedVerify(c.ip, c.sni, c.certTokens, { msg ->
+                    try { AppLog.append(appCtx, "psiphon", msg, msg) } catch (_: Exception) {}
+                }) },
                 budgetMs = PsiphonAutoScannerPure.QUICK_TEST_BUDGET_MS,
                 isCancelled = { SimpleConnect.cancelled || vpnStop() },
                 onVerified = { v ->
@@ -1171,6 +1820,68 @@ object PsiphonAutoScanner {
         )
     }
 
+    /** v1.37 (item A) — stream ONE verified edge IP into the
+     *  stores AT ONCE, under [storeLock] (the merged edge list +
+     *  the provider's edge list + the (IP, SNI) pair store +
+     *  latencies) — the quick test's shape, now for the full and
+     *  provider scans too. Log mKXh: the scan verified 94 IPs
+     *  ("auto-scan: 94 of 246 candidates verified with TLS") yet
+     *  the taps at 18:39:51/18:40:02 read 0 stored edge IPs —
+     *  because runScan wrote the edge-IP store ONLY at completion
+     *  (after the slow SNI-discovery phase) and the 30 s sync-scan
+     *  budget timed out first. With this stream a tap during a
+     *  scan sees the IPs verified so far. Every write logs (count
+     *  + IPs) so the next device log shows each one landing.
+     *  The merged store takes Akamai/Fastly-verified IPs only
+     *  (the [ScanStreamPure.entersMergedStore] rule — same as
+     *  [PsiphonAutoScannerPure.selectCdnEdgeIps]); the
+     *  per-provider list takes every provider incl. Bunny. The
+     *  stream is arrival-ordered and capped — the scan's final
+     *  write still re-sorts by measured latency and re-caps, so
+     *  the stream is the early (not the final) list. Nothing is
+     *  written when the scan was cancelled (a VPN came up —
+     *  the v1.29 rule). Never throws. */
+    private fun streamVerifiedEdgeIp(
+        appCtx: Context,
+        v: PsiphonAutoScannerPure.VerifiedIp,
+        isCancelled: () -> Boolean,
+    ) {
+        if (isCancelled()) return
+        try {
+            var mergedCount = -1
+            var providerCount = -1
+            synchronized(storeLock) {
+                fun storedList(raw: String): List<String> = try {
+                    PsiphonOptionsPure.parseCdnEdgeIps(raw)
+                } catch (_: Exception) { emptyList() }
+                if (ScanStreamPure.entersMergedStore(v.provider)) {
+                    val merged = ScanStreamPure.mergeOne(
+                        storedList(try { PsiphonOptions.cdnEdgeIps(appCtx) } catch (_: Exception) { "" }), v.ip)
+                    PsiphonOptions.setCdnEdgeIps(appCtx, merged.joinToString("\n"))
+                    mergedCount = merged.size
+                } else {
+                    mergedCount = storedList(try { PsiphonOptions.cdnEdgeIps(appCtx) } catch (_: Exception) { "" }).size
+                }
+                val own = ScanStreamPure.mergeOne(
+                    storedList(try { PsiphonOptions.cdnEdgeIpsForProvider(appCtx, v.provider) } catch (_: Exception) { "" }), v.ip)
+                PsiphonOptions.setCdnEdgeIpsForProvider(appCtx, v.provider, own.joinToString("\n"))
+                providerCount = own.size
+                val storedPairs = PsiphonConfigPure.parseVerifiedSniPairs(PsiphonOptions.verifiedSniPairs(appCtx))
+                val mergedPairs = PsiphonConfigPure.mergeVerifiedSniPairs(
+                    storedPairs, PsiphonAutoScannerPure.pairsFromVerified(listOf(v)))
+                PsiphonOptions.setVerifiedSniPairs(appCtx, PsiphonConfigPure.encodeVerifiedSniPairs(mergedPairs))
+                recordPairLatencies(appCtx, listOf(v))
+            }
+            try {
+                AppLog.append(appCtx, "psiphon",
+                    ScanStreamPure.writeLogLine(v.ip, v.provider, mergedCount, providerCount),
+                    ScanStreamPure.writeLogLine(v.ip, v.provider, mergedCount, providerCount))
+            } catch (_: Exception) {
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     /** One provider's scan, on the calling thread. Writes only verified values. */
     private fun runProviderScan(
         appCtx: Context,
@@ -1224,8 +1935,15 @@ object PsiphonAutoScanner {
             "TLS-checking ${pool.size} $provider IPs…",
         )
         val verified = PsiphonAutoScannerPure.verifyCandidates(pool, { c ->
-            PsiphonAutoScannerPure.tlsVerify(c.ip, c.sni, c.certTokens)
-        }, isCancelled = isCancelled)
+            testedVerify(c.ip, c.sni, c.certTokens, { msg ->
+                try { AppLog.append(appCtx, "psiphon", msg, msg) } catch (_: Exception) {}
+            })
+        }, isCancelled = isCancelled,
+            // v1.37 (item A): stream each verified IP into the
+            // stores AS SOON AS verified (merged + per-provider +
+            // pairs, under the store lock, logged) — the old
+            // shape wrote the provider list only at the end.
+            onVerified = { v -> streamVerifiedEdgeIp(appCtx, v, isCancelled) })
         // v1.29 (item 4): a VPN came up mid-scan — write nothing.
         if (isCancelled()) return ScanReport(verifiedAnything = false, error = VpnScanGatePure.ERROR_VPN_ON)
         // v1.23 — record the verified (IP, SNI) pairs (same
@@ -1377,8 +2095,17 @@ object PsiphonAutoScanner {
         )
         val verified = PsiphonAutoScannerPure.verifyCandidates(
             pool,
-            { c -> PsiphonAutoScannerPure.tlsVerify(c.ip, c.sni, c.certTokens) },
+            { c -> testedVerify(c.ip, c.sni, c.certTokens, { msg ->
+                try { AppLog.append(appCtx, "psiphon", msg, msg) } catch (_: Exception) {}
+            }) },
             isCancelled = isCancelled,
+            // v1.37 (item A): stream each verified IP into the
+            // stores AS SOON AS verified (merged + per-provider +
+            // pairs, under the store lock, logged) — the old
+            // shape wrote the edge-IP store only at the end
+            // (after SNI discovery), so a tap during the scan
+            // read 0 (log mKXh 18:39:51/18:40:02).
+            onVerified = { v -> streamVerifiedEdgeIp(appCtx, v, isCancelled) },
         )
         // v1.29 (item 4): cancelled (connect cancel / a VPN came up) — write nothing.
         if (isCancelled()) return ScanReport(verifiedAnything = false, error = "cancelled")
@@ -1539,8 +2266,9 @@ object PsiphonAutoScanner {
             val dialIps = edgeIps + (resolvedMap[host] ?: emptyList())
             for (ip in dialIps.distinct()) {
                 // v1.19 (S-11): an exact verified triple is not
-                // re-verified within the hour.
-                val ms = tlsVerifyCached(ip, host, tokens)
+                // re-verified within the hour. v1.39 (D): the
+                // tested-only rule — TLS alone never admits.
+                val ms = testedVerify(ip, host, tokens)
                 if (ms != null) return host
             }
             // No verified edge and no resolved IP yet: resolve the
@@ -1552,7 +2280,8 @@ object PsiphonAutoScanner {
                     emptyList()
                 }
                 for (ip in own) {
-                    val ms = tlsVerifyCached(ip, host, tokens)
+                    // v1.39 (D): tested-only — see above.
+                    val ms = testedVerify(ip, host, tokens)
                     if (ms != null) return host
                 }
             }
@@ -1568,6 +2297,10 @@ object PsiphonAutoScanner {
      *  non-fresh CDN dial). With the early stop the verify
      *  usually ends in 1–3 s. */
     const val DIAL_VERIFY_BUDGET_MS = 8_000L
+
+    /** v1.35 (item A): the live-DNS top-up's budget (5 s) —
+     *  DNS answers only, early stop at 1 verified pair per SNI. */
+    const val LIVE_DNS_TOP_UP_BUDGET_MS = 5_000L
 
     private val latencyLock = Any()
 

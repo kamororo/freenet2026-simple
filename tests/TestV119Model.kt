@@ -49,19 +49,20 @@ object TestV119Model {
         val scanner = read("src/com/renamer/PsiphonAutoScanner.kt")
 
         // ---------- (a). zero-candidate regions fail fast ----------
-        // The bundled list, decoded for real: 475 entries (the
-        // v1.23 live snapshot); the fronted-meek set is exactly
-        // DE/GB/JP/US — DK and FI have zero fronted entries, so
+        // The bundled list, decoded for real: 479 entries (the
+        // v1.39 live snapshot, fetched 2026-12-08); the
+        // fronted-meek set is exactly CA/DE/GB/JP/US — DK and
+        // FI have zero fronted entries, so
         // the cNBB wedge (a 60 s loop over nothing) must never
         // happen again. (v1.22's snapshot had CA/DE/FR/GB/NL/US;
         // the live list rotated: CA/FR/NL lost their fronted
         // entries, JP gained one.)
         val hexLines = File(src(), "assets/server_entries.txt").readLines()
-        check("bundled server entries decode (475 lines)",
-            hexLines.size == 475)
+        check("bundled server entries decode (479 lines) (UPDATED for v1.39)",
+            hexLines.size == 479)
         val frontedRegions = PsiphonConfigPure.dialableRegions(hexLines, "cdn")
-        check("dialableRegions(cdn) is exactly DE/GB/JP/US",
-            frontedRegions == setOf("DE", "GB", "JP", "US"))
+        check("dialableRegions(cdn) is exactly CA/DE/GB/JP/US (UPDATED for v1.39 — the Bunny entry is CA now)",
+            frontedRegions == setOf("CA", "DE", "GB", "JP", "US"))
         check("dialableCount(cdn, DK) is 0 — the wedge region",
             PsiphonConfigPure.dialableCount(hexLines, "cdn", "DK") == 0)
         check("dialableCount(cdn, FI) is 0 — the user's Finland pick",

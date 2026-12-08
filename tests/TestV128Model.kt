@@ -91,7 +91,7 @@ object TestV128Model {
         check("(2) onResume re-attaches the dialog", home.contains("reattachUpdateDialog()\n            AppUpdater.resumePendingInstall(this)"))
 
         // ---------- (3) signing certificate compare ----------
-        val rel = "da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5"
+        val rel = "b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7"
         val dbg = "d9e440da00000000000000000000000000000000000000000000000000000000"
         check("(3) same cert = MATCH", UpdateSignPure.verdict(listOf(rel), listOf(rel.uppercase())) == UpdateSignPure.Verdict.MATCH)
         check("(3) debug vs release = MISMATCH", UpdateSignPure.verdict(listOf(rel), listOf(dbg)) == UpdateSignPure.Verdict.MISMATCH)
@@ -252,10 +252,10 @@ object TestV128Model {
                 manifest.contains("android:name=\"com.renamer.VpnActionService\""))
 
         // ---------- (v) version / build ----------
-        check("(v) manifest 1.29 / 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"34\"") && manifest.contains("android:versionName=\"1.33\""))
-        check("(v) About fallback 1.29 (UPDATED for v1.29)", home.contains("?: \"1.33\"") && home.contains("} catch (_: Exception) { \"1.33\" }"))
-        check("(v) build.sh 1.29 (UPDATED for v1.29), release v1 signing off, no debug by default",
-            buildSh.contains("VER=1.33") /* UPDATED for v1.30 */ && buildSh.contains("--v1-signing-enabled false") &&
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"42\"") && manifest.contains("android:versionName=\"1.41\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.41\"") && home.contains("} catch (_: Exception) { \"1.41\" }"))
+        check("(v) build.sh 1.40 (UPDATED for v1.40), release v1 signing off, no debug by default",
+            buildSh.contains("VER=1.41") /* UPDATED for v1.30 */ && buildSh.contains("--v1-signing-enabled false") &&
                 buildSh.contains("if [ \"\${SKIP_DEBUG:-1}\" != \"1\" ]; then"))
 
         println("== TestV128Model: passed=$passed failed=$failed ==")

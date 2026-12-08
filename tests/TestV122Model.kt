@@ -23,7 +23,7 @@ import java.util.zip.Deflater
  *  (1b) replaceTargetServerEntry replaces when present,
  *      inserts when absent, leaves everything else
  *      byte-identical;
- *  (1c) candidatesForDial on the real 475-entry asset (the
+ *  (1c) candidatesForDial on the real 479-entry asset (the
  *      v1.23 live snapshot): akamai 8, fastly 2, auto 12,
  *      edge 12, bunny 1; akamai+DE is a strict subset of
  *      akamai+auto; the last-verified entry moves first
@@ -42,7 +42,7 @@ import java.util.zip.Deflater
  *      (no pairs) — while the direct config keeps its
  *      MahsaNG fields;
  *  (4) Bunny IS in the bundled list now (v1.23: the bundled
- *      asset IS the live list — 475 entries, 1 Bunny-fronted,
+ *      asset IS the live list — 479 entries, 1 Bunny-fronted,
  *      b-cdn.net, US): the filter matches it on the bundle,
  *      the failure wording names the loaded list, and the
  *      scanner's Bunny line carries the SNI-only
@@ -125,23 +125,23 @@ object TestV122Model {
                 PsiphonConfigPure.replaceTargetServerEntry(base, "") == base)
 
         // ---------- (1c). candidatesForDial on the real asset ----------
-        check("(1c) bundled asset is 475 lines",
-            hexLines.size == 475)
-        check("(1c) candidatesForDial: akamai 8, fastly 2, auto 12, edge 12, bunny 1",
-            PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "akamai", "", null).size == 8 &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "", null).size == 2 &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "", null).size == 12 &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "cdnedge", "", null).size == 12 &&
+        check("(1c) bundled asset is 479 lines (UPDATED for v1.39)",
+            hexLines.size == 479)
+        check("(1c) candidatesForDial: akamai 10, fastly 3, auto 14, edge 14, bunny 1 (UPDATED for v1.39)",
+            PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "akamai", "", null).size == 10 &&
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "", null).size == 3 &&
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "", null).size == 14 &&
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "cdnedge", "", null).size == 14 &&
                 PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "bunny", "", null).size == 1)
         val akamaiAuto = PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "akamai", "", null)
         val akamaiDe = PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "akamai", "DE", null)
-        check("(1c) akamai+DE is a strict subset of akamai+auto (1 DE entry of 8 — the Fastly-for-DE trap can no longer happen)",
-            akamaiDe.size == 1 && akamaiDe.all { it in akamaiAuto } && akamaiDe.size < akamaiAuto.size)
+        check("(1c) akamai+DE is a strict subset of akamai+auto (2 DE entries of 10 — the Fastly-for-DE trap can no longer happen) (UPDATED for v1.39)",
+            akamaiDe.size == 2 && akamaiDe.all { it in akamaiAuto } && akamaiDe.size < akamaiAuto.size)
         check("(1c) the region filter is exact: auto/blank = any region, an unknown region = empty",
-            PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "auto", null).size == 12 &&
+            PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "auto", null).size == 14 &&
                 PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "DK", null).isEmpty() &&
                 PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "CA", null).isEmpty() &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "DE", null).isEmpty())
+                PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "fastly", "US", null).isEmpty())
         val autoList = PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "auto", "", null)
         val lastHex = autoList[4]
         check("(1c) the last-verified entry moves FIRST when it is in the list, the rest keeps its order",
@@ -155,8 +155,8 @@ object TestV122Model {
         check("(1c) a last-verified entry from another region does NOT jump the region filter (DE list keeps only DE)",
             PsiphonConfigPure.candidatesForDial(hexLines, "cdn", "akamai", "DE", autoList.first { it !in akamaiDe }) == akamaiDe)
         check("(1c) non-cdn methods return the filtered list as-is (no ordering — direct/conduit keep the single dial)",
-            PsiphonConfigPure.candidatesForDial(hexLines, "direct", "fastly", "", lastHex).size == 475 &&
-                PsiphonConfigPure.candidatesForDial(hexLines, "conduit", "akamai", "", lastHex).size == 475)
+            PsiphonConfigPure.candidatesForDial(hexLines, "direct", "fastly", "", lastHex).size == 479 &&
+                PsiphonConfigPure.candidatesForDial(hexLines, "conduit", "akamai", "", lastHex).size == 479)
 
         // ---------- (2). the CDN dial matches MahsaNG's working shape ----------
         // v1.22 CORRECTION — the retracted no-QUIC set
@@ -187,11 +187,11 @@ object TestV122Model {
             } &&
                 PsiphonConfigPure.tacticsForMethod("direct").disableTactics &&
                 !PsiphonConfigPure.tacticsForMethod("conduit").disableTactics)
-        check("(2) establishTimeoutSecondsForMethod: cdn = 0 (MahsaNG never times out), direct/conduit = the fallback",
+        check("(2) establishTimeoutSecondsForMethod (UPDATED for v1.39, B6): ALL methods = 0 (MahsaNG never times out — the outer tap budgets bound the dial)",
             PsiphonConfigPure.establishTimeoutSecondsForMethod("cdn", 120) == 0 &&
-                PsiphonConfigPure.establishTimeoutSecondsForMethod("direct", 120) == 120 &&
-                PsiphonConfigPure.establishTimeoutSecondsForMethod("conduit", 120) == 120 &&
-                PsiphonConfigPure.establishTimeoutSecondsForMethod("bogus", 45) == 45)
+                PsiphonConfigPure.establishTimeoutSecondsForMethod("direct", 120) == 0 &&
+                PsiphonConfigPure.establishTimeoutSecondsForMethod("conduit", 120) == 0 &&
+                PsiphonConfigPure.establishTimeoutSecondsForMethod("bogus", 45) == 0)
         check("(2) the cdn config JSON (built from the resolved values) carries DisableTactics + EstablishTunnelTimeoutSeconds:0, and NONE of the preresolved map / limit fields (no pairs passed)",
             PsiphonConfigPure.buildConfigJson(
                 "/tmp",
@@ -210,7 +210,7 @@ object TestV122Model {
                     json.contains("\"EstablishTunnelTimeoutSeconds\":0") &&
                     json.contains("\"TargetServerEntry\":\"${hexLines.first()}\"")
             })
-        check("(2) the direct config JSON keeps its MahsaNG fields (limit + DisableTactics + preresolved map + timeout 120)",
+        check("(2) the direct config JSON keeps its MahsaNG fields (limit + DisableTactics + preresolved map + timeout 0) (UPDATED for v1.39, B6: all methods 0)",
             PsiphonConfigPure.buildConfigJson(
                 "/tmp",
                 limitProtocols = PsiphonOptionsPure.resolveLimitsForMethod("direct").limitProtocols,
@@ -221,7 +221,7 @@ object TestV122Model {
                 json.contains("LimitTunnelProtocols") &&
                     json.contains("DisableTactics") &&
                     json.contains("DNSResolverPreresolvedIPAddressCIDRs") &&
-                    json.contains("\"EstablishTunnelTimeoutSeconds\":120") &&
+                    json.contains("\"EstablishTunnelTimeoutSeconds\":0") &&
                     !json.contains("TargetServerEntry")
             })
         check("(2) the Android builder feeds the CDN dial ONLY pair-verified CIDRs (empty when no pairs — never the unverified range map) and maps the establish timeout",
@@ -240,11 +240,11 @@ object TestV122Model {
 
         // ---------- (4). Bunny IS in the bundled list now ----------
         // v1.23: the bundled asset IS the live list (fetched
-        // 2026-12-06 on the VM, 361,220 B → 475 entries): the
+        // 2026-12-08 on the VM, 364,764 B → 479 entries): the
         // 1 Bunny-fronted entry is frontingProviderID
         // 6B25149BBD58DBA0, meekFrontingDomain b-cdn.net,
-        // meekFrontingHost zinink-licent-reasing.b-cdn.net,
-        // US, FRONTED-MEEK(+TACTICS/+HTTP), signed. A Bunny
+        // meekFrontingHost forsonic-sprine-disual.b-cdn.net,
+        // CA, FRONTED-MEEK(+TACTICS/+HTTP), signed. A Bunny
         // pick dials from the bundle with ZERO on-device
         // refresh; the refresh (section 9) is only a fallback
         // for a list that rotated since the build.
@@ -259,16 +259,17 @@ object TestV122Model {
                 PsiphonConfigPure.dialableCount(listOf(bunnyHex), "cdn", "", "bunny") == 1 &&
                 PsiphonConfigPure.dialableCount(listOf(bunnyHex), "cdn", "US", "bunny") == 1 &&
                 PsiphonConfigPure.dialableCount(listOf(bunnyHex), "cdn", "DE", "bunny") == 0)
-        check("(4) on the BUNDLED list a Bunny pick finds exactly 1 (the live snapshot carries the Bunny entry — no refresh needed to dial it)",
+        check("(4) on the BUNDLED list a Bunny pick finds exactly 1 (the live snapshot carries the Bunny entry — no refresh needed to dial it) (UPDATED for v1.39: the Bunny entry is CA now, not US)",
             PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "bunny").size == 1 &&
                 PsiphonConfigPure.dialableCount(hexLines, "cdn", "", "bunny") == 1 &&
-                PsiphonConfigPure.dialableCount(hexLines, "cdn", "US", "bunny") == 1)
-        check("(4) the bundled Bunny entry IS the live-list entry (b-cdn.net, US, the zinink host)",
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "CA", "bunny") == 1 &&
+                PsiphonConfigPure.dialableCount(hexLines, "cdn", "US", "bunny") == 0)
+        check("(4) the bundled Bunny entry IS the live-list entry (b-cdn.net, CA, the forsonic host) (UPDATED for v1.39)",
             PsiphonConfigPure.filterEntriesForDial(hexLines, "cdn", "bunny").firstOrNull()
                 ?.let { PsiphonConfigPure.decodeServerEntry(it) }
                 ?.let { json ->
-                    PsiphonConfigPure.regionOfEntryJson(json) == "US" &&
-                        PsiphonConfigPure.meekFrontingHostOfEntryJson(json) == "zinink-licent-reasing.b-cdn.net"
+                    PsiphonConfigPure.regionOfEntryJson(json) == "CA" &&
+                        PsiphonConfigPure.meekFrontingHostOfEntryJson(json) == "forsonic-sprine-disual.b-cdn.net"
                 } == true)
         check("(4) the connect fail-fast names the loaded list (never 'Bunny is not a fronting provider') and never switches provider or chain",
             connect.contains("ارائه‌دهندهٔ Bunny در لیست سرورها هیچ سروری ندارد — دوباره امتحان کن") &&
@@ -317,9 +318,9 @@ object TestV122Model {
                 PsiphonConfigPure.upstreamForMethod("cdn", "127.0.0.1:1819") == "" &&
                 PsiphonConfigPure.upstreamForMethod("conduit", "127.0.0.1:1819") == "")
         check("(7) filterEntriesForDial passes non-cdn lists through untouched (direct/conduit have no provider pick)",
-            PsiphonConfigPure.filterEntriesForDial(hexLines, "direct", "fastly").size == 475 &&
-                PsiphonConfigPure.filterEntriesForDial(hexLines, "conduit", "akamai").size == 475 &&
-                PsiphonConfigPure.filterEntriesForDial(hexLines, "direct", "bunny").size == 475)
+            PsiphonConfigPure.filterEntriesForDial(hexLines, "direct", "fastly").size == 479 &&
+                PsiphonConfigPure.filterEntriesForDial(hexLines, "conduit", "akamai").size == 479 &&
+                PsiphonConfigPure.filterEntriesForDial(hexLines, "direct", "bunny").size == 479)
         check("(7) the Android builders carry the target param (default \"\" — old callers unchanged)",
             config.contains("targetServerEntry: String = \"\"") &&
                 config.contains("targetServerEntry = targetServerEntry"))
@@ -385,7 +386,7 @@ object TestV122Model {
         // built from REAL asset lines (decoded, concatenated
         // with NO separator, hexed, wrapped in the blob JSON,
         // zlib-compressed) — the same shape as the live fetch
-        // (361,220 B → 475 entries, 2026-12-06).
+        // (364,764 B → 479 entries, 2026-12-08).
         val realRecords = hexLines.take(2).mapNotNull { line ->
             PsiphonConfigPure.decodeServerEntry(line)?.let { json ->
                 // The decoded entry JSON starts at the '{'; the
@@ -448,11 +449,10 @@ object TestV122Model {
                 remoteList.contains("REFRESH_BUDGET_MS") &&
                 remoteList.contains("writeAtomically") &&
                 remoteList.contains("remoteServerListUrls()"))
-        check("(9) the connect fail-fast refreshes the list ONCE for a specific provider with zero bundled candidates, then re-runs the check",
-            connect.contains("PsiphonRemoteList.refreshIfStale(ctx, log)") &&
-                connect.contains("after the server-list refresh") &&
-                connect.contains("listIsFresh") &&
-                connect.indexOf("refreshIfStale") < connect.indexOf("ارائه‌دهندهٔ Bunny در لیست سرورها"))
+        check("(9) (UPDATED for v1.39, B7): the connect path NEVER refreshes the list — no S3 fetch on the dial (the bundled list IS the fresh snapshot; the refresh runs in the background only). The provider fail-fast still names the provider.",
+            !connect.contains("PsiphonRemoteList.refreshIfStale") &&
+                !connect.contains("after the server-list refresh") &&
+                connect.contains("ارائه‌دهندهٔ Bunny در لیست سرورها"))
         check("(9) the refreshed file is the one the service reads (same name, cache keyed by its size)",
             configPure.contains("REMOTE_SERVER_LIST_FILE = \"psiphon_remote_server_list\"") &&
                 config.contains("\"remote:\${f.length()}\""))

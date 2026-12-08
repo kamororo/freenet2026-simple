@@ -167,7 +167,11 @@ object TestV125Model {
         check("(5a) the skip path requires the network key to match (CDN + conduit branches)",
             // UPDATED for v1.27: + the CDN auto ladder's one-shot
             // verify (the same network-key rule) = 3 sites.
-            connect.split("PsiphonAutoScanner.preresolveNetworkMatches(ctx)").size - 1 == 3)
+            // UPDATED for v1.38: + the thin-set log guard in the
+            // fresh-skip's else branch (it re-tests the same rule
+            // before logging that a fresh set was too thin to skip
+            // — not a skip site, but the same network-key rule) = 4.
+            connect.split("PsiphonAutoScanner.preresolveNetworkMatches(ctx)").size - 1 == 4)
         check("(5a) a dial failure with the cached set invalidates the stamp (FAILURE (i))",
             scanner.contains("fun invalidatePreresolve(ctx: Context)") &&
                 connect.contains("usedCachedPairs = true") &&
@@ -185,9 +189,10 @@ object TestV125Model {
                     scanner.indexOf("if (all.isNotEmpty() && writeMerged)"))
 
         // ---------- (5c). verifyDialPairs: DNS extras + demotion ----------
-        check("(5c) verifyDialPairs adds DNS-resolved extras via the pure builder (same TLS check applies)",
+        check("(5c) verifyDialPairs adds DNS-resolved extras via the pure builder (same TLS check applies) (UPDATED for v1.37: the resolve calls carry the log — DoH observability, log mKXh had ZERO DoH lines) (UPDATED for v1.38: the per-SNI resolveOneHost(sni, log) calls moved into resolveHostsParallel — the dial SNIs now resolve in parallel (8 threads, 10 s), and the log still rides along through resolveOneHost(h, log) inside the parallel helper)",
             scanner.contains("PsiphonAutoScannerPure.dnsExtraCandidates(snisByProvider, tokensByProvider, resolvedBySni, alreadyHave)") &&
-                scanner.contains("resolveOneHost(sni)") &&
+                scanner.contains("resolveHostsParallel(snisToResolve, log)") &&
+                scanner.contains("resolveOneHost(h, log)") &&
                 scanner.contains("PsiphonAutoScannerPure.verifyCandidates("))
         check("(5c) verifyDialPairs applies the demotion floor filter before verifying",
             scanner.contains("MeekDemotionPure.keptIpsBySni(groups, readMeekFailures(appCtx), System.currentTimeMillis())") &&
@@ -205,6 +210,11 @@ object TestV125Model {
             connect.contains("refreshPairsInBackground(ctx, emptyList(), log, verifyFirst = false)"))
         check("(5d) FAILURE (i) fires on both dial-failure exits (failed| + timeout), never on cancel",
             // v1.26: + the CDN-edge no-coverage failure (verify first) = 3.
+            // UPDATED for v1.36: + the 0-pair fail-fast (cached-pairs skip path) = 4.
+            // UPDATED for v1.37: the 0-pair branch no longer fails
+            // fast (it takes the bounded last-resort dial instead,
+            // and a failed last-resort dial refreshes via FAILURE
+            // (i) itself when the cached set was used) = 3.
             connect.split("refreshPairsInBackground(ctx, cdnCandidates, log, verifyFirst = true)").size - 1 == 3 &&
                 connect.contains("usedCachedPairs && !SimpleConnect.cancelled"))
 
@@ -228,8 +238,10 @@ object TestV125Model {
                 simple.contains("scanMemoWinner = winner"))
 
         // ---------- (5g). Probe / region overlap ----------
+        // (UPDATED for v1.39: startTrafficVerify was renamed
+        // startTunnelJudge — the freeport judge — same ordering.)
         check("(5g) the traffic probe starts BEFORE the region wait (SOCKS already listening: port checked in onConnected)",
-            service.indexOf("startTrafficVerify()") < service.indexOf("regionLock.wait(REGION_WAIT_MS)"))
+            service.indexOf("startTunnelJudge()") < service.indexOf("regionLock.wait(REGION_WAIT_MS)"))
         check("(5g) the verdict still waits for the region (regionWaitDone, bounded REGION_WAIT_MS + 5 s) — the exit stamp reads the final region",
             service.contains("regionWaitDone = true") &&
                 service.contains("REGION_WAIT_MS + 5_000L") &&
@@ -249,11 +261,15 @@ object TestV125Model {
         // ---------- (5i). Read-path demotion filter at the producers ----------
         check("(5i) the read-path filter lives in the scanner (filterDemotedPairs) and the dial filters where pairs ENTER it (connect skip + fallback re-read + switch + the (ii) coverage check)",
             scanner.contains("fun filterDemotedPairs(") &&
-                scanner.contains("MeekDemotionPure.keptIpsBySni(groups, failures, System.currentTimeMillis())") &&
+                // UPDATED for v1.35 (item B): the pair-level filter
+                // shares the same clock (now) as the IP-level one.
+                scanner.contains("MeekDemotionPure.keptIpsBySni(groups, failures, now)") &&
                 // UPDATED for v1.27: + the CDN auto ladder's two
                 // reads (before / after its one verify) = 6 sites.
                 // UPDATED for v1.33: + the pinned-provider rotation's read (cdnRotationInfo) = 7 sites.
-                connect.split("PsiphonAutoScanner.filterDemotedPairs(ctx,").size - 1 == 7)
+                // UPDATED for v1.35: + the fresh-skip re-read after
+                // the live-DNS top-up = 8 sites.
+                connect.split("PsiphonAutoScanner.filterDemotedPairs(ctx,").size - 1 == 8)
         check("(5i) preresolvedForDial stays EXACTLY as v1.23 pinned it (the old V122 pin guards the pair-only gate verbatim)",
             !config.contains("filterDemotedPairs") &&
                 config.contains("PsiphonConfigPure.verifiedPreresolvedCidrs(verifiedPairs, dialEntries)"))

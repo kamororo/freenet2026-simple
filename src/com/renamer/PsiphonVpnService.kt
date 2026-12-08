@@ -111,10 +111,14 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
          *  singleton PsiphonTunnel serializes start/stop itself;
          *  past this the start proceeds and lets it throw). */
         private const val TUN_STOP_WAIT_MS = 10_000L
-        /** v1.12 (BSTa): heartbeat cadence while verified — one
-         *  quick traffic probe this often; the first failed probe
-         *  only warns, the second consecutive failure drops green. */
-        private const val HEARTBEAT_MS = 20_000L
+        /** v1.39 (F/B3): heartbeat cadence while verified — one
+         *  quick traffic probe this often; freeport's SessionHealth
+         *  re-probes every 15 s and 3 misses = dead
+         *  (FreeportJudgePure.PROBE_EVERY_MS / TUNNEL_MISSES). The
+         *  first failed probe only warns (re-probe after
+         *  [HEARTBEAT_RETRY_MS]); the third consecutive failure
+         *  drops green. */
+        private const val HEARTBEAT_MS = 15_000L
         /** v1.12: pause after a failed heartbeat probe before the
          *  confirm-before-kill re-probe. */
         private const val HEARTBEAT_RETRY_MS = 5_000L
@@ -148,7 +152,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
     // the sequential single-entry loop is deleted (the parallel
     // dial hands the whole filtered list to the library in one
     // startTunneling), so no run ever has a single target entry
-    // any more; the last-entry recording in startTrafficVerify
+    // any more; the last-entry recording in the tunnel judge
     // is gone with it (the last-SERVER record still works).
     @Volatile private var activeSocksPort: Int = 0
     @Volatile private var connectedRegionCode: String = ""
@@ -207,6 +211,11 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      *  ordering gate: establishTun() refuses while this is false,
      *  so the TUN can never exist before the first onConnected. */
     @Volatile private var everConnected: Boolean = false
+    /** v1.40 (#1b): the live-bytes signal was already written
+     *  for this run (onBytesTransferred writes it once, the
+     *  first time the live tunnel reports received > 0). Reset
+     *  in startRun with the other per-run state. */
+    @Volatile private var liveBytesSignalled: Boolean = false
     /** tun2proxy is bridging the TUN (a second onConnected with
      *  the TUN already up reuses it instead of rebuilding it,
      *  MLM/Asha). */
@@ -271,6 +280,11 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      *  notification (set on EVERY callback, not throttled). */
     @Volatile private var totalSent: Long = -1L
     @Volatile private var totalReceived: Long = -1L
+    /** v1.41 (6RyQ): library-counted port-forward bytes received
+     *  since this run's tunnel connected (sum of the per-period
+     *  BytesTransferred deltas). The judge never calls a tunnel
+     *  DEAD while this is >= JudgeEvidencePure.LIVE_RX_FLOOR_BYTES. */
+    @Volatile private var rxSinceConnect: Long = 0L
     @Volatile private var notifTicker: Thread? = null
     /** v1.33 (user 14:10: the notification stayed after disconnect):
      *  every notify() and the teardown's removal run under [notifLock];
@@ -349,8 +363,20 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      * a dial has at most ~dozens of live candidates, and the map
      * is per-run (cleared in startRun with the other connected*
      * fields). Accessed only on the library callback thread.
+     * v1.35 (item B) — the population was FIXED: the v1.25 code
+     * only read ConnectedServer lines (the winner), so a
+     * candidate that never connected never entered the map and
+     * "failed to connect to <id>" found no IP (0 "meek failure"
+     * lines in logs c6Fc + mW6B). The map is now filled from
+     * ConnectingServer lines (see onDiagnosticMessage).
      */
     private val diagnosticIpById = LinkedHashMap<String, String>()
+    /** v1.35 (item B) — diagnosticID -> the (preresolved IP,
+     *  meek host) pair that candidate dialled (from its
+     *  ConnectingServer JSON's DNSPreresolved + meekDialAddress
+     *  host). Same latest-wins / 64 bound / per-run clearing as
+     *  [diagnosticIpById]; the pair-failure hook reads it. */
+    private val diagnosticPairById = LinkedHashMap<String, Pair<String, String>>()
     /** v1.25 (item 8) — the region wait is over (the region
      *  arrived, or REGION_WAIT_MS expired). The traffic-verify
      *  thread waits for this before writing `connected|`, so the
@@ -652,6 +678,17 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // new one — liveness is re-proven at traffic
             // verification, never inherited.
             try { PsiphonConnect.deleteHeartbeat(this) } catch (_: Exception) {}
+            // v1.40 (#1): the same for the judge signals — a
+            // stale judging / live-bytes file from a previous
+            // run must not extend a new tier's deadline (the
+            // wait loop matches on gen + invocation, but a
+            // clean start never leaves the old files around).
+            try { PsiphonConnect.deleteJudgeSignals(this) } catch (_: Exception) {}
+            liveBytesSignalled = false
+            // v1.41: byte totals are per run (accumulated deltas).
+            totalSent = -1L
+            totalReceived = -1L
+            rxSinceConnect = 0L
             runNetworkFailures = 0
             singleServerFailed = false
             connectedDiagnosticId = ""
@@ -667,6 +704,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // v1.25 (items 4+8): the per-run demotion map and the
             // region-wait flag reset with the run.
             diagnosticIpById.clear()
+            diagnosticPairById.clear()
             regionWaitDone = false
             methodFailures.reset()
             singleServerFailFast.reset()
@@ -869,17 +907,16 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      * (socks5://127.0.0.1:1819 for direct; blank — direct dial —
      * no upstream — for cdn / conduit, v1.21).
      *
-     * v1.11 ORDERING (3bFt): there is NO TUN in this function any
-     * more. The TUN is created in onConnected, AFTER the first
-     * tunnel is up (Asha's chain shape) — while the method dials,
-     * the library is SOCKS-only (setVpnMode(false)) and the device's
-     * DNS goes direct, so the fronted-meek dials can resolve
-     * their CDN hostnames. The old step 1 ("TUN first, Asha's
-     * VPN-mode shape") put the TUN up before any tunnel existed:
-     * DNS went into a TUN nothing read yet (resp 0/0) and the
-     * detached fd was never closed, so the dead TUN stayed up
-     * forever. Returns true only when the method connected (the
-     * run thread's finally tears the run down otherwise).
+     * v1.39 (B1) — this ORDERING changed: the TUN is now built
+     * in startOneTunnel BEFORE the dial (MahsaNG's TUN-first
+     * shape, setVpnMode(true)). The v1.11 failure mode (a TUN up
+     * with no tunnel — DNS into a TUN nothing read yet, a
+     * detached fd never closed) is guarded by the teardown
+     * instead: a failed dial's TUN is torn down by failRun ->
+     * stopPsiphon, and startRun leak-closes any leftover, so a
+     * TUN up with no tunnel never survives into the next run.
+     * Returns true only when the method connected (the run
+     * thread's finally tears the run down otherwise).
      *
      * REGION (v1.9-fix): the wanted exit is a SERVER FILTER on
      * the method's config (EgressRegion) — the dial starts at
@@ -956,7 +993,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         // the filtered list as-is.
         step("Psiphon: ${entries.size} server entries loaded" +
             (if (entries.size != allEntries.size) " (provider filter: ${allEntries.size} -> ${entries.size})" else "") +
-            " — dialling with no TUN (SOCKS only; the TUN is created in onConnected)")
+            " — TUN-first (v1.39: the TUN is created in startOneTunnel before the dial)")
         // v1.12 CxkM item 3 — move-to-front audit: name the last
         // server that carried a VERIFIED session, so a later
         // "moved-to-front 0" in the diagnostics is checkable
@@ -982,11 +1019,11 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             log("Psiphon: no previously verified server on record")
         }
         // v1.12 CxkM item 1 — stale-TUN guard before any dial: no
-        // TUN may exist at run start (it is created in
-        // onConnected, after the first tunnel). A TUN here means
-        // the previous teardown did not run; close it (and its
-        // tun2proxy) now, so no dial or DNS can be swallowed by a
-        // dead interface. The dial itself is protected
+        // TUN may exist at run start (v1.39: the TUN is built in
+        // startOneTunnel, before the dial — a TUN here means the
+        // previous run's dial failed or its teardown did not run;
+        // close it (and its tun2proxy) now, so no dial or DNS can
+        // be swallowed by a dead interface. The dial itself is protected
         // (bindToDevice) and bypasses the TUN by construction — the
         // guard is for device DNS and for a readable log.
         if (tunFd >= 0 && !switchingExit) {
@@ -1223,10 +1260,10 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         return false
     }
 
-    /** One attempt: SSL cert dir (Asha), then new tunnel in SOCKS
-     *  mode (ALWAYS — the TUN is bridged by us, in onConnected,
-     *  MLM). Returns false when startTunneling itself throws or
-     *  this ladder is stale. */
+    /** One attempt: TUN first (v1.39, MahsaNG), then new tunnel
+     *  in VPN mode (setVpnMode(true) — the TUN is bridged by us,
+     *  in onConnected, MLM). Returns false when startTunneling
+     *  itself throws or this ladder is stale. */
     private fun startOneTunnel(entriesText: String, myGen: Int): Boolean {
         if (myGen != runGen) return false
         // Serialize with an in-flight async controller stop: the
@@ -1247,18 +1284,29 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         }
         if (myGen != runGen) return false
         return try {
-            try {
-                android.system.Os.setenv(
-                    "SSL_CERT_DIR", "/system/etc/security/cacerts", true,
-                )
-            } catch (_: Throwable) {}
+            // v1.39 (B1/B11) — TUN FIRST, MahsaNG verbatim
+            // (PsiphonVpnService.kt:194-219): the TUN is built
+            // BEFORE startTunneling, with setVpnMode(true) — with
+            // setVpnMode(false) the library dialled before Android
+            // recognised us as a VPN, so protect()/socket bypass
+            // may have been no-ops during our dial. The TUN values
+            // are MahsaNG's (UdpGwPure): 10.0.0.1/24, DNS = the
+            // tun2socks gateway 10.0.0.2, MTU 1500, session
+            // "Psiphon Tunnel". A failed dial's TUN is torn down
+            // by failRun -> stopPsiphon, and startRun leak-closes
+            // any leftover — a TUN up with no tunnel never
+            // survives into the next run. The SSL_CERT_DIR setenv
+            // (Asha's — MahsaNG has none) is removed.
+            if (tunFd < 0) {
+                if (!establishTun()) return false // fail() already called inside
+            }
             methodResult = METHOD_NONE
             waitingForMethod = true
             // Stamp the controller's gen BEFORE startTunneling:
             // every callback from here on belongs to this gen.
             connectedGen = myGen
             val t = PsiphonTunnel.newPsiphonTunnel(this)
-            t.setVpnMode(false)
+            t.setVpnMode(true)
             tunnel = t
             step("Psiphon dialling method $currentMethod (startTunneling, ${entriesText.length} chars of server entries)…")
             t.startTunneling(entriesText)
@@ -1309,12 +1357,12 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         }
     }
 
-    /** Tear down only the controller (MLM escalateLadder). There is
-     *  no TUN to keep up in v1.11 (it does not exist until the
-     *  first onConnected). stop() blocks until the Go controller
-     *  has fully unwound, so this runs on the run thread,
-     *  never the UI. The method line above the library's own
-     *  "stopping Psiphon library" line names the caller: that
+    /** Tear down only the controller (MLM escalateLadder). The
+     *  TUN (v1.39: built before the dial) is torn down by the
+     *  run's fail/teardown, never here — stop() blocks until the
+     *  Go controller has fully unwound, so this runs on the run
+     *  thread, never the UI. The method line above the library's
+     *  own "stopping Psiphon library" line names the caller: that
      *  string lives in the repackaged wrapper
      *  (ca.psiphon.PsiphonTunnel.stopPsiphon(), javap-verified),
      *  so every such line in the next device log IS one of our
@@ -1420,20 +1468,30 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             fail("Psiphon connected but no SOCKS port was reported")
             return
         }
+        // v1.40 (#1): the judge starts HERE, BEFORE the bridge.
+        // It only needs the SOCKS port (checked above) — and the
+        // KyTx log proved the bridge delays it: Fastly's
+        // onConnected reached the judge 3.3 s late, after the
+        // Bunny run had already started, so its judge was stale
+        // the instant it started. A bridge failure after this
+        // point sets `stopped` (fail() -> teardownPsiphon), and
+        // the judge's own re-checks discard any verdict — so an
+        // early judge can never verdict a tunnel whose routing
+        // failed. The full judge contract is in startTunnelJudge.
+        step("Psiphon judging the tunnel with real traffic…")
+        startTunnelJudge()
         // Reconnect with the TUN already up: tun2proxy keeps
         // routing (MLM/Asha) — nothing to rebuild.
         if (bridged && tunFd >= 0) {
             log("Psiphon reconnected — tun2proxy still routing, nothing to do")
         } else {
-            // v1.11 (3bFt): the TUN is created HERE — after the
-            // first tunnel is up — never before the first dial.
-            // While a rung dialled, the device's DNS went direct
-            // (no TUN existed to capture it); only now does device
-            // traffic get a route, and it has a working SOCKS to
-            // go to. `connected` is set AFTER the bridge below, so
-            // a death inside this window is a bridge-window death
-            // (see onExiting), never a silent "connected".
-            if (!establishTun()) return // fail() already called inside
+            // v1.39 (B1): TUN-first — the TUN was built in
+            // startOneTunnel, before the dial. Reuse it here;
+            // establishTun() is only the fallback when the
+            // dial started without one (never on the normal path).
+            if (tunFd < 0) {
+                if (!establishTun()) return // fail() already called inside
+            }
             // Bridge the TUN to Psiphon's SOCKS (our Tun2proxyClient,
             // with Psiphon's port).
             val args = "tun2proxy --proxy socks5://127.0.0.1:$port " +
@@ -1459,34 +1517,14 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         // by the verify thread below) is the only run memory, and
         // its `rung` field holds this method.
 
-        // v1.25 (item 8) — the traffic probe starts NOW, IN
-        // PARALLEL with the region wait below (it used to start
-        // only AFTER the fixed 3.02 s wait). The SOCKS proxy is
-        // already listening here: onListeningSocksProxyPort fires
-        // before onConnected (a missing port fails above), and
-        // the probe talks to 127.0.0.1:port directly, not through
-        // the TUN. `connected|` is still written only when BOTH
-        // the probe passed AND the region arrived-or-wait-expired
-        // (startTrafficVerify's verdict thread waits for
-        // regionWaitDone). Verdict conditions unchanged (probe
-        // must pass; region only labels). Saves min(probe, 3.02 s).
-        // The exit stamp still waits for the region: the verify
-        // thread reads the code at verdict time, after the gate.
-        // v1.12 BSTa rule 6 — the status file does NOT say
-        // "connected" here. The library's "connected" is not
-        // proof of user traffic (BSTa: three connects, 0 user
-        // bytes on both torn-down tunnels, yet the button went
-        // green on this line). Real traffic through the WHOLE
-        // path (TUN -> tun2proxy -> SOCKS 10808 -> Psiphon ->
-        // WARP leg -> internet) is verified first, on its own
-        // thread; only a passing probe writes connected|, records
-        // the server and arms the heartbeat. A failing probe
-        // fails loudly and tears the tunnel down — never green
-        // on a dead path. Until the verdict lands the poller
+        // v1.40 (#1): the judge already started above, before
+        // the bridge — the verdict still lands on its own
+        // thread. `connected|` is written only when BOTH the
+        // judge passed AND the region arrived-or-wait-expired
+        // (the judge thread waits for regionWaitDone — see
+        // startTunnelJudge); until the verdict lands the poller
         // reads the previous state (connecting|), never
         // connected|.
-        step("Psiphon verifying real traffic through the tunnel…")
-        startTrafficVerify()
 
         // The exit region usually arrives a moment after this
         // callback; wait briefly so the status the poller reads
@@ -1502,21 +1540,45 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
     }
 
     /**
-     * v1.12 BSTa — the traffic gate (rule 6). Runs off the
-     * library callback thread: [ConnVerify.socksProbeDetailed]
-     * does a domain-form SOCKS CONNECT for a real host (remote
-     * DNS — the same standard the WARP judge uses), so a pass
-     * proves user traffic flows through the whole path, and the
-     * stage string names exactly where a fail died. Stamped
-     * with the run gen: a superseded run's verdict is ignored.
-     * On pass: trafficVerified, the status file says connected|,
-     * the server is recorded for the move-to-front audit, and
-     * the heartbeat is armed. On fail: fail() — loud, torn
-     * down, never green.
+     * v1.39 (F/B3) — freeport's judge, replacing the v1.12 gate.
+     * Runs off the library callback thread: a REAL HTTPS download
+     * through the live SOCKS proxy ([ConnVerify.downloadThroughSocks]:
+     * 2 MB / 2.5 s window, then an 8 s dead-check), so a pass proves
+     * user traffic flows through the whole path — and the stage
+     * string names exactly where a fail died. Stamped with the run's
+     * DURABLE identity (connect_gen + invocation — see below):
+     * a superseded run's verdict is ignored.
+     * On CARRIES: trafficVerified, the status file says connected|,
+     * the server is recorded for the move-to-front audit, and the
+     * heartbeat is armed. On DEAD: the tunnel is dropped AT ONCE —
+     * its lead edge IP is demoted (IP-level, ~10 min, so the next
+     * dial never re-dials it — the BA26 hole) and the status becomes
+     * failed|dead-tunnel-next|<ip>, so the main process's in-tap
+     * retry / ladder tries the NEXT candidate with the dead edge
+     * excluded. The tap NEVER fails outright on a dead tunnel.
      */
-    private fun startTrafficVerify() {
-        val myGen = runGen
+    private fun startTunnelJudge() {
+        // v1.40 (#1a): the judge is stamped with the run's
+        // DURABLE identity (connect_gen + invocation, from the
+        // start Intent — startedConnectGen /
+        // lastStartedInvocationId), NOT with the service-local
+        // runGen. runGen lives on the service INSTANCE and
+        // resets to 0 on every fresh instance (the service is
+        // destroyed + recreated between ladder tiers), so every
+        // run's judge read "gen 1" and the check could never
+        // tell a stale judge from the live one (KyTx: the live
+        // run was gen 6 invocation 7, the finishing judge
+        // claimed "gen 1"). A superseded run's judge has a
+        // different invocation (same tap) or gen (new tap).
+        val myGen = startedConnectGen
+        val myInvocationId = lastStartedInvocationId
         val port = activeSocksPort
+        // v1.40 (#1b): signal the main process that the judge
+        // is running — the tier wait extends the deadline once
+        // (the judge grace) for THIS run, so the tier timer
+        // cannot kill a live tunnel while the judge runs.
+        try { PsiphonConnect.writeJudgingSignal(this, myGen, myInvocationId) } catch (_: Exception) {}
+        try { log(JudgeGenPure.judgeStartedLogLine(myGen, myInvocationId)) } catch (_: Exception) {}
         // v1.23 — NO single target entry any more: the parallel
         // dial hands the library the whole ordered list, so
         // there is no "the entry this run dialled" to record.
@@ -1526,20 +1588,47 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         // stays for a stale v1.22 line — inert by its
         // `line in hexLines` guard.
         Thread({
-            val (ok, stage) = try {
-                ConnVerify.socksProbeDetailed(this, port)
+            val (firstBytes, secondBytes) = try {
+                ConnVerify.downloadThroughSocks(this, port)
             } catch (t: Throwable) {
-                false to "probe threw: ${t.message}"
+                null to null
             }
-            if (myGen != runGen || stopped) {
-                log("Psiphon traffic verify finished for a stale run (gen $myGen) — ignored")
+            if (!JudgeGenPure.isCurrentJudge(myGen, myInvocationId, startedConnectGen, lastStartedInvocationId) || stopped) {
+                log(JudgeGenPure.staleLogLine(myGen, myInvocationId, startedConnectGen, lastStartedInvocationId))
                 return@Thread
             }
-            if (!ok) {
-                log("Psiphon traffic verify FAILED at $stage — the tunnel carries no user traffic; failing loudly, never green")
-                fail("no user traffic through the tunnel ($stage) — connected but nothing loads")
+            // v1.41 (6RyQ): the probe is ONE look; the library counts
+            // all of the user's traffic. A tunnel whose library byte
+            // count proves it carries is never DEAD and never demoted
+            // (6RyQ: "DEAD … carried 0 bytes" while the library had
+            // counted 95917 received for that same tunnel).
+            val libraryRx = rxSinceConnect
+            val evidence = JudgeEvidencePure.verdict(firstBytes, secondBytes, libraryRx)
+            val verdict = if (evidence == JudgeEvidencePure.Verdict.DEAD)
+                FreeportJudgePure.JudgeVerdict.DEAD else FreeportJudgePure.JudgeVerdict.CARRIES
+            if (evidence == JudgeEvidencePure.Verdict.CARRIES_LIBRARY) {
+                log(JudgeEvidencePure.libraryKeptLogLine(firstBytes, secondBytes, libraryRx))
+            }
+            if (JudgeEvidencePure.shouldDemote(evidence) && verdict == FreeportJudgePure.JudgeVerdict.DEAD) {
+                // The tunnel connected but carried NOTHING (BA26:
+                // Fastly 0 received / 1755 sent, Bunny 0/0).
+                // Demote the edge that led this dial, then drop
+                // the tunnel and hand the main process the
+                // next-candidate marker.
+                val leadIp = leadEdgeIp()
+                val leadSni = leadEdgeSni()
+                if (leadIp != null) {
+                    try { PsiphonAutoScanner.recordIpFailure(this, leadIp) } catch (_: Exception) {}
+                    if (leadSni != null) {
+                        try { PsiphonAutoScanner.recordPairFailure(this, leadIp, leadSni) } catch (_: Exception) {}
+                    }
+                }
+                log(JudgeEvidencePure.deadLogLine(firstBytes, secondBytes, libraryRx, leadIp))
+                fail("dead-tunnel-next|${leadIp ?: ""}|connected but nothing loads — the tunnel carried no traffic; trying the next candidate")
                 return@Thread
             }
+            log("Psiphon tunnel judge: CARRIES — the tunnel carried real traffic " +
+                "(first look ${firstBytes ?: 0} bytes, dead-check ${secondBytes ?: 0} bytes)")
             // v1.25 (item 8): the probe ran in parallel with the
             // region wait — do NOT write `connected|` until the
             // region arrived or the wait expired, or the exit
@@ -1556,13 +1645,18 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                 }
             }
             // v1.19 (audit BUG-07): re-check IMMEDIATELY before
-            // writing the verdict — the probe takes seconds, and
+            // writing the verdict — the judge takes seconds, and
             // a disconnect in that window used to let this thread
             // write connected| + touch the heartbeat AFTER the
             // teardown (resurrecting a dead session). A verdict
             // written after the teardown started is discarded.
-            if (myGen != runGen || stopped || System.currentTimeMillis() < teardownStartMs) {
-                log("Psiphon traffic verify finished after the teardown started — verdict discarded (no resurrect)")
+            // v1.40 (#1a): the re-check is the durable identity
+            // too (a supersede during the region wait is the
+            // same stale verdict as one after the download).
+            val stillCurrent = JudgeGenPure.isCurrentJudge(myGen, myInvocationId, startedConnectGen, lastStartedInvocationId)
+            if (!stillCurrent || stopped || System.currentTimeMillis() < teardownStartMs) {
+                if (!stillCurrent) log(JudgeGenPure.staleLogLine(myGen, myInvocationId, startedConnectGen, lastStartedInvocationId))
+                else log("Psiphon tunnel judge finished after the teardown started — verdict discarded (no resurrect)")
                 return@Thread
             }
             trafficVerified = true
@@ -1577,7 +1671,8 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             // status always has a fresh heartbeat beside it.
             // v1.19 (audit BUG-07): the same re-check gates the
             // touch — a late touch resurrected dead sessions.
-            if (myGen == runGen && !stopped) {
+            // v1.40 (#1a): the durable identity, not runGen.
+            if (JudgeGenPure.isCurrentJudge(myGen, myInvocationId, startedConnectGen, lastStartedInvocationId) && !stopped) {
                 try { PsiphonConnect.touchHeartbeat(this) } catch (_: Exception) {}
             }
             try {
@@ -1603,19 +1698,56 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             armHeartbeat()
             // v1.28 (item 15): the live connection notification.
             startNotifTicker()
-        }, "psiphon-verify").apply { isDaemon = true; start() }
+        }, "psiphon-judge").apply { isDaemon = true; start() }
     }
 
     /**
-     * v1.12 BSTa — one cheap heartbeat probe: a single SOCKS
-     * CONNECT (domain form — remote DNS) + GET /generate_204
-     * through the live SOCKS, 5 s. True only when the tunnel
-     * answers with real traffic. (ConnVerify.socksSocket is the
-     * single-shot form of the same probe the gate uses.)
+     * v1.39 (F) — the edge IP that led this dial: the first CIDR
+     * IP of the config's preresolved map (the fastest / last-good
+     * pair is filed first, so the first CIDR is the edge the
+     * library's parallel workers drew first). Null when the dial
+     * carried no preresolved map (library-DNS last-resort dial).
+     */
+    private fun leadEdgeIp(): String? {
+        return try {
+            val m = Regex("\"DNSResolverPreresolvedIPAddressCIDRs\":\\{\"[^\"]+\":\\[\"([0-9.]+)/")
+                .find(currentConfigJson) ?: return null
+            m.groupValues.getOrNull(1)?.takeIf { it.isNotBlank() }
+        } catch (_: Exception) { null }
+    }
+
+    /** v1.39 (F) — the provider's configured SNI for the lead
+     *  edge's pair-failure record (the pair demotion needs an
+     *  SNI; the IP-level record is written regardless). */
+    private fun leadEdgeSni(): String? {
+        val provider = try { providerForMethod(currentMethod) } catch (_: Exception) { return null }
+        return try {
+            when (provider) {
+                PsiphonMethodsPure.CDN_AKAMAI -> PsiphonOptions.akamaiSni(this).ifBlank { null }
+                PsiphonMethodsPure.CDN_FASTLY -> PsiphonOptions.fastlySni(this).ifBlank { null }
+                PsiphonMethodsPure.CDN_BUNNY -> PsiphonOptions.bunnySni(this).ifBlank { null }
+                else -> PsiphonOptions.meekSni(this).ifBlank { null }
+            }
+        } catch (_: Exception) { null }
+    }
+
+    /**
+     * v1.12 BSTa — one cheap heartbeat probe. v1.39 (K): the probe
+     * now tries 443 / HTTPS FIRST (ProbeGatePure) — the old
+     * port-80-only probe could kill a tunnel whose egress blocks
+     * port 80 while passing 443 (real user traffic is
+     * overwhelmingly HTTPS on 443). The port-80 probe stays as the
+     * fallback. True only when the tunnel answers with real
+     * traffic on either port.
      */
     private fun quickProbe(): Boolean {
         val port = activeSocksPort
         if (port <= 0 || !connected || stopped) return false
+        // 443 / HTTPS first (K): a tunnel that carries 443 traffic
+        // must not be killed by an 80-only probe failure.
+        try {
+            if (ConnVerify.httpsProbeThroughSocks(this, port)) return true
+        } catch (_: Exception) {}
         val sock = try {
             ConnVerify.socksSocket(this, port, "www.gstatic.com", 80)
         } catch (_: Exception) {
@@ -1657,15 +1789,21 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      * while the session is verified: every [HEARTBEAT_MS] a fresh
      * traffic probe. A pass resets the failure count; the first
      * consecutive failure only warns and re-probes after
-     * [HEARTBEAT_RETRY_MS]; the second consecutive failure tears
-     * the run down, so green drops by itself (red/failed state +
-     * log line), never staying green on a dead tunnel. Stamped
-     * with the run gen — a superseded run's loop exits at once.
+     * [HEARTBEAT_RETRY_MS]; the third consecutive failure tears
+     * the run down (v1.39: freeport's 3-miss rule —
+     * FreeportJudgePure.TUNNEL_MISSES), so green drops by itself
+     * (red/failed state + log line), never staying green on a
+     * dead tunnel. Stamped with the run gen — a superseded run's
+     * loop exits at once.
      */
     private fun armHeartbeat() {
         val myGen = runGen
         Thread({
             var failures = 0
+            // v1.41: library-counted traffic since the last beat is
+            // proof of life too (the probe is one connection; the
+            // user's own traffic is counted by the library).
+            var lastBeatRx = rxSinceConnect
             while (myGen == runGen && !stopped && trafficVerified) {
                 try { Thread.sleep(HEARTBEAT_MS) } catch (_: InterruptedException) { return@Thread }
                 if (myGen != runGen || stopped || !trafficVerified) return@Thread
@@ -1686,9 +1824,18 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                     val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
                     pm?.isDeviceIdleMode == true
                 } catch (_: Exception) { false }
+                val beatRx = rxSinceConnect
+                val libraryAlive = JudgeEvidencePure.heartbeatAliveByLibrary(lastBeatRx, beatRx)
+                lastBeatRx = beatRx
                 if (quickProbe()) {
                     failures = 0
                     // v1.18 — a passing probe re-proves liveness.
+                    touchHeartbeatIfLive(myGen)
+                    continue
+                }
+                if (libraryAlive) {
+                    log("Psiphon heartbeat: probe failed but the library counted real traffic since the last beat — alive, not counted as a miss")
+                    failures = 0
                     touchHeartbeatIfLive(myGen)
                     continue
                 }
@@ -1710,9 +1857,16 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
                     }
                     failures++
                 }
-                log("Psiphon heartbeat: traffic probe failed twice in a row — the tunnel is dead; dropping green")
-                fail("tunnel stopped carrying traffic (heartbeat probe failed twice)")
-                return@Thread
+                // v1.39 (F): 3 misses = dead (freeport's rule —
+                // the old 2-miss kill tore down tunnels that were
+                // only briefly slow). Below 3, warn and re-probe
+                // on the next cadence.
+                if (failures >= FreeportJudgePure.TUNNEL_MISSES) {
+                    log("Psiphon heartbeat: traffic probe failed ${FreeportJudgePure.TUNNEL_MISSES} times in a row — the tunnel is dead; dropping green")
+                    fail("tunnel stopped carrying traffic (heartbeat probe failed ${FreeportJudgePure.TUNNEL_MISSES} times)")
+                    return@Thread
+                }
+                log("Psiphon heartbeat: traffic probe failed $failures times in a row — warning, re-checking in ${HEARTBEAT_MS / 1000}s")
             }
         }, "psiphon-heartbeat").apply { isDaemon = true; start() }
     }
@@ -1802,8 +1956,32 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      *  Throttled to one write per 2 s; totals, so the reader
      *  takes deltas. */
     override fun onBytesTransferred(sent: Long, received: Long) {
-        totalSent = sent
-        totalReceived = received
+        // v1.41 (6RyQ): the library hands PER-PERIOD DELTAS
+        // (tunnel-core tunnel.go: recentBytesSent/Received.Swap(0)
+        // per tick) — every reader of these fields and of
+        // psiphon_bytes.txt treats them as running totals, so
+        // accumulate (v1.19–v1.40 stored the last delta).
+        totalSent = JudgeEvidencePure.accumulate(totalSent, sent)
+        totalReceived = JudgeEvidencePure.accumulate(totalReceived, received)
+        if (everConnected) rxSinceConnect = JudgeEvidencePure.accumulate(rxSinceConnect, received)
+        val sent = totalSent
+        val received = totalReceived
+        // v1.40 (#1b): a ConnectedServer with TotalBytes
+        // received > 0 IS live — signal it ONCE, the first
+        // time it is seen (independent of the 2 s throttle
+        // below, and independent of the judge: the judge's
+        // download is not the only traffic the tunnel carries
+        // — KyTx's Akamai tunnel had received 30626 / sent
+        // 32848 at teardown while the judge had never
+        // verdicted). The main process extends the tier
+        // deadline once on this signal, so the tier timer
+        // stops for a live tunnel. `everConnected` gates it:
+        // bytes before onConnected belong to no tunnel.
+        if (everConnected && received > 0L && !liveBytesSignalled && TierLivePure.liveTunnelRecognised(true, received)) {
+            liveBytesSignalled = true
+            try { PsiphonConnect.writeLiveBytesSignal(this, startedConnectGen, lastStartedInvocationId, received, sent) } catch (_: Exception) {}
+            try { log("Psiphon live bytes — received $received / sent $sent — the tunnel carries traffic (tier timer stopped)") } catch (_: Exception) {}
+        }
         val now = System.currentTimeMillis()
         if (now - lastBytesWriteMs < 2_000L) return
         lastBytesWriteMs = now
@@ -1836,10 +2014,48 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
         // failures of it — the main process then rotates to another CDN
         // provider / method instead of waiting out the budget.
         if (waitingForMethod && singleServerFailFast.note(message)) {
+            // v1.35: a meek 404 kills on the first 404 (the fronted host is unrouted, not transient).
+            // v1.38 (item D): same for a meek 302 — the fronted host redirects, unrouted for meek.
+            val killWhy = when {
+                singleServerFailFast.lastKillWas404 -> "(meek HTTP 404 — fronted host unrouted) "
+                singleServerFailFast.lastKillWasUnrouted -> "(meek HTTP 302 — fronted host redirects, unrouted for meek) "
+                else -> "(meek closed / HTTP error from the CDN) "
+            }
             log("Psiphon method $currentMethod: the only candidate server failed ${singleServerFailFast.failures}× " +
-                "(meek closed / HTTP error from the CDN) — single server dead on this path; failing this attempt fast so the tap can rotate")
+                killWhy +
+                "— single server dead on this path; failing this attempt fast so the tap can rotate")
             singleServerFailed = true
             reportMethod(METHOD_EXITED)
+        }
+        // v1.35 (item B) — the per-candidate dial map: each
+        // ConnectingServer line carries the (preresolved IP, meek
+        // host) that candidate dials. v1.25's comment described
+        // this mapping but the code only read ConnectedServer
+        // lines (the winner) — so "failed to connect to <id>"
+        // never found an IP for a candidate that never connected
+        // (0 "meek failure" lines in logs c6Fc + mW6B).
+        // Latest-wins per ID, bounded (64).
+        if (message.contains("ConnectingServer:")) {
+            val tail = message.substringAfter(":").trim()
+            fun jsonStr(key: String): String =
+                Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"").find(tail)?.groupValues?.getOrNull(1).orEmpty()
+            val id = jsonStr("diagnosticID")
+            val pre = jsonStr("DNSPreresolved").replace("\\", "").trim()
+            val dial = jsonStr("meekDialAddress").replace("\\", "").trim()
+            if (id.isNotEmpty() && pre.isNotEmpty() &&
+                PsiphonOptionsPure.isValidIpOrCidr(pre) && !pre.contains(':') && !pre.contains('/')) {
+                diagnosticIpById[id] = pre
+                while (diagnosticIpById.size > 64) {
+                    diagnosticIpById.remove(diagnosticIpById.keys.first())
+                }
+                val sniHost = dial.substringBefore(':').trim()
+                if (sniHost.isNotEmpty() && PsiphonOptionsPure.isValidSniHost(sniHost)) {
+                    diagnosticPairById[id] = pre to sniHost
+                    while (diagnosticPairById.size > 64) {
+                        diagnosticPairById.remove(diagnosticPairById.keys.first())
+                    }
+                }
+            }
         }
         // v1.12 CxkM item 3 — the connected server's diagnostic
         // ID (and protocol token when the line names one), for
@@ -1903,6 +2119,37 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             if (!failedIp.isNullOrBlank()) {
                 try { PsiphonAutoScanner.recordMeekFailure(this, failedIp) } catch (_: Exception) {}
                 log("Psiphon meek failure: $failedIp (entry $failedId) — counted toward demotion")
+            }
+            // v1.35 (item B): the same failure demotes the PAIR
+            // (IP, meek host) for ~10 min — a meek 404 / 500 /
+            // closed pair is not re-dialled in the next tier or tap.
+            val failedPair = if (failedId.isNotEmpty()) diagnosticPairById[failedId] else null
+            if (failedPair != null) {
+                try { PsiphonAutoScanner.recordPairFailure(this, failedPair.first, failedPair.second) } catch (_: Exception) {}
+                log("Psiphon pair failure: ${failedPair.first} (${failedPair.second}, entry $failedId) — demoted ~10 min")
+            }
+        }
+        // v1.35 (item B) — connect-but-0-bytes (log c6Fc): a tunnel
+        // that connected and then reported TotalBytesTransferred
+        // 0/0 carried nothing — demote the pair that dialled it
+        // (the winner's ConnectedServer pair when the id matches,
+        // else the candidate map).
+        val totalBytes = ZeroByteTunnelPure.parseTotalBytes(message)
+        if (ZeroByteTunnelPure.isZeroByte(totalBytes)) {
+            val zeroId = totalBytes!!.diagnosticId
+            val zeroPair = if (zeroId == connectedDiagnosticId && connectedDnsPreresolved.isNotBlank() && connectedMeekDial.isNotBlank()) {
+                val host = connectedMeekDial.replace("\\", "").trim().substringBefore(':').trim()
+                val ip = connectedDnsPreresolved.replace("\\", "").trim()
+                if (PsiphonOptionsPure.isValidSniHost(host) && PsiphonOptionsPure.isValidIpOrCidr(ip) && !ip.contains(':') && !ip.contains('/')) ip to host else null
+            } else diagnosticPairById[zeroId]
+            if (zeroPair != null) {
+                try { PsiphonAutoScanner.recordPairFailure(this, zeroPair.first, zeroPair.second) } catch (_: Exception) {}
+                // v1.36 (item C): a tunnel that connected then carried
+                // 0 bytes condemns the IP itself, not just the pair —
+                // the same IP under another SNI is the same dead edge
+                // (log K7wS: 2.21.20.147 died under 15+ SNIs).
+                try { PsiphonAutoScanner.recordIpFailure(this, zeroPair.first) } catch (_: Exception) {}
+                log("Psiphon pair failure: ${zeroPair.first} (${zeroPair.second}, entry $zeroId) connected but transferred 0 bytes — demoted ~10 min")
             }
         }
         // v1.12 CxkM item 3 — move-to-front audit: the library
@@ -2053,20 +2300,19 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             log("Psiphon TUN requested after the run stopped — refused")
             return false
         }
-        if (!everConnected) {
-            // The ordering gate, enforced in code as well as by the
-            // call site: a TUN must never exist before the first
-            // onConnected.
-            fail("TUN requested before any Psiphon tunnel connected (ordering guard)")
-            return false
-        }
+        // v1.39 (B1): the v1.11 ordering gate is REMOVED — the TUN
+        // is now built BEFORE the first dial (MahsaNG: TUN-first),
+        // not after the first onConnected. The old gate ("a TUN
+        // must never exist before the first onConnected") was the
+        // 3bFt DNS-capture fix; the dial is protected
+        // (bindToDevice) and bypasses the TUN by construction,
+        // and the TUN-first values are MahsaNG's (UdpGwPure).
         val builder = Builder()
-            .setSession("Psiphon")
+            .setSession("Psiphon Tunnel")
             .setMtu(MTU)
-            .addAddress("10.0.0.2", 32)
+            .addAddress(UdpGwPure.TUN_ADDRESS, UdpGwPure.TUN_PREFIX)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("1.1.1.1")
-            .addDnsServer("8.8.8.8")
+            .addDnsServer(UdpGwPure.TUN_GATEWAY)
         // v1.19 (audit BUG-25): the per-app split tunnel, mirrored
         // from VpnClientService — the Psiphon TUN used to enforce
         // only "our package off the TUN" while WARP enforced the
@@ -2118,7 +2364,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
             fail("TUN fd invalid")
             return false
         }
-        step("TUN created after Psiphon connected (fd=$tunFd)")
+        step("TUN created before Psiphon dial (fd=$tunFd)")
         return true
     }
 
@@ -2364,7 +2610,7 @@ class PsiphonVpnService : VpnService(), PsiphonTunnel.HostService {
      *  stops and re-dials with the new exit filter, through the
      *  same WARP leg. onConnected takes its bridged-reuse branch
      *  (tun2proxy still routing), establishTun is skipped, and a
-     *  fresh startTrafficVerify writes the new status/stamp.
+     *  fresh tunnel judge writes the new status/stamp.
      *  Traffic IS interrupted while the old controller is down
      *  and the new region dials — only button-stays-green and
      *  TUN-stays-up are achievable. On failure the caller

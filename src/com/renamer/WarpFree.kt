@@ -2142,8 +2142,18 @@ object WarpFree {
         // clean list, so this is a belt-and-braces order).
         val winnerGw = priorityGateway?.trim().orEmpty()
             .ifBlank { loadAll(ctx).firstOrNull()?.gatewayIp.orEmpty() }
-        val priority = (listOf(winnerGw) + saved)
-            .map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        // v1.38 (item E): the background scan's cached TCP responders
+        // join the priority wave (log M8F4: on a fresh install the
+        // clean list is empty, but the fetch's own scan had already
+        // found 20 stable 162.159.x.x IPs — several outside the
+        // hardcoded GATEWAYS seeds — and the verify never probed them,
+        // then ran a redundant 3810-IP sweep to re-discover the same
+        // IPs). The cache is a fast prefs read; empty on a first tap
+        // before any sweep cached (the sweep fallback below still runs).
+        val scanResponders = try {
+            SharedScanner.cachedResponders(ctx, NetworkProfile.currentKey(ctx))
+        } catch (_: Exception) { emptyList() }
+        val priority = WarpVerifyCandidatesPure.priorityIps(winnerGw, saved, scanResponders)
         val seeds = GATEWAYS.filter { it.isNotBlank() && it !in priority }
         val snis = listOf(WarpReg.REG_HOST, WarpReg.DEVICES_HOST)
         val probeEnd = minOf(deadlineMs, System.currentTimeMillis() + 40_000L)
@@ -2365,7 +2375,15 @@ object WarpFree {
         if (identity?.masqueKeyValid() != true) {
             onProgress("در حال بررسی آی‌پی ثبت‌نام…", "Verifying the registration IP…")
             onProgressPct?.invoke(FetchProgress.percent("register", 0f))
-            val verified = verifyEnrollIpRegShaped(ctx, isCancelled, deadlineMs,
+            // v1.38 (item E): the verify runs on the REG-phase deadline,
+            // not the 240 s fetch deadline — its waves (probeEnd 40 s)
+            // + sweep fallback (45 s) could never fit the 45 s REG
+            // budget (log M8F4: waves ~38 s, sweep started, budget
+            // killed the fetch at ~47 s before any POST ran). The POST
+            // keeps one full worst-case leg set (24 s); the TOTAL REG
+            // budget is unchanged.
+            val verifyDeadlineMs = WarpVerifyBudgetPure.verifyDeadlineMs(startMs, deadlineMs)
+            val verified = verifyEnrollIpRegShaped(ctx, isCancelled, verifyDeadlineMs,
                 priorityGateway = if (privateDelivery) loadPrivateReviverRecord(ctx)?.gatewayIp else null)
             if (verified != null) {
                 enrollIp = verified.first
@@ -2374,9 +2392,17 @@ object WarpFree {
                 wlog(ctx, "آی‌پی ثبت‌نام تأیید شد: $enrollIp$sniNote.",
                     "Registration IP verified: $enrollIp$sniNote.")
             } else if (!vpnOn) {
-                return FetchResult.Failed(
-                    "هیچ آی‌پی تمیزی برای ثبت‌نام پیدا نشد؛ بعداً دوباره بزن.",
-                    "No clean IP found for registration; retry later.")
+                // v1.38 (item E): no clean IP verified — but the verify
+                // only tried the seed / clean-list / sweep IPs. The
+                // direct leg (system DNS -> a Cloudflare anycast IP
+                // the probe never tried) gets ONE bounded attempt
+                // instead of failing without ever POSTing (log M8F4:
+                // POST /v0a4471/reg never ran on any of the 3 taps).
+                // enrollIp stays the default below, so apiCallRouted
+                // tries the default-IP legs, then the direct leg — each
+                // capped at 8 s, and the outer REG budget caps the wait.
+                wlog(ctx, "هیچ آی‌پی تمیزی برای ثبت‌نام تأیید نشد؛ یک تلاش مستقیم (DNS سیستم) را امتحان می‌کنم.",
+                    "No clean IP verified for registration; trying one direct attempt (system DNS).")
             } else {
                 wlog(ctx, "هیچ آی‌پی تمیزی تأیید نشد؛ ثبت‌نام از مسیر VPN ادامه پیدا می‌کند.",
                     "No clean IP verified; registration continues via the VPN.")

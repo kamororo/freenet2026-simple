@@ -63,6 +63,25 @@ object PsiphonOptionsPure {
     const val PREF_CDN_EDGE_AKAMAI = "psiphon_cdn_edge_akamai"
     const val PREF_CDN_EDGE_FASTLY = "psiphon_cdn_edge_fastly"
     const val PREF_CDN_EDGE_BUNNY = "psiphon_cdn_edge_bunny"
+    // v1.39 (H/J) — the USER-entered edge IPs per provider, a
+    // SEPARATE store from the scan-filled PREF_CDN_EDGE_* lists,
+    // so the app can tell user values from scanned values (J:
+    // user values first, and the post-failure dialog must know
+    // which values were the user's). Written ONLY by the editor
+    // (and the confirm branch of the J dialog, which REPLACES them
+    // with the scan's result); the scan never writes these keys.
+    const val PREF_USER_EDGE_AKAMAI = "psiphon_user_edge_akamai"
+    const val PREF_USER_EDGE_FASTLY = "psiphon_user_edge_fastly"
+    const val PREF_USER_EDGE_BUNNY = "psiphon_user_edge_bunny"
+    const val PREF_USER_EDGE_CDNEDGE = "psiphon_user_edge_cdnedge"
+    // v1.39 (A #6) — the CDN protocols the user left enabled
+    // (comma-separated subset of TLS/HTTP/QUIC; empty = all three).
+    const val PREF_CDN_PROTOCOLS = "psiphon_cdn_protocols"
+    // v1.39 (A #13) — the TLS profile pick: "auto" (default,
+    // library picks one at random) or a named profile from
+    // SniPinPure.SUPPORTED_TLS_PROFILES.
+    const val PREF_TLS_PROFILE = "psiphon_tls_profile"
+    const val DEFAULT_TLS_PROFILE = "auto"
     const val PREF_AKAMAI_SNI = "psiphon_akamai_sni"
     const val PREF_FASTLY_SNI = "psiphon_fastly_sni"
     const val PREF_BUNNY_SNI = "psiphon_bunny_sni"
@@ -149,6 +168,25 @@ object PsiphonOptionsPure {
     /** Parse the CDN Edge IPs field (one per line or comma-separated). */
     fun parseCdnEdgeIps(raw: String): List<String> =
         raw.split('\n', ',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+
+    /** v1.39 (H) — the user-entered edge-IP store key for a provider
+     *  (the scan store is separate: see the PREF_USER_EDGE_* KDoc). */
+    fun userEdgePrefKey(provider: String): String = when (provider) {
+        PsiphonMethodsPure.CDN_AKAMAI -> PREF_USER_EDGE_AKAMAI
+        PsiphonMethodsPure.CDN_FASTLY -> PREF_USER_EDGE_FASTLY
+        PsiphonMethodsPure.CDN_BUNNY -> PREF_USER_EDGE_BUNNY
+        PsiphonMethodsPure.CDN_EDGE -> PREF_USER_EDGE_CDNEDGE
+        else -> PREF_USER_EDGE_CDNEDGE
+    }
+
+    /** v1.39 (H) — the SNI pref key for a provider (the meek SNI
+     *  is the cdnedge/auto pick's SNI). */
+    fun sniPrefKey(provider: String): String = when (provider) {
+        PsiphonMethodsPure.CDN_AKAMAI -> PREF_AKAMAI_SNI
+        PsiphonMethodsPure.CDN_FASTLY -> PREF_FASTLY_SNI
+        PsiphonMethodsPure.CDN_BUNNY -> PREF_BUNNY_SNI
+        else -> PREF_MEEK_SNI
+    }
 
     // v1.19 (audit BUG-56): cleanIpProvidersSummary DELETED — zero
     // production callers (the row was removed in v1.16); the

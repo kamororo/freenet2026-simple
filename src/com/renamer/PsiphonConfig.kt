@@ -191,11 +191,25 @@ object PsiphonConfig {
         // tactics (cdn seeds the FRONTED initial limit, 30
         // candidates); conduit keeps tactics ON.
         val tactics = PsiphonConfigPure.tacticsForMethod(method)
-        // v1.13: the meek SNI is NOT passed to the config any more —
-        // MeekTransformedHostName / MeekSNIServerName do not exist in
-        // tunnel-core 2.0.39, so the values never reached the library.
-        // The SNI settings still drive the scanner's TLS verification
-        // (PsiphonAutoScanner reads them from prefs directly).
+        // v1.40 (#2b): the SNI pin — CORRECTS the v1.13 claim
+        // above (the meek SNI "not passed to the config any
+        // more" because MeekTransformedHostName /
+        // MeekSNIServerName are not config keys). Those FIELD
+        // names are indeed not config keys — but the stock
+        // library HAS a mechanism: the hostname-transform
+        // keys (TransformHostNameProbability +
+        // CustomHostNameProbability + CustomHostNameRegexes,
+        // config.go:982-983, 1074-1076), which make the
+        // library generate the wire TLS SNI from the regex.
+        // With probability 1.0 + an exact-hostname regex the
+        // dial sends the user's SNI (SniTransformPure). The
+        // pin is computed for a cdn dial of ONE named
+        // provider only (auto / edge / direct never pin —
+        // one SNI must not leak onto another provider's
+        // entries) and gated on the dial entries actually
+        // being dialled. The SNI settings still drive the
+        // scanner's TLS verification too (PsiphonAutoScanner
+        // reads them from prefs directly).
         // v1.28 (item 14): the DIAL's exit wins over the stored pref —
         // ROOT CAUSE of log biRp 01:52:29–01:53:25: FI had no server,
         // PsiphonConnect fell back to auto (exitForDial = ""), but this
@@ -257,6 +271,21 @@ object PsiphonConfig {
         // buildConfigJsonForRung), so the Intent config and
         // the service's backstop rebuild can never disagree.
         val isolated = PsiphonConfigPure.isolatedDataRootSuffix(method, cdnProvider) != null
+        // v1.40 (#2b): the SNI pin for this dial — the user's
+        // SNI for the picked provider, gated on the dial
+        // entries (SniTransformPure.pinForDial). Null = no pin
+        // (auto / edge / direct, or no user SNI set) and the
+        // transform keys are omitted. The pin line is logged
+        // by the caller (PsiphonConnect) at dial time; the
+        // library's own ConnectingServer lines then show
+        // meekSNIServerName=<sni>.
+        val sniPin = if (method == PsiphonMethodsPure.METHOD_CDN) {
+            SniTransformPure.pinForDial(
+                PsiphonOptions.userSniForProvider(opts, cdnProvider),
+                cdnProvider,
+                dialEntries,
+            )
+        } else null
         return withPreresolvedProbability(PsiphonConfigPure.buildConfigJson(
             dataRootDirectory = dataRootDirectory(ctx, method, cdnProvider),
             localSocksPort = PsiphonOptions.localPort(opts),
@@ -269,11 +298,13 @@ object PsiphonConfig {
             // v1.27 (item 5): EVERY cdn pick is fronted-meek only
             // (v1.26 limited the edge pick alone; auto dialled
             // OSSH/SSH/QUIC on the fronted entries' direct IPs).
-            limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method) ?: limits.limitProtocols,
-            // v1.22 CORRECTION: cdn carries
+            // v1.39 (A #6): the limit is the user's ENABLED subset
+            // (all three by default — the old value).
+            limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method, PsiphonOptions.cdnProtocols(opts)) ?: limits.limitProtocols,
+            // v1.39 (B6): EVERY method carries
             // EstablishTunnelTimeoutSeconds=0 (MahsaNG — never
             // times out internally; our bounds are the per-entry
-            // slices + the loop deadline + CONNECT_TIMEOUT_MS).
+            // slices + the method timeout + CONNECT_TIMEOUT_MS).
             establishTimeoutSeconds = PsiphonConfigPure.establishTimeoutSecondsForMethod(
                 method, PsiphonConfigPure.ESTABLISH_TUNNEL_TIMEOUT_SECONDS),
             lanSharing = PsiphonOptions.lanSharing(opts),
@@ -298,6 +329,18 @@ object PsiphonConfig {
             // neither flag (byte-identical to v1.23).
             disableRemoteServerListFetcher = isolated,
             disableDslFetcher = isolated,
+            // v1.39 (G/B9): DisableReplay for the cdn dial — the
+            // 0-byte demotion must bite: BA26 re-dialled the
+            // demoted IP seconds later because the library's
+            // iterator held it as a replay candidate.
+            // v1.39 (A #13): LimitTLSProfiles — auto omits the
+            // field (the library picks a profile at random);
+            // a named profile emits a 1-element limit.
+            disableReplay = method == PsiphonMethodsPure.METHOD_CDN,
+            limitTlsProfiles = SniPinPure.limitTlsProfiles(PsiphonOptions.tlsProfile(opts)),
+            // v1.40 (#2b): the SNI pin (see above) — null
+            // omits the transform keys entirely.
+            sniPin = sniPin,
             // v1.27 (items 2–4): tight per-candidate timeouts.
             dialSpeed = PsiphonConfigPure.dialSpeedForMethod(method),
         ).let { json ->
@@ -357,8 +400,10 @@ object PsiphonConfig {
         val limits = PsiphonOptionsPure.resolveLimitsForMethod(method)
         // v1.17 item 6(b): tactics per method (see buildConfigJson).
         val tactics = PsiphonConfigPure.tacticsForMethod(method)
-        // v1.13: no meek SNI in the config (dead fields in 2.0.39 —
-        // see buildConfigJson above).
+        // v1.40 (#2b): the SNI pin — see buildConfigJson
+        // (the v1.13 "no meek SNI in the config" claim is
+        // corrected there: the transform keys ARE real).
+        // The pin is computed below, at the pure-builder call.
         val clean = PsiphonOptions.cleanIps(opts).split(',', '\n')
             .map { it.trim() }.filter { PsiphonOptionsPure.isValidIpOrCidr(it) }
         // v1.27 (item 6): [providerOverride] = the auto ladder's
@@ -385,6 +430,20 @@ object PsiphonConfig {
         // carries the SAME fetch switches. Read-only here:
         // dataRootDirectory mkdirs only, never wipes.
         val isolated = PsiphonConfigPure.isolatedDataRootSuffix(method, cdnProvider) != null
+        // v1.40 (#2b): the SNI pin — same mechanism as
+        // buildConfigJson (see its comment), except the
+        // backstop rebuild has NO dial-entry list: the gate
+        // falls back to provider + validity (SniTransformPure.
+        // pinForDial with an empty entry list). This is the
+        // service's backstop only — the Intent config is
+        // authoritative and carries the fully-gated pin.
+        val sniPin = if (method == PsiphonMethodsPure.METHOD_CDN) {
+            SniTransformPure.pinForDial(
+                PsiphonOptions.userSniForProvider(opts, cdnProvider),
+                cdnProvider,
+                dialEntries,
+            )
+        } else null
         val json = PsiphonConfigPure.buildConfigJson(
             dataRootDirectory = dataRootDirectory(ctx, method, cdnProvider),
             localSocksPort = PsiphonOptions.localPort(opts),
@@ -397,11 +456,13 @@ object PsiphonConfig {
             // v1.27 (item 5): EVERY cdn pick is fronted-meek only
             // (v1.26 limited the edge pick alone; auto dialled
             // OSSH/SSH/QUIC on the fronted entries' direct IPs).
-            limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method) ?: limits.limitProtocols,
-            // v1.22 CORRECTION: cdn carries
-            // EstablishTunnelTimeoutSeconds=0 (MahsaNG); other
-            // methods keep the caller's budget (the method
-            // timeout) as the establish timeout.
+            // v1.39 (A #6): the limit is the user's ENABLED subset
+            // (all three by default — the old value).
+            limitProtocols = PsiphonConfigPure.cdnLimitProtocols(method, PsiphonOptions.cdnProtocols(opts)) ?: limits.limitProtocols,
+            // v1.39 (B6): EVERY method carries
+            // EstablishTunnelTimeoutSeconds=0 (MahsaNG — never
+            // times out internally; our bounds are the method
+            // timeout + CONNECT_TIMEOUT_MS).
             establishTimeoutSeconds = PsiphonConfigPure.establishTimeoutSecondsForMethod(method, establishTimeoutSeconds),
             lanSharing = PsiphonOptions.lanSharing(opts),
             localHttpProxyPort = PsiphonOptions.httpPort(opts),
@@ -419,6 +480,14 @@ object PsiphonConfig {
             // same-provider; the shared config omits both.
             disableRemoteServerListFetcher = isolated,
             disableDslFetcher = isolated,
+            // v1.39 (G/B9): DisableReplay for the cdn dial (see
+            // buildConfigJson). v1.39 (A #13): LimitTLSProfiles
+            // (auto = omitted, named = 1-element limit).
+            disableReplay = method == PsiphonMethodsPure.METHOD_CDN,
+            limitTlsProfiles = SniPinPure.limitTlsProfiles(PsiphonOptions.tlsProfile(opts)),
+            // v1.40 (#2b): the SNI pin (see above) — null
+            // omits the transform keys entirely.
+            sniPin = sniPin,
             // v1.27 (items 2–4): tight per-candidate timeouts.
             dialSpeed = PsiphonConfigPure.dialSpeedForMethod(method),
         )

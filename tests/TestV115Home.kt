@@ -100,9 +100,12 @@ object TestV115Home {
         // HomeMethodLabelPure — warp + country → «وارپ+سایفون».
         // v1.19 (audit BUG-28): when CONNECTED the box shows the
         // LIVE method label, with the pref label as the fallback.
+        // v1.34 (UPDATED for v1.34): at rest the box shows the picked
+        // Psiphon sub-method + provider (pickedMethodLabel), not the
+        // bare HomeMethodLabelPure label.
         check("refreshHomeBoxes paints the method summary (homeMethodValue.text)",
             refreshBoxes.contains("homeMethodValue.text = liveLabel") &&
-                refreshBoxes.contains("?: HomeMethodLabelPure.label(method, homeExit(ctx), AppLanguage.isEnglish(ctx))"))
+                refreshBoxes.contains("?: pickedMethodLabel(method, homeExit(ctx))"))
 
         // ---------- 3. home scrolls ----------
         val onCreate = home.substringAfter("override fun onCreate")

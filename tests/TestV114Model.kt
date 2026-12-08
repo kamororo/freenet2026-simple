@@ -119,14 +119,16 @@ object TestV114Model {
         // v1.16 (item 10): the clean-IP-providers key is gone
         // (row + popup deleted at the user's order), so the
         // partition is 11/11/1 over 23 keys, not 11/12/1 over 24.
+        // v1.39 (A #6/#13): the CDN-protocol + TLS-profile keys
+        // join the cdn list, so the partition is 8/13/0 over 21.
         val direct = PsiphonMethodsPure.optionsForMethod("direct")
         val cdn = PsiphonMethodsPure.optionsForMethod("cdn")
         val conduit = PsiphonMethodsPure.optionsForMethod("conduit")
-        check("options partition sizes are 8/11/0 (v1.19: server-affinity, country-benchmark, pairing-link + the dual egress row deleted)",
-            direct.size == 8 && cdn.size == 11 && conduit.size == 0)
-        check("options partition union is all 19 option keys",
+        check("options partition sizes are 8/13/0 (UPDATED for v1.39: the CDN-protocol + TLS-profile keys join cdn; v1.19: server-affinity, country-benchmark, pairing-link + the dual egress row deleted)",
+            direct.size == 8 && cdn.size == 13 && conduit.size == 0)
+        check("options partition union is all 21 option keys (UPDATED for v1.39)",
             (direct + cdn + conduit).toSet() == PsiphonMethodsPure.ALL_OPTION_KEYS.toSet() &&
-                PsiphonMethodsPure.ALL_OPTION_KEYS.size == 19)
+                PsiphonMethodsPure.ALL_OPTION_KEYS.size == 21)
         check("options partition is disjoint (each option in exactly one method)",
             (direct + cdn + conduit).size == (direct + cdn + conduit).toSet().size)
         check("conduit options are empty (v1.19: pairing-link row deleted, audit BUG-44)",

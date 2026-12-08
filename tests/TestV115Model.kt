@@ -100,12 +100,12 @@ object TestV115Model {
         check("optionsForMethod(\"auto\") is the direct + cdn display union",
             PsiphonMethodsPure.optionsForMethod("auto") ==
                 PsiphonMethodsPure.OPTIONS_DIRECT + PsiphonMethodsPure.OPTIONS_CDN)
-        check("the 8/11/0 partition over the three concrete methods (v1.19: server-affinity, country-benchmark, pairing-link + the dual egress row removed, 23 → 19 keys)",
+        check("the 8/13/0 partition over the three concrete methods (UPDATED for v1.39: the CDN-protocol + TLS-profile keys join cdn, 19 → 21 keys; v1.19: server-affinity, country-benchmark, pairing-link + the dual egress row removed, 23 → 19 keys)",
             PsiphonMethodsPure.OPTIONS_DIRECT.size == 8 &&
-                PsiphonMethodsPure.OPTIONS_CDN.size == 11 &&
+                PsiphonMethodsPure.OPTIONS_CDN.size == 13 &&
                 PsiphonMethodsPure.OPTIONS_CONDUIT.size == 0 &&
                 (PsiphonMethodsPure.OPTIONS_DIRECT + PsiphonMethodsPure.OPTIONS_CDN +
-                    PsiphonMethodsPure.OPTIONS_CONDUIT).toSet().size == 19)
+                    PsiphonMethodsPure.OPTIONS_CONDUIT).toSet().size == 21)
 
         // ---------- 3. derived clean-IP providers (v1.19: DELETED, audit BUG-56) ----------
         check("cleanIpProvidersSummary is gone (deleted v1.19, audit BUG-56)",
@@ -137,8 +137,8 @@ object TestV115Model {
         }
         val knownBlock = psiphonPage.substringAfter("val knownOptionKeys = setOf(")
             .substringBefore(")")
-        check("OPTIONS_CDN parses to 11 symbolic keys from the live source",
-            cdnConsts.size == 11 && cdnKeys.size == 11)
+        check("OPTIONS_CDN parses to 13 symbolic keys from the live source (UPDATED for v1.39: + CDN-protocol + TLS-profile)",
+            cdnConsts.size == 13 && cdnKeys.size == 13)
         check("EVERY OPTIONS_CDN key (normalized) is in knownOptionKeys — zero unknown-key lines possible",
             cdnKeys.all { normalize(it) in knownBlock })
         // v1.16 (item 10): the fifth v1.14-dead key,
@@ -153,11 +153,13 @@ object TestV115Model {
                 psiphonPage.contains("optRow(\"cdnedgefastly\"") &&
                 psiphonPage.contains("optRow(\"cdnedgebunny\"") &&
                 psiphonPage.contains("optRow(\"bunnysni\""))
-        check("edge rows are read-only lists (showInfoDialog) with a re-scan path (the auto-scan row)",
-            psiphonPage.contains("fun showInfoDialog(") &&
-                psiphonPage.contains("showInfoDialog(ctx, \"Akamai Edge IPs\"") &&
-                psiphonPage.contains("showInfoDialog(ctx, \"Fastly Edge IPs\"") &&
-                psiphonPage.contains("showInfoDialog(ctx, \"Bunny Edge IPs\""))
+        check("edge rows open the per-provider IP editor (UPDATED for v1.39, H — the v1.15 read-only info dialogs are gone; the editor still offers a view-list action)",
+            psiphonPage.contains("showCdnIpEditor(ctx, PsiphonMethodsPure.CDN_AKAMAI, \"Akamai\")") &&
+                psiphonPage.contains("showCdnIpEditor(ctx, PsiphonMethodsPure.CDN_FASTLY, \"Fastly\")") &&
+                psiphonPage.contains("showCdnIpEditor(ctx, PsiphonMethodsPure.CDN_BUNNY, \"Bunny\")") &&
+                home.contains("private fun showCdnIpEditor(") &&
+                home.contains("CdnEditorPure.editIps") &&
+                home.contains("CdnEditorPure.EditOp.Reset"))
         check("Bunny SNI is editable text (validated like the other SNIs)",
             psiphonPage.contains("PsiphonOptions.bunnySni(ctx)") &&
                 psiphonPage.contains("PsiphonOptions.setBunnySni(ctx, v)"))

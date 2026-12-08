@@ -96,4 +96,27 @@ object HomeMethodLabelPure {
             else -> "سایفون"
         }
     }
+
+    /** v1.34: the method-box label for a Psiphon pick AT REST
+     *  (disconnected, not connecting): the STORED sub-method +
+     *  provider, so the box shows what the next tap will dial.
+     *  direct → «سایفون — مستقیم» / "Psiphon — direct";
+     *  cdn + provider → «سایفون — CDN fronting (Fastly)» (auto →
+     *  «خودکار» / "auto"); conduit → «سایفون + conduit»;
+     *  auto (the meta-method) → plain «سایفون» (no single honest
+     *  label — the auto test tries direct first, then cdn). */
+    fun pickedPsiphonLabel(subMethod: String, provider: String, english: Boolean): String {
+        val m = PsiphonMethodsPure.sanitizeMethodOrAuto(subMethod)
+        return when (m) {
+            PsiphonMethodsPure.METHOD_DIRECT -> if (english) "Psiphon — direct" else "سایفون — مستقیم"
+            PsiphonMethodsPure.METHOD_CDN -> {
+                val p = PsiphonMethodsPure.sanitizeCdnProvider(provider)
+                val name = if (p == PsiphonMethodsPure.CDN_AUTO) (if (english) "auto" else "خودکار")
+                else PsiphonMethodsPure.providerDisplayName(p)
+                if (english) "Psiphon — CDN fronting ($name)" else "سایفون — CDN fronting ($name)"
+            }
+            PsiphonMethodsPure.METHOD_CONDUIT -> "سایفون + conduit"
+            else -> "سایفون"
+        }
+    }
 }

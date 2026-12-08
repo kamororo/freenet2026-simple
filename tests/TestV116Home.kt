@@ -70,17 +70,21 @@ object TestV116Home {
         check("psiphonSummary knows the CDN Edge IPs provider label",
             home.contains("PsiphonMethodsPure.CDN_EDGE -> L(\"CDN Edge IPs\""))
 
-        // ---------- 7. five provider choices + scan on pick ----------
+        // ---------- 7. five provider choices + NO scan on pick ----------
+        // v1.39 (I): the v1.16 runProviderScan is DELETED — picking
+        // a provider only SAVES the pick; the scan runs only on
+        // the explicit scan tap (settings row or home picker icon).
         val picker = home.substringAfter("fun showCdnProviderPicker()")
             .substringBefore("// v1.14 — every option below renders only")
         check("the CDN provider picker has FIVE choices, CDN Edge IPs last",
             picker.contains("PsiphonMethodsPure.CDN_EDGE") &&
                 picker.contains("L(\"CDN Edge IPs\", \"CDN Edge IPs\")") &&
                 picker.contains("PsiphonMethodsPure.CDN_AUTO, PsiphonMethodsPure.CDN_AKAMAI,"))
-        check("picking a provider triggers its scan (runProviderScan) with progress → scan status + refreshRows",
-            home.contains("fun runProviderScan(provider: String)") &&
-                home.contains("PsiphonAutoScanner.scanCdnProvider(ctx, provider,") &&
-                home.contains("runProviderScan(keys[which])"))
+        check("picking a provider only SAVES the pick — no scan is triggered (UPDATED for v1.39, I: runProviderScan deleted)",
+            !home.contains("fun runProviderScan(provider: String)") &&
+                !home.contains("runProviderScan(keys[which])") &&
+                picker.contains("PsiphonOptions.setCdnProvider(ctx, keys[which])") &&
+                picker.contains("refreshRows()"))
         check("cdnProviderLabel knows the CDN Edge IPs label",
             home.contains("PsiphonMethodsPure.CDN_EDGE -> L(\"CDN Edge IPs\", \"CDN Edge IPs\")"))
 

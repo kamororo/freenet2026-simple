@@ -288,6 +288,11 @@ object PsiphonMethodsPure {
         PsiphonOptionsPure.PREF_MEEK_SNI,
         PsiphonOptionsPure.PREF_CLEAN_IPS,
         PsiphonOptionsPure.PREF_CLEAN_IP_MAX,
+        // v1.39 A6/A13: the CDN protocol toggles + the TLS
+        // profile pick — MahsaNG options, ported via
+        // CdnProtocolPure and SniPinPure.
+        PsiphonOptionsPure.PREF_CDN_PROTOCOLS,
+        PsiphonOptionsPure.PREF_TLS_PROFILE,
     )
 
     /** Option keys shown in settings for the "conduit" method.

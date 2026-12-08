@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 30 (UPDATED for v1.29)", manifest.contains("android:versionCode=\"34\""))
-        check("manifest versionName 1.29 (UPDATED for v1.29)", manifest.contains("android:versionName=\"1.33\""))
+        check("manifest versionCode 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"42\""))
+        check("manifest versionName 1.40 (UPDATED for v1.40)", manifest.contains("android:versionName=\"1.41\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1468,7 +1468,7 @@ object TestMainSimple {
         // ---------- v1.9: Psiphon config (copied values) ----------
         check("psiphon: placeholders are MLM/Asha's",
             PsiphonConfigPure.PROPAGATION_CHANNEL_ID == "FFFFFFFFFFFFFFFF" &&
-                PsiphonConfigPure.SPONSOR_ID == "1111111111111111")
+                PsiphonConfigPure.SPONSOR_ID == "FFFFFFFFFFFFFFFF")
         check("psiphon: signature keys copied",
             PsiphonConfigPure.REMOTE_SERVER_LIST_SIGNATURE_PUBLIC_KEY.startsWith("MIICIDANBgkqhkiG9w0BAQEFAAOCAg0AMIICCAKCAgEAt7Ls") &&
                 PsiphonConfigPure.SERVER_ENTRY_SIGNATURE_PUBLIC_KEY == "sHuUVTWaRyh5pZwy4UguSgkwmBe0EHtJJkoF5WrxmvA=" &&
@@ -1509,7 +1509,7 @@ object TestMainSimple {
             run {
                 val json = PsiphonConfigPure.buildConfigJson("/files")
                 json.contains("\"PropagationChannelId\":\"FFFFFFFFFFFFFFFF\"") &&
-                    json.contains("\"SponsorId\":\"1111111111111111\"") &&
+                    json.contains("\"SponsorId\":\"FFFFFFFFFFFFFFFF\"") &&
                     json.contains("\"LocalSocksProxyPort\":10808") &&
                     json.contains("\"EgressRegion\":\"\"") &&
                     json.contains("\"DeviceRegion\":\"IR\"") &&
@@ -1574,12 +1574,12 @@ object TestMainSimple {
                 PsiphonMethodsPure.timeoutLine(60, "").contains("last known state:") &&
                 PsiphonMethodsPure.timeoutLine(60, "").contains("never sent its start heartbeat") &&
                 PsiphonMethodsPure.timeoutLine(60, "") != "Psiphon: connect timed out after 60s")
-        check("methods v1.14: options partition — every option key in exactly one method list (8/11/0; v1.19 removed server-affinity, country-benchmark, pairing-link AND the dual egress row, 23 → 19 keys)",
+        check("methods v1.14: options partition — every option key in exactly one method list (8/13/0; UPDATED for v1.39: the CDN-protocol + TLS-profile keys join cdn, 19 → 21 keys; v1.19 removed server-affinity, country-benchmark, pairing-link AND the dual egress row, 23 → 19 keys)",
             PsiphonMethodsPure.OPTIONS_DIRECT.size == 8 &&
-                PsiphonMethodsPure.OPTIONS_CDN.size == 11 &&
+                PsiphonMethodsPure.OPTIONS_CDN.size == 13 &&
                 PsiphonMethodsPure.OPTIONS_CONDUIT.size == 0 &&
-                PsiphonMethodsPure.ALL_OPTION_KEYS.size == 19 &&
-                PsiphonMethodsPure.ALL_OPTION_KEYS.distinct().size == 19 &&
+                PsiphonMethodsPure.ALL_OPTION_KEYS.size == 21 &&
+                PsiphonMethodsPure.ALL_OPTION_KEYS.distinct().size == 21 &&
                 PsiphonMethodsPure.optionsForMethod("cdn") == PsiphonMethodsPure.OPTIONS_CDN &&
                 PsiphonMethodsPure.optionsForMethod("conduit") == PsiphonMethodsPure.OPTIONS_CONDUIT &&
                 PsiphonMethodsPure.optionsForMethod("bogus") == PsiphonMethodsPure.OPTIONS_DIRECT)
@@ -1688,8 +1688,8 @@ object TestMainSimple {
             buildSh.contains("psiphon-classes.jar") &&
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
-        check("build.sh header is v1.29 / code 30 (UPDATED for v1.29)",
-            buildSh.contains("v1.33, code 34"))
+        check("build.sh header is v1.40 / code 41 (UPDATED for v1.40)",
+            buildSh.contains("v1.41, code 42"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,
@@ -1948,20 +1948,21 @@ object TestMainSimple {
                 // on IDs (same channel placeholder; sponsor is MLM's
                 // 1111… placeholder — both format-checked only),
                 // diagnostics, the fallback DNS list and the data root.
-                // Deliberate differences (ladder needs them): timeout
-                // 120/rung budgets instead of 0, per-rung protocol
-                // limits instead of auto/normal, and the (now honest)
-                // preresolved map instead of none.
+                // Deliberate differences: per-rung protocol limits
+                // instead of auto/normal, and the (now honest)
+                // preresolved map instead of none. (UPDATED for
+                // v1.39, B6: the timeout is 0 for all methods now —
+                // the old "ladder needs 120" is gone with the ladder.)
                 val json = PsiphonConfigPure.buildConfigJson(
                     "/files/psiphon_data",
                     limitProtocols = PsiphonConfigPure.PROTOCOLS_MAHSA_NORMAL)
                 json.contains("\"PropagationChannelId\":\"FFFFFFFFFFFFFFFF\"") &&
-                    json.contains("\"SponsorId\":\"1111111111111111\"") &&
+                    json.contains("\"SponsorId\":\"FFFFFFFFFFFFFFFF\"") &&
                     json.contains("\"EmitDiagnosticNotices\":true") &&
                     json.contains("\"EmitBytesTransferred\":true") &&
                     json.contains("\"DNSResolverAlternateServers\":[\"1.1.1.1\",\"1.0.0.1\",\"8.8.8.8\",\"8.8.4.4\"]") &&
                     json.contains("\"DataRootDirectory\":\"/files/psiphon_data\"") &&
-                    json.contains("\"EstablishTunnelTimeoutSeconds\":120") &&
+                    json.contains("\"EstablishTunnelTimeoutSeconds\":0") &&
                     json.contains("\"LimitTunnelProtocols\":[\"SSH\",\"OSSH\",\"TLS-OSSH\",\"QUIC-OSSH\",\"SHADOWSOCKS-OSSH\"]")
             })
         check("v1.13 data root: the Android side uses filesDir/psiphon_data (MahsaNG's path, mkdirs'd)",
@@ -2021,7 +2022,7 @@ object TestMainSimple {
             autoScanner.contains("outcome.meekSni?.let { PsiphonOptions.setMeekSni") &&
                 autoScanner.contains("outcome.cleanIps.isNotEmpty()") &&
                 autoScanner.contains("nothing verified — previous values kept"))
-        check("v1.11 settings: auto-scan row + first-open auto-run behind the scanned-once flag",
+        check("v1.11 settings (UPDATED for v1.39): auto-scan row runs ONLY on the explicit tap (the first-open auto-run is deleted); the scanned-once flag still exists",
             homeActivity.contains("اسکن خودکار") &&
                 homeActivity.contains("PsiphonAutoScanner.scanAndFill") &&
                 homeActivity.contains("PsiphonOptions.autoScanned(ctx)") &&
@@ -2165,13 +2166,14 @@ object TestMainSimple {
         // --- anchors: the Android service implements the same rules ---
         val psiphonSvc = read("src/com/renamer/PsiphonVpnService.kt")
         val psiphonConnect = read("src/com/renamer/PsiphonConnect.kt")
-        check("v1.11 service: the TUN is created only in onConnected (no TUN-first step in runLadder)",
+        check("v1.39 service (UPDATED for v1.39): TUN-FIRST — startOneTunnel builds the TUN before startTunneling, setVpnMode(true) (the v1.11 onConnected-only TUN is gone)",
             psiphonSvc.contains("private fun establishTun(): Boolean") &&
-                psiphonSvc.contains("TUN created after Psiphon connected (fd=") &&
-                !psiphonSvc.contains("TUN created before Psiphon (fd="))
-        check("v1.11 service: runLadder never builds a TUN (one Builder site, in establishTun)",
+                psiphonSvc.contains("TUN created before Psiphon dial (fd=") &&
+                psiphonSvc.contains("t.setVpnMode(true)") &&
+                !psiphonSvc.contains("TUN created after Psiphon connected (fd="))
+        check("v1.11 service (UPDATED for v1.39): runLadder never builds a TUN (one Builder site, in establishTun); the dial is TUN-first",
             !psiphonSvc.substringAfter("private fun runLadder").substringBefore("private fun startOneTunnel").contains("Builder()") &&
-                psiphonSvc.contains("dialling with no TUN (SOCKS only"))
+                psiphonSvc.contains("TUN-first (v1.39: the TUN is created in startOneTunnel before the dial)"))
         check("v1.11 service: connected is set only after the bridge (never a silent connected)",
             psiphonSvc.indexOf("armTunWatchdog(tunFd, runGen)") < psiphonSvc.indexOf("connected = true"))
         // v1.17 (item 2): adoptFd closes the EXACT fd — fromFd
@@ -2377,12 +2379,13 @@ object TestMainSimple {
                 psiphonSvc.contains("val liveSession = connected || bridged || tunFd >= 0 || tunnel != null"))
         check("v1.12 service: fresh-run leak-close when a TUN is still open at startLadder",
             psiphonSvc.contains("stale TUN fd") && psiphonSvc.contains("leak close, BSTa"))
-        check("v1.12 service: green waits for the real-traffic probe (verify thread + heartbeat)",
-            psiphonSvc.contains("Psiphon verifying real traffic through the tunnel") &&
-                psiphonSvc.contains("private fun startTrafficVerify()") &&
-                psiphonSvc.contains("ConnVerify.socksProbeDetailed(this, port)") &&
+        check("v1.12 service (UPDATED for v1.39): green waits for the freeport judge (real-traffic download through the tunnel) + heartbeat",
+            psiphonSvc.contains("private fun startTunnelJudge()") &&
+                psiphonSvc.contains("ConnVerify.downloadThroughSocks(this, port)") &&
+                psiphonSvc.contains("ConnVerify.httpsProbeThroughSocks(this, port)") &&
                 psiphonSvc.contains("private fun armHeartbeat()") &&
-                psiphonSvc.contains("Psiphon heartbeat: traffic probe failed twice in a row"))
+                psiphonSvc.contains("traffic probe failed") &&
+                !psiphonSvc.contains("private fun startTrafficVerify()"))
         check("v1.12 service: the region rewrite is gated on trafficVerified (no green before the probe)",
             psiphonSvc.contains("if (connected && trafficVerified)"))
         check("v1.12 service: fail-fast + move-to-front audit in the diagnostic hub",
@@ -2404,10 +2407,11 @@ object TestMainSimple {
             tunClient.contains("START_ACK_TIMEOUT_MS") &&
                 tunClient.contains("waiting for start ack") &&
                 tunClient.contains("start ack timed out"))
-        check("v1.12 connect: entry guard probes a status that already says connected (already-connected vs stale)",
-            psiphonConnect.contains("already connected (traffic verified through the live session)") &&
-                psiphonConnect.contains("stale session; stopping it and connecting fresh") &&
-                psiphonConnect.contains("ConnVerify.socksProbeDetailed(ctx, PsiphonOptions.localPort(ctx))"))
+        check("v1.12 connect (UPDATED for v1.39): entry guard is heartbeat-fresh — no SOCKS probe before the dial (already-connected vs stale)",
+            psiphonConnect.contains("already connected (heartbeat fresh") &&
+                psiphonConnect.contains("stale session; stopping it and connecting fresh (no probe)") &&
+                psiphonConnect.contains("fun isHeartbeatFresh") &&
+                !psiphonConnect.contains("ConnVerify.socksProbeDetailed(ctx, PsiphonOptions.localPort(ctx))"))
         check("v1.12 connect: last verified server is recorded + read back, and the scan values are logged at start",
             psiphonConnect.contains("LAST_SERVER_FILE") &&
                 psiphonConnect.contains("fun recordLastServer") &&
@@ -2433,10 +2437,11 @@ object TestMainSimple {
                 home.contains("گزینهٔ اضافه‌ای ندارد") &&
                 !home.contains("RUNG_CLEAN_IP") &&
                 !home.contains("PsiphonOptions.setMethod(ctx, keys[which])"))
-        check("v1.12 settings: auto-scan runs by itself only when the VPN is off, and says it waits otherwise",
-            home.contains("val vpnOff = !SimpleConnect.isConnected(ctx)") &&
-                home.contains("منتظر خاموش شدن VPN") &&
-                home.contains("if (!PsiphonOptions.autoScanned(ctx) || !fieldsFilled) runScan?.invoke()"))
+        check("v1.12 settings (UPDATED for v1.39): NO auto-scan on settings open any more — the scan runs only on the explicit scan tap; the row still says it waits while the VPN is on",
+            home.contains("منتظر خاموش شدن VPN") &&
+                home.contains("NO auto-scan when this page opens") &&
+                !home.contains("if (!PsiphonOptions.autoScanned(ctx) || !fieldsFilled) runScan?.invoke()") &&
+                !home.contains("val vpnOff = !SimpleConnect.isConnected(ctx)"))
         check("v1.12 settings: the scan row reports the full result (clean · edge · SNIs)",
             home.contains("اسکن شد: \$clean آی‌پی تمیز · \$edge آی‌پی CDN · \$snis SNI"))
 
@@ -2771,6 +2776,95 @@ object TestMainSimple {
         // coarse→fine network-key fallback, no replayed service-log lines;
         // 1.33/34).
         TestV133Model.main(arrayOf())
+
+        // ---------- v1.34 suite ----------
+        // TestV134Model (Psiphon pin lock — rotation only on auto, the
+        // pinned failure names the provider; the home two-step Psiphon
+        // picker; the at-rest picked label; 1.34/35).
+        TestV134Model.main(arrayOf())
+        TestV134Home.main(arrayOf())
+
+        // ---------- v1.35 suite ----------
+        // TestV135Model (CDN pair diversification — live-DNS anycast
+        // pairs filed alongside scanned pairs, per-IP cap 3,
+        // live-DNS always included; pair + provider demotion memory
+        // (~10 min: connect-but-0-bytes, meek 404/500); meek-404
+        // instant-kill on single-server runs; CDN tier budgets 12 s;
+        // 1.35/36).
+        TestV135Model.main(arrayOf())
+
+        // ---------- v1.36 suite ----------
+        // TestV136Model (DoH-based pair discovery — cloudflare-dns.com
+        // + dns.google, ~3 s each, silent fallback; fail fast on 0
+        // verified pairs — a tier / pinned provider with no verified
+        // pair is NOT dialled; per-IP demotion — an IP failing meek
+        // under 2+ SNIs, or a connect-but-0-bytes tunnel, demotes the
+        // IP itself, and the per-SNI floor never re-admits a demoted
+        // IP; 1.36/37).
+        TestV136Model.main(arrayOf())
+
+        // ---------- v1.37 suite ----------
+        // TestV137Model (scan streams verified edge IPs into the
+        // store AS SOON AS verified, under the store lock, logged;
+        // the sync-scan guard is released only when the background
+        // scan actually finishes; the edge pick skips the store
+        // gate when the store is empty; ONE bounded last-resort
+        // dial on library DNS (10 s) instead of the absolute
+        // 0-pair fail-fast, so a fresh install can connect via CDN;
+        // DoH observability — every attempt logged; the pair verify
+        // resolves the dial SNIs over DNS (DoH first) as its only
+        // candidates on an empty store; 1.37/38).
+        TestV137Model.main(arrayOf())
+
+        // ---------- v1.38 suite ----------
+        // TestV138Model (pair-verify regression: the verify's
+        // demotion floor restores the least-suspect pairs for the
+        // TLS check when the filters would leave 0 candidates, and
+        // a fresh set skips the verify only with >= 3 pairs on
+        // >= 2 IPs; the pinned 0-pair dial takes the ONE bounded
+        // last-resort dial; dial SNIs resolve in parallel with a
+        // 10-min negative-DNS cache; meek HTTP 302 kills a
+        // single-server run like a 404; WARP: the enroll-IP verify
+        // runs on the REG-phase deadline and probes the scan's
+        // cached responders, a failed verify falls through to ONE
+        // direct registration attempt, and the failure line names
+        // the real phase; 1.38/39).
+        TestV138Model.main(arrayOf())
+
+        // ---------- v1.39 suite ----------
+        // TestV139Model (MahsaNG/freeport ports: SponsorId FFFF,
+        // establish-timeout 0 for all methods, CDN-protocol toggles,
+        // TLS profile via LimitTLSProfiles; fast-connect path —
+        // heartbeat-fresh entry guard, no list refresh / pair-verify
+        // join / DoH on the connect path; tested-only admission —
+        // bare TLS never admits; fresh 479-entry bundle, servers-40;
+        // freeport judge — dead tunnel tries the NEXT candidate;
+        // 0-byte demotion bites immediately; per-provider user-IP
+        // editor; conditional manual scan; failed-connect-with-user-
+        // values dialog; 443/HTTPS probe gate; TUN-first +
+        // setVpnMode(true); 1.39/40).
+        TestV139Model.main(arrayOf())
+
+        // ---------- v1.40 suite ----------
+        // TestV140Model (KyTx judge fix: durable judge identity
+        // (connect_gen + invocation), judge before the bridge,
+        // live tunnel (ConnectedServer + received > 0) stops the
+        // tier timer (judge/live-bytes signals, +15 s grace once);
+        // user IP + user SNI reach the dial — user pairs bypass
+        // demotion + tested-only admission (TLS/meek-probe are
+        // evidence, logged, never a gate), re-derived fresh per
+        // dial, pinned into map selection, counted for tier
+        // coverage; user SNI as the wire TLS SNI via the stock
+        // hostname-transform keys; 1.40/41).
+        TestV140Model.main(arrayOf())
+
+        // ---------- v1.41 suite ----------
+        // TestV141Model (6RyQ false-DEAD judge fix: the look's own
+        // deadline governs SOCKS connect / TLS handshake / reads,
+        // handshake = proof, library-counted bytes >= 8 KiB never
+        // DEAD / never demoted (judge + heartbeat), byte deltas
+        // accumulated; 1.41/42, Hark key).
+        TestV141Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

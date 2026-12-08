@@ -99,8 +99,8 @@ PASS: split injectWgConf: bypass excludes own + picks
 PASS: split injectWgConf: only with no picks changes nothing
 PASS: split injectWgConf: only lists picks only
 PASS: manifest package is com.renamer.simplevpn
-PASS: manifest versionCode 30 (UPDATED for v1.29)
-PASS: manifest versionName 1.29 (UPDATED for v1.29)
+PASS: manifest versionCode 41 (UPDATED for v1.40)
+PASS: manifest versionName 1.40 (UPDATED for v1.40)
 PASS: manifest label is FreeNet2026(simple) (v1.26 rename)
 PASS: build.sh writes app_name FreeNet2026(simple) (v1.26)
 PASS: build.sh writes the v1.26 debug + unsigned-aligned APKs
@@ -359,7 +359,7 @@ PASS: regions: live union surfaces a non-bundled country
 PASS: methods v1.14: exactly three methods, timeouts 45/240/90 + 8s watchdog, unknown sanitises to direct
 PASS: psiphon v1.9-fix: region is a filter on every method, never a wait (v1.14: no rung timeouts any more)
 PASS: psiphon v1.9-fix: timeout line always carries the last known state, never a bare timeout
-PASS: methods v1.14: options partition — every option key in exactly one method list (8/11/0; v1.19 removed server-affinity, country-benchmark, pairing-link AND the dual egress row, 23 → 19 keys)
+PASS: methods v1.14: options partition — every option key in exactly one method list (8/13/0; UPDATED for v1.39: the CDN-protocol + TLS-profile keys join cdn, 19 → 21 keys; v1.19 removed server-affinity, country-benchmark, pairing-link AND the dual egress row, 23 → 19 keys)
 PASS: methods v1.14: limits resolve per method (MahsaNG sets, verbatim)
 PASS: options: port validation (Asha's rules)
 PASS: options: SNI / IP / pairing-link validators
@@ -376,7 +376,7 @@ PASS: psiphon v1.9-fix: service logs to its own file (never AppLog across proces
 PASS: psiphon v1.9-fix: auto diagnoses a post-enrollment fetch abort and retries once (cancel is never retried)
 PASS: manifest has the :psiphon service (own process, not exported)
 PASS: build.sh wires the repackaged psiphon classes + asset
-PASS: build.sh header is v1.29 / code 30 (UPDATED for v1.29)
+PASS: build.sh header is v1.40 / code 41 (UPDATED for v1.40)
 PASS: v1.12 Lantern source files are deleted
 PASS: v1.12 liblantern.so is gone from jniLibs
 PASS: v1.12 zero 'lantern' string in shipped code/UI/assets
@@ -427,7 +427,7 @@ PASS: v1.11 TLS: a non-answering IP is rejected
 PASS: v1.11 contract: preResolveFrontingHosts exists with the exact signature for the TUN worker
 PASS: v1.11 contract: preResolve resolves over direct DNS and writes the edge IPs
 PASS: v1.11 scanner: writes ONLY verified values (setters behind the verified outcome)
-PASS: v1.11 settings: auto-scan row + first-open auto-run behind the scanned-once flag
+PASS: v1.11 settings (UPDATED for v1.39): auto-scan row runs ONLY on the explicit tap (the first-open auto-run is deleted); the scanned-once flag still exists
 PASS: v1.11 settings: scanning runs off the main thread, progress returns on the UI thread
 PASS: v1.11 options: the scanned-once flag exists
 PASS: v1.11 pure file stays Android-free (the JVM suite compiles it)
@@ -477,8 +477,8 @@ PASS: v1.11 onConnected after the run stopped is refused
 PASS: v1.11 watchdog disarms on a healthy tunnel
 PASS: v1.11 watchdog tears down a TUN whose tunnel is gone
 PASS: v1.11 watchdog tears down a TUN with no established tunnel
-PASS: v1.11 service: the TUN is created only in onConnected (no TUN-first step in runLadder)
-PASS: v1.11 service: runLadder never builds a TUN (one Builder site, in establishTun)
+PASS: v1.39 service (UPDATED for v1.39): TUN-FIRST — startOneTunnel builds the TUN before startTunneling, setVpnMode(true) (the v1.11 onConnected-only TUN is gone)
+PASS: v1.11 service (UPDATED for v1.39): runLadder never builds a TUN (one Builder site, in establishTun); the dial is TUN-first
 PASS: v1.11 service: connected is set only after the bridge (never a silent connected)
 PASS: v1.11 service: the detached fd is closed explicitly (adoptFd takes ownership and closes it), not just the PFD
 PASS: v1.11 service: every teardown closes the TUN fd
@@ -524,19 +524,19 @@ PASS: v1.13 aggressive: a default-built config carries NO AggressiveEstablishmen
 PASS: v1.13 aggressive: the option table records the removal
 PASS: v1.12 service: a re-connect supersedes a LIVE SESSION, not only a live ladder (BSTa fds 145/147/148)
 PASS: v1.12 service: fresh-run leak-close when a TUN is still open at startLadder
-PASS: v1.12 service: green waits for the real-traffic probe (verify thread + heartbeat)
+PASS: v1.12 service (UPDATED for v1.39): green waits for the freeport judge (real-traffic download through the tunnel) + heartbeat
 PASS: v1.12 service: the region rewrite is gated on trafficVerified (no green before the probe)
 PASS: v1.12 service: fail-fast + move-to-front audit in the diagnostic hub
 PASS: v1.12 service: teardown proves the TUN close (or that no TUN was up)
 PASS: v1.12 tun2proxy host: a start while running restarts in place (never ignored) and acks the client
 PASS: v1.12 tun2proxy client: start waits for the host ack (15 s) instead of returning on send
-PASS: v1.12 connect: entry guard probes a status that already says connected (already-connected vs stale)
+PASS: v1.12 connect (UPDATED for v1.39): entry guard is heartbeat-fresh — no SOCKS probe before the dial (already-connected vs stale)
 PASS: v1.12 connect: last verified server is recorded + read back, and the scan values are logged at start
 PASS: v1.12 home: the power tap is logged, the worker re-checks connected, and the tick repaints a dead tunnel
 PASS: v1.13 aggressive: neither config builder passes the dead flag (no toggle, no hard-code)
 PASS: v1.12 aggressive: the toggle is gone from the settings page
 PASS: v1.14 settings: options are grouped by the picked method (direct/cdn/conduit, rebuilt on switch)
-PASS: v1.12 settings: auto-scan runs by itself only when the VPN is off, and says it waits otherwise
+PASS: v1.12 settings (UPDATED for v1.39): NO auto-scan on settings open any more — the scan runs only on the explicit scan tap; the row still says it waits while the VPN is on
 PASS: v1.12 settings: the scan row reports the full result (clean · edge · SNIs)
 PASS: v1.12 masque gate: aether rung needs the main key
 PASS: v1.12 masque gate: gool rung needs BOTH keys (jhS4: gool missing -> no dial)
@@ -639,8 +639,8 @@ PASS: method constants are direct/cdn/conduit
 PASS: CDN providers are auto/akamai/fastly/bunny/cdnedge (v1.21: Bunny restored)
 PASS: unknown method sanitizes to direct
 PASS: unknown CDN provider sanitizes to auto; Bunny is a real provider again (v1.21)
-PASS: options partition sizes are 8/11/0 (v1.19: server-affinity, country-benchmark, pairing-link + the dual egress row deleted)
-PASS: options partition union is all 19 option keys
+PASS: options partition sizes are 8/13/0 (UPDATED for v1.39: the CDN-protocol + TLS-profile keys join cdn; v1.19: server-affinity, country-benchmark, pairing-link + the dual egress row deleted)
+PASS: options partition union is all 21 option keys (UPDATED for v1.39)
 PASS: options partition is disjoint (each option in exactly one method)
 PASS: conduit options are empty (v1.19: pairing-link row deleted, audit BUG-44)
 PASS: unknown method shows the direct options
@@ -734,13 +734,13 @@ PASS: sanitizeMethodOrAuto keeps auto + the three, unknown → direct
 PASS: sanitizeMethod (concrete only) still rewrites auto → direct — auto never reaches the config builder
 PASS: auto-test budget is 20 s per method, order is [direct, cdn]
 PASS: optionsForMethod("auto") is the direct + cdn display union
-PASS: the 8/11/0 partition over the three concrete methods (v1.19: server-affinity, country-benchmark, pairing-link + the dual egress row removed, 23 → 19 keys)
+PASS: the 8/13/0 partition over the three concrete methods (UPDATED for v1.39: the CDN-protocol + TLS-profile keys join cdn, 19 → 21 keys; v1.19: server-affinity, country-benchmark, pairing-link + the dual egress row removed, 23 → 19 keys)
 PASS: cleanIpProvidersSummary is gone (deleted v1.19, audit BUG-56)
-PASS: OPTIONS_CDN parses to 11 symbolic keys from the live source
+PASS: OPTIONS_CDN parses to 13 symbolic keys from the live source (UPDATED for v1.39: + CDN-protocol + TLS-profile)
 PASS: EVERY OPTIONS_CDN key (normalized) is in knownOptionKeys — zero unknown-key lines possible
 PASS: the four remaining v1.14-dead keys are in knownOptionKeys by name
 PASS: all four dead keys have a renderer (optRow)
-PASS: edge rows are read-only lists (showInfoDialog) with a re-scan path (the auto-scan row)
+PASS: edge rows open the per-provider IP editor (UPDATED for v1.39, H — the v1.15 read-only info dialogs are gone; the editor still offers a view-list action)
 PASS: Bunny SNI is editable text (validated like the other SNIs)
 PASS: clean-IP providers row is gone (deleted v1.16) and the derived function is gone (deleted v1.19)
 PASS: the Psiphon method picker offers اتصال خودکار FIRST
@@ -768,7 +768,7 @@ PASS: a touch inside the radius falls through to the normal click path
 PASS: psiphonSummary labels the provider (ارائه‌دهنده:), it is never a bare «· خودکار»
 PASS: psiphonSummary knows the CDN Edge IPs provider label
 PASS: the CDN provider picker has FIVE choices, CDN Edge IPs last
-PASS: picking a provider triggers its scan (runProviderScan) with progress → scan status + refreshRows
+PASS: picking a provider only SAVES the pick — no scan is triggered (UPDATED for v1.39, I: runProviderScan deleted)
 PASS: cdnProviderLabel knows the CDN Edge IPs label
 PASS: showInfoDialog caps the ScrollView to ~3 lines (3 × 20dp + 24dp padding)
 PASS: showTextInput caps multiline inputs to 3 visible lines with a vertical scroll bar
@@ -831,7 +831,7 @@ PASS: scanCdnProvider treats cdnedge like auto (the full scan)
 PASS: cdnEdgeIpsFor returns the merged list for auto AND cdnedge
 PASS: refreshBox renders the info-box country via HomeExitLabelPure.label
 == TestV116Model: 48 passed, 0 failed ==
-PASS: refreshHomeBoxes: the method label comes from HomeMethodLabelPure (method + exit + language)
+PASS: refreshHomeBoxes: the method label comes from pickedMethodLabel (method + exit)
 PASS: showMethodPicker: exactly the three options (خودکار / وارپ / سایفون) — no «وارپ+سایفون» option
 PASS: reconcileStalePsiphon: live PSIPHON + a stale heartbeat → clear the stale status first
 PASS: refreshState: the reconcile runs BEFORE the repaint (covers onResume)
@@ -994,8 +994,8 @@ PASS: refreshBox: the last non-zero (down, up) pair is held ~10 s (no «· KB/s�
 PASS: box tick: ONE liveness read per iteration (BUG-54)
 PASS: power tap: the tap log leaves the UI thread (daemon thread, BUG-54)
 == TestV119Home: 37 passed, 0 failed ==
-PASS: bundled server entries decode (475 lines)
-PASS: dialableRegions(cdn) is exactly DE/GB/JP/US
+PASS: bundled server entries decode (479 lines) (UPDATED for v1.39)
+PASS: dialableRegions(cdn) is exactly CA/DE/GB/JP/US (UPDATED for v1.39 — the Bunny entry is CA now)
 PASS: dialableCount(cdn, DK) is 0 — the wedge region
 PASS: dialableCount(cdn, FI) is 0 — the user's Finland pick
 PASS: dialableCount(cdn, JP) is > 0 (the live list's new fronted region — FR rotated out)
@@ -1066,9 +1066,9 @@ PASS: (a) the connect completion paints 'Connected' on success (never waits for 
 PASS: (b) currentState: disconnecting wins, then busy = CONNECTING, then a live engine = CONNECTED
 PASS: (b) refreshState repaints the button from the live engine (green reads reality, not a stored row)
 PASS: (b) the 2 s box tick repaints a dead tunnel at once (no stale green)
-PASS: (c) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (c) build.sh comment stamps v1.33, code 34
-PASS: (c) About fallback is "1.29" (UPDATED for v1.29) (the package version is the source; the fallback only matters if PackageManager fails)
+PASS: (c) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)
+PASS: (UPDATED for v1.40) (c) build.sh comment stamps v1.41, code 42
+PASS: (c) About fallback is "1.40" (UPDATED for v1.40) (the package version is the source; the fallback only matters if PackageManager fails)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (d) a tap while disconnecting is still ignored entirely
 PASS: (d) the disconnect branch still decides on disconnectNow's Boolean proof
@@ -1122,16 +1122,16 @@ PASS: (a) refreshHomeBoxes reads the LIVE provider from the status file's CDN pa
 PASS: (a) the live Psiphon label comes from HomeMethodLabelPure.livePsiphonLabel (stored method + live part + pick)
 PASS: (a) the live branch no longer hardcodes «وارپ+سایفون» for every live Psiphon session
 PASS: (a) while connecting the box shows the PICKED provider (connectingPsiphonLabel, busy + psiphon method)
-PASS: (a) the disconnected fallback is still HomeMethodLabelPure.label (stored picks only)
+PASS: (a) the disconnected fallback is pickedMethodLabel (stored picks only)
 PASS: (a) the pure labels spell the box exactly as ordered (lowercase providers)
 PASS: (b) startConnect repaints the method box at tap time (picked provider while connecting)
 PASS: (b) the 2 s tick repaints the method box while a connect is in flight (busy branch)
 PASS: (c) a failed connect shows the provider reason (status line + toast), not the generic line
 PASS: (c) the generic «ناموفق بود» line is still the fallback when there is no specific reason
 PASS: (d) the settings provider picker offers Bunny and stores the tap via setCdnProvider
-PASS: (e) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (e) build.sh comment stamps v1.33, code 34
-PASS: (e) About fallback is "1.29" (UPDATED for v1.29)
+PASS: (e) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)
+PASS: (UPDATED for v1.40) (e) build.sh comment stamps v1.41, code 42
+PASS: (e) About fallback is "1.40" (UPDATED for v1.40)
 PASS: (f) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (f) the v1.20 judge is untouched (measurement-only: green at traffic-verified, no kill)
 PASS: (f) the v1.19 disconnect proof is untouched (disconnectNow still decides the tap)
@@ -1141,22 +1141,22 @@ PASS: (a) isChainedUpstream pins the leg shape; a blank upstream is a direct dia
 PASS: (a) buildConfigJson with a blank upstream OMITS UpstreamProxyURL (direct dial)
 PASS: (a) buildConfigJson with the leg upstream CARRIES UpstreamProxyURL (direct chain)
 PASS: (a) the Android builders require blank-or-leg AND method-consistent (direct=leg, cdn/conduit=blank)
-PASS: (b) bundled asset is 475 lines
-PASS: (b) frontingProviderID reads: 12 Akamai, 2 Fastly, 1 Bunny in the bundled asset
+PASS: (b) bundled asset is 479 lines (UPDATED for v1.39)
+PASS: (b) frontingProviderID reads: 13 Akamai, 3 Fastly, 1 Bunny in the bundled asset
 PASS: (b) frontingProviderIdFor: akamai/fastly/bunny map to their Psiphon IDs, auto/edge to null (any)
-PASS: (b) filterEntriesForDial cdn+akamai keeps exactly the 8 Akamai-fronted entries
-PASS: (b) filterEntriesForDial cdn+fastly keeps exactly the 2 Fastly-fronted entries
+PASS: (b) filterEntriesForDial cdn+akamai keeps exactly the 10 Akamai-fronted entries (UPDATED for v1.39)
+PASS: (b) filterEntriesForDial cdn+fastly keeps exactly the 3 Fastly-fronted entries (UPDATED for v1.39 — the third is DE, FRONTED-MEEK-QUIC only)
 PASS: (b) filterEntriesForDial cdn+bunny keeps exactly the 1 Bunny-fronted entry on the bundled list
 PASS: (b) the filter MATCHES a synthetic Bunny-fronted entry (live-list shape: b-cdn.net, US, FRONTED-MEEK)
-PASS: (b) filterEntriesForDial cdn+auto/edge keeps only the 12 FRONTED-MEEK entries (v1.23); non-cdn methods still pass through
-PASS: (b) dialableCount per provider: akamai 8, fastly 2, bunny 1 (any region)
-PASS: (b) dialableRegions per provider: fastly serves JP/US; akamai serves DE/GB/US (the live list rotated — CA/FR/NL lost their fronted entries)
-PASS: (b) a Fastly pick for DE has zero candidates (the user's log: Fastly picked, Akamai won — that can no longer happen)
-PASS: (b) the unfiltered 3-arg counts are unchanged (auto still counts the whole fronted set)
+PASS: (b) filterEntriesForDial cdn+auto/edge keeps only the 14 FRONTED-MEEK entries (v1.23); non-cdn methods still pass through
+PASS: (b) dialableCount per provider: akamai 10, fastly 3, bunny 1 (any region) (UPDATED for v1.39)
+PASS: (b) dialableRegions per provider: fastly serves DE/JP; akamai serves DE/GB/JP/US (UPDATED for v1.39 — Fastly lost US, gained a QUIC-only DE entry; Akamai gained JP)
+PASS: (b) a Fastly pick for CA has zero candidates (UPDATED for v1.39 — DE now HAS a Fastly entry, QUIC-only; CA is the zero region)
+PASS: (b) the unfiltered 3-arg counts are unchanged (auto still counts the whole fronted set) (UPDATED for v1.39: 12 -> 14, +CA)
 PASS: (c) bunny is stored as a pick, not sanitized to auto
 PASS: (c) the v1.19 map-strip is gone: configCidrs for bunny keeps the full map (no emptyMap early return)
-PASS: (d) a Fastly pick for DE is a zero-candidate fail-fast (dialable 0 + specific provider)
-PASS: (d) a Bunny pick has exactly 1 candidate (US) on the bundled list, and zero in DE (the fail-fast region)
+PASS: (d) a Fastly pick for CA is a zero-candidate fail-fast (dialable 0 + specific provider) (UPDATED for v1.39 — DE has a Fastly entry now)
+PASS: (d) a Bunny pick has exactly 1 candidate (CA) on the bundled list, and zero in DE (the fail-fast region)
 PASS: (d) auto / edge never take the provider fail-fast path (they fall back to another exit, as before)
 PASS: (d) the connect fail-fast names the provider in the log AND in the user-visible reason (no silent switch, no re-chain)
 PASS: (d) the service fail-fast names the provider too (Bunny reason + per-provider reason)
@@ -1178,9 +1178,9 @@ PASS: (g) the service filters its own entries, dials per-method upstream, and re
 PASS: (g) the switch dials the same path as the connect (per-method upstream + provider extra)
 PASS: (g) the service start line names the real path (chained vs direct dial)
 == TestV121Model: 41 passed, 0 failed ==
-PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34
-PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
+PASS: (a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)
+PASS: (UPDATED for v1.40) (a) build.sh comment stamps v1.41, code 42
+PASS: (a) About fallback is "1.40" (UPDATED for v1.40) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (c) the in-app home title is still «اینترنت آزاد 2026» (separate from the launcher label)
@@ -1196,9 +1196,9 @@ PASS: (1b) the insert leaves everything else byte-identical (removing the insert
 PASS: (1b) replaceTargetServerEntry replaces the value when present (Fastly over Akamai)
 PASS: (1b) the replace leaves everything else byte-identical (only the value changes)
 PASS: (1b) replaceTargetServerEntry with a blank hex returns the JSON unchanged
-PASS: (1c) bundled asset is 475 lines
-PASS: (1c) candidatesForDial: akamai 8, fastly 2, auto 12, edge 12, bunny 1
-PASS: (1c) akamai+DE is a strict subset of akamai+auto (1 DE entry of 8 — the Fastly-for-DE trap can no longer happen)
+PASS: (1c) bundled asset is 479 lines (UPDATED for v1.39)
+PASS: (1c) candidatesForDial: akamai 10, fastly 3, auto 14, edge 14, bunny 1 (UPDATED for v1.39)
+PASS: (1c) akamai+DE is a strict subset of akamai+auto (2 DE entries of 10 — the Fastly-for-DE trap can no longer happen) (UPDATED for v1.39)
 PASS: (1c) the region filter is exact: auto/blank = any region, an unknown region = empty
 PASS: (1c) the last-verified entry moves FIRST when it is in the list, the rest keeps its order
 PASS: (1c) moveEntryToFront: absent/stale line leaves the order unchanged; present line moves first
@@ -1208,15 +1208,15 @@ PASS: (2) PROTOCOLS_FRONTED_DIRECT is GONE from the source (never declared, neve
 PASS: (2) PROTOCOLS_FRONTED (the 3-set) is kept as the documented MahsaNG reference set only
 PASS: (2) resolveLimitsForMethod cdn = NO limit (MahsaNG sets none for cdn/auto — spec §3); direct/conduit keep theirs
 PASS: (2) tacticsForMethod cdn = DisableTactics=true again, no initial limit (v1.23: the v1.22 MahsaNG shape hung — Q7Hf shows the tactics fetch failing at every stop, so cdn skips it like direct does)
-PASS: (2) establishTimeoutSecondsForMethod: cdn = 0 (MahsaNG never times out), direct/conduit = the fallback
+PASS: (2) establishTimeoutSecondsForMethod (UPDATED for v1.39, B6): ALL methods = 0 (MahsaNG never times out — the outer tap budgets bound the dial)
 PASS: (2) the cdn config JSON (built from the resolved values) carries DisableTactics + EstablishTunnelTimeoutSeconds:0, and NONE of the preresolved map / limit fields (no pairs passed)
-PASS: (2) the direct config JSON keeps its MahsaNG fields (limit + DisableTactics + preresolved map + timeout 120)
+PASS: (2) the direct config JSON keeps its MahsaNG fields (limit + DisableTactics + preresolved map + timeout 0) (UPDATED for v1.39, B6: all methods 0)
 PASS: (2) the Android builder feeds the CDN dial ONLY pair-verified CIDRs (empty when no pairs — never the unverified range map) and maps the establish timeout
 PASS: (2) direct still contains QUIC-OSSH (it works through the WARP leg); conduit set unchanged (6 protocols)
 PASS: (4) BUNNY_PROVIDER_ID is the live-list ID 6B25149BBD58DBA0 (b-cdn.net, entry #125)
 PASS: (4) the filter MATCHES a Bunny-fronted entry (the mechanism is real — it is the list that was stale, not the provider)
-PASS: (4) on the BUNDLED list a Bunny pick finds exactly 1 (the live snapshot carries the Bunny entry — no refresh needed to dial it)
-PASS: (4) the bundled Bunny entry IS the live-list entry (b-cdn.net, US, the zinink host)
+PASS: (4) on the BUNDLED list a Bunny pick finds exactly 1 (the live snapshot carries the Bunny entry — no refresh needed to dial it) (UPDATED for v1.39: the Bunny entry is CA now, not US)
+PASS: (4) the bundled Bunny entry IS the live-list entry (b-cdn.net, CA, the forsonic host) (UPDATED for v1.39)
 PASS: (4) the connect fail-fast names the loaded list (never 'Bunny is not a fronting provider') and never switches provider or chain
 PASS: (4) the service fail-fast says the LOADED list carries no Bunny entry (never 'not a fronting provider')
 PASS: (4) the Bunny scan line now carries the SNI-only clarification (the 5RP2 line misled: 59 of 64 verified with TLS)
@@ -1245,12 +1245,12 @@ PASS: (9) the parsed lines ARE asset-format hex lines (the Bunny line filters as
 PASS: (9) splitServerEntryRecords splits concatenated records with no separator
 PASS: (9) malformed input parses to empty (not zlib / no data field / a record without a signature is dropped)
 PASS: (9) the Android downloader fetches S3 then the fronted mirrors, is bounded, and writes atomically
-PASS: (9) the connect fail-fast refreshes the list ONCE for a specific provider with zero bundled candidates, then re-runs the check
+PASS: (9) (UPDATED for v1.39, B7): the connect path NEVER refreshes the list — no S3 fetch on the dial (the bundled list IS the fresh snapshot; the refresh runs in the background only). The provider fail-fast still names the provider.
 PASS: (9) the refreshed file is the one the service reads (same name, cache keyed by its size)
 == TestV122Model: 60 passed, 0 failed ==
-PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34
-PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
+PASS: (a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)
+PASS: (UPDATED for v1.40) (a) build.sh comment stamps v1.41, code 42
+PASS: (a) About fallback is "1.40" (UPDATED for v1.40) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (c) the in-app home title is still «اینترنت آزاد 2026» (separate from the launcher label)
@@ -1258,7 +1258,7 @@ PASS: (d) the v1.20 judge is untouched (measurement-only: green at traffic-verif
 PASS: (d) the v1.19 disconnect proof is untouched (disconnectNow still decides the tap)
 PASS: (d) the method-box labels are still «سایفون + akamai/bunny/fastly/edge» (one per provider pick)
 == TestV123Home: 9 passed, 0 failed ==
-PASS: (1) dialSnisOfEntryJson: Fastly lists j+k, Akamai is regex-generated (empty), Bunny is its host, Cloudflare disables SNI (empty)
+PASS: (1) dialSnisOfEntryJson: Fastly lists k+j (UPDATED for v1.39 — the first Fastly entry lists k first), Akamai is regex-generated (empty), Bunny is its host (forsonic now), Cloudflare disables SNI (empty)
 PASS: (1) the SNI readers: Fastly addresses list, Akamai regex (unescaped, matches the akamai pattern), Bunny host, Cloudflare DisableSNI
 PASS: (1) sniMatchesDial: Fastly j and k pass, another Fastly SNI does not; Akamai a477.dscna.akamai.net passes, a477.akamai.net and b477.dscna.akamai.net do not
 PASS: (1) sniMatchesDial: the Bunny host passes, another b-cdn host does not; the Cloudflare entry matches NOTHING (DisableSNI — no SNI to verify)
@@ -1287,22 +1287,22 @@ PASS: (4) attemptDeadlineMs anchors the deadline at THAT attempt's own start —
 PASS: (4) elapsedSeconds reports whole elapsed seconds (0.1 s is 0, never '20') and never goes negative
 PASS: (4) the guard file name is psiphon_current_run.txt and the Android halves use it (write before startService, read + guard in onStartCommand)
 PASS: (4) the service log is truncated only AFTER the guards pass (a stale delivery never wipes the live run's evidence) and the invocation line survives
-PASS: (5) the bundled asset is 475 lines (the live snapshot, not the 493-entry MLM list)
-PASS: (5) the bundled asset contains exactly 1 Bunny-fronted entry (b-cdn.net, US, the zinink host) — the Bunny pick dials from the bundle with ZERO refresh
-PASS: (5) the bundled counts: akamai 8 (DE 1, US 5, GB 2), fastly 2 (JP 1, US 1, CA 0), auto/edge 12
+PASS: (5) the bundled asset is 479 lines (the live snapshot, not the 493-entry MLM list) (UPDATED for v1.39)
+PASS: (5) the bundled asset contains exactly 1 Bunny-fronted entry (b-cdn.net, CA, the forsonic host) — the Bunny pick dials from the bundle with ZERO refresh (UPDATED for v1.39)
+PASS: (5) the bundled counts: akamai 10 (DE 2, US 6, GB 1, JP 1), fastly 3 (JP 2, DE 1, US 0, CA 0), auto/edge 14 (UPDATED for v1.39)
 PASS: (6) verifyDialPairs exists: SNIs from the dial's own entries (addresses / regex-stored-or-generated / host), DisableSNI skipped, provider-scoped + clean + merged IPs, verifyCandidates under the pre-resolve budget
 PASS: (6) verifyDialPairs merges the fresh pairs into the store, stamps the preresolve, and logs that ONLY these pairs feed the map
 PASS: (6) the connect runs the pair verification for CDN on its own thread, skips it when fresh (< 1 h) pairs already cover the dial, and falls back to the stored pairs
-PASS: (6) an empty pair set is logged LOUDLY (never a silent fake map) and the config is built with the pairs + the candidates
+PASS: (6) an empty pair set is logged LOUDLY and takes the ONE bounded last-resort dial (UPDATED for v1.37: never a silent fake map, and never an absolute refusal any more — log mKXh: a fresh install (empty stores) failed fast on every provider; the log text lives in LastResortDialPure.logLine, pinned in TestV137Model; the config is still built with the pairs + the candidates when pairs exist)
 PASS: (6) runScan / runProviderScan record pairs into the store after verifying (the settings scan feeds the same store the dial reads)
 PASS: (7) direct keeps the range map + DisableTactics + the MahsaNG normal set + the WARP leg upstream (the chain is the one thing that worked — untouched)
 PASS: (7) conduit keeps tactics ON + the conduit set + a blank upstream, and dials direct (no leg)
 PASS: (7) a failed CDN dial NEVER silently re-chains (the failure text + the per-method gate say so)
 PASS: (7) direct / conduit use the same single-start path (no loop, no target) — the dialEntries for non-cdn are the filtered list as-is
 == TestV123Model: 41 passed, 0 failed ==
-PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34
-PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
+PASS: (a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)
+PASS: (UPDATED for v1.40) (a) build.sh comment stamps v1.41, code 42
+PASS: (a) About fallback is "1.40" (UPDATED for v1.40) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (c) the in-app home title is still «اینترنت آزاد 2026» (separate from the launcher label)
@@ -1336,18 +1336,18 @@ PASS: (7) quickTest has its OWN executor + guard and NEVER touches `scanning` (n
 PASS: (7) quickTest streams into the stores under storeLock (edge list + pair store) and reports progress by count
 PASS: (7) ScanReport gains quick (the status text branches on it) and the storeLock exists with 4+ merges under it
 PASS: (7) verifyDialPairs has NO scanning early-return any more: it always verifies and runs alongside a scan
-PASS: (7) runScan / runProviderScan show a VISIBLE status when a scan is already running (never silent) and chain quick -> full
+PASS: (7) runScan / the manual scan show a VISIBLE status when a scan is already running (never silent) and chain quick -> full (UPDATED for v1.39: runProviderScan deleted — the provider-scoped quickTest is gone; the manual scan is runManualPsiphonScan)
 == TestV124Model: 27 passed, 0 failed ==
-PASS: (a) manifest stamps 1.29 / versionCode 30 (UPDATED for v1.29)
-PASS: (UPDATED for v1.29) (a) build.sh comment stamps v1.33, code 34
-PASS: (a) About fallback is "1.29" (UPDATED for v1.29) (both sites)
+PASS: (a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)
+PASS: (UPDATED for v1.40) (a) build.sh comment stamps v1.41, code 42
+PASS: (a) About fallback is "1.40" (UPDATED for v1.40) (both sites)
 PASS: (b) zero Lantern in src/ + res/ + assets/ + AndroidManifest.xml (user order 2026-12-05, standing)
 PASS: (c) the label is FreeNet2026(simple) (v1.26 user-ordered rename)
 PASS: (c) the in-app home title is still «اینترنت آزاد 2026» (separate from the launcher label)
 PASS: (d) the v1.20 judge is untouched (measurement-only: green at traffic-verified, no kill)
 PASS: (d) the v1.19 disconnect proof is untouched (disconnectNow still decides the tap)
 PASS: (d) the method-box labels are still «سایفون + akamai/bunny/fastly/edge» (one per provider pick)
-PASS: (d) traffic-verified green still stands: a failed probe fails loudly, never green (the overlap changes timing only)
+PASS: (d) traffic-verified green still stands (UPDATED for v1.39, F: the v1.25 traffic-verify failure lines are gone — a dead tunnel is now dropped for the NEXT candidate, never green and never a whole-tap failure)
 == TestV125Home: 10 passed, 0 failed ==
 PASS: (1) Bunny provider ID + empty SNI renders "Bunny" (the jQx8 shape: ID present, SNI blank)
 PASS: (1) Bunny ID is case-insensitive, and the SNI fallback is no longer the only path
@@ -1373,7 +1373,7 @@ PASS: (5a) a dial failure with the cached set invalidates the stamp (FAILURE (i)
 PASS: (5b) preResolveFrontingHosts exempts the scan's own call from the scanning guard
 PASS: (5b) runScan + runProviderScan both pass bypassScanGuard = true (their pre-resolve is no longer skipped)
 PASS: (5b) the pre-resolve's merged-store write is now under storeLock (the guard no longer serialises it)
-PASS: (5c) verifyDialPairs adds DNS-resolved extras via the pure builder (same TLS check applies)
+PASS: (5c) verifyDialPairs adds DNS-resolved extras via the pure builder (same TLS check applies) (UPDATED for v1.37: the resolve calls carry the log — DoH observability, log mKXh had ZERO DoH lines) (UPDATED for v1.38: the per-SNI resolveOneHost(sni, log) calls moved into resolveHostsParallel — the dial SNIs now resolve in parallel (8 threads, 10 s), and the log still rides along through resolveOneHost(h, log) inside the parallel helper)
 PASS: (5c) verifyDialPairs applies the demotion floor filter before verifying
 PASS: (5c) the meek-failure store exists (file-backed, cross-process) + the refresh helper
 PASS: (5d) FAILURE (ii): a verify that covers nothing triggers a background re-scan (verify-first skipped — it just ran)
@@ -1402,12 +1402,12 @@ PASS: (5l) refreshState never overwrites the prep message; a connect tap clears 
 PASS: (0) cdnedge gets its own isolated datastore (cdn_edge)
 PASS: (0) auto -> cdn_auto (v1.27); direct stays on the shared datastore
 PASS: (0) edge pair scope keeps only IPs in the CDN Edge IPs store (the rdbx Akamai DNS answer is dropped)
-PASS: (0) edge pair scope with an empty store = nothing (never all pairs)
+PASS: (0) edge pair scope with an empty store = nothing (never all pairs) (UPDATED for v1.37: this pins the PURE helper only — the connect path's empty-store rule now lives in EdgeEmptyStorePure.edgePairs, which uses the verified pairs directly when the store is empty)
 PASS: (0) preresolvedProviderKeys reads the map keys from the config JSON
 PASS: (0) preresolvedProviderKeys: no map = empty set
 PASS: (0) restrictToMappedProviders drops entries whose provider has no edge IP in the map
 PASS: (0) restrictToMappedProviders with no keys = nothing dialled
-PASS: (0) connect path scopes the edge pairs + restricts candidates + fails visibly
+PASS: (0) connect path scopes the edge pairs + restricts candidates + fails visibly (UPDATED for v1.37: the scope call is now EdgeEmptyStorePure.edgePairs — the store gate applies only when the store is non-empty, log mKXh 18:41:50)
 PASS: (0) :psiphon applies the SAME restriction (run + exit switch) from the Intent config
 PASS: (0) edge pick is fronted-meek only in both config builders
 PASS: (0) the pre-resolve no longer writes DNS answers into the merged CDN Edge IPs store
@@ -1429,7 +1429,7 @@ PASS: (2) WARP row reload icon + Psiphon row gear (same Psiphon settings page)
 PASS: (2) rescan reuses the shared sweep and leads the next connect
 PASS: (3) label FreeNet2026(simple) in manifest + build.sh heredoc
 PASS: (3) package name unchanged
-PASS: (5) versionCode 30 / versionName 1.29 (UPDATED for v1.29)
+PASS: (5) versionCode 41 / versionName 1.40 (UPDATED for v1.40)
 == TestV126Model: passed=31 failed=0 ==
 PASS: (0) body line 'SHA-256: <hex>' is read
 PASS: (0) body variants: 'sha256 (apk) = HEX' upper-case, backticks
@@ -1466,24 +1466,24 @@ PASS: (4) only a real preresolved IPv4 is recorded as a winner
 PASS: (4) early stop: every wanted SNI has N verified
 PASS: (4) known-fast candidates are verified first
 PASS: (4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took 1 ms
-PASS: (4) wiring: the dial files rankedPairs; verify is 8 s + early stop; latencies recorded at every pair write; last-good cached from status part 7
+PASS: (4) wiring: the dial files rankedPairs; verify is 8 s + early stop; latencies recorded at every pair write; last-good cached from status part 7 (UPDATED for v1.40)
 PASS: (5) every cdn pick has its own isolated datastore (auto -> cdn_auto), all distinct
 PASS: (5) direct / conduit keep the shared datastore
 PASS: (5) every cdn pick is fronted-meek only; other methods keep their own limit
 PASS: (5) an auto config: fronted limit + RSL/DSL fetchers off (isolation drives the flags)
 PASS: (5) the main process prepares (wipes) the isolated dir for auto too, the service derives the same dir
 PASS: (6) tier order = Akamai, Fastly, Bunny, CDN edge IPs, all fronted
-PASS: (6) short per-tier budgets (Akamai longest), total 95 s
+PASS: (6) short per-tier budgets (Akamai longest), total 95 s (UPDATED for v1.35: every CDN tier 12 s, total 60 s)
 PASS: (6) the final tier dials provider auto (all fronted), specific tiers dial themselves
 PASS: (6) plan keeps the order when everything is dialable
 PASS: (6) zero-candidate tier skipped, uncovered edge skipped, redundant all-fronted skipped
 PASS: (6) with no specific tier the all-fronted tier still runs
-PASS: (6) a tier with no verified pair still runs (library-DNS fallback) but only for 10 s
+PASS: (6) a tier with no verified pair is SKIPPED, never dialled (UPDATED for v1.37: the skip stays — the library-DNS fallback is back ONLY as the ladder's single last-resort dial when NO tier is dialable (first plan step, 10 s); the 10 s constant now bounds that one dial)
 PASS: (6) PsiphonConnect: stored auto (no override) enters the ladder; a tier never re-enters it
 PASS: (6) pairs verified ONCE for all tiers; a tier's failure starts no background re-scan; one refresh after the last tier
-PASS: (6) the current tier is logged AND shown on the home status line
+PASS: (6) the current tier is logged AND shown on the home status line (UPDATED for v1.36: the count is the dialable tiers, not the pre-skip plan)
 PASS: (6) between tiers the previous service is stopped and gone (quiesce), the exit switch keeps the winning tier
-PASS: (7) versionCode 30 / versionName 1.29; About fallback 1.29; build.sh 1.29 + cert pin (UPDATED for v1.29)
+PASS: (7) versionCode 41 / versionName 1.40; About fallback 1.40; build.sh 1.40 + cert pin (UPDATED for v1.40)
 == TestV127Model: passed=53 failed=0 ==
 PASS: (1) dialog not cancelable (pure const)
 PASS: (1) downloading: only «لغو دانلود»
@@ -1559,9 +1559,9 @@ PASS: (15) action labels
 PASS: (15) Psiphon service: live ticker + both buttons via VpnActionService
 PASS: (15) WARP notification: location title + speeds/ping + both buttons
 PASS: (15) reconnect = same settings (connectHome), foreground service
-PASS: (v) manifest 1.29 / 30 (UPDATED for v1.29)
-PASS: (v) About fallback 1.29 (UPDATED for v1.29)
-PASS: (v) build.sh 1.29 (UPDATED for v1.29), release v1 signing off, no debug by default
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 (UPDATED for v1.40), release v1 signing off, no debug by default
 == TestV128Model: passed=77 failed=0 ==
 PASS: (1) plain WARP + country = RECONNECT (never the Psiphon in-place path)
 PASS: (1) plain WARP + same cc as the WARP exit is STILL a reconnect (WARP exit cc is not a Psiphon exit)
@@ -1597,7 +1597,7 @@ PASS: (3) home picker uses the full list (no per-method filter)
 PASS: (3) region-miss messages are clear Persian
 PASS: (3) fail fast: list refresh only when the provider has NO entry at all
 PASS: (3) never dial 0 candidates
-PASS: (3) connect: refresh gated + region-miss message wired
+PASS: (3) connect: refresh is GONE from the connect path (UPDATED for v1.39, B7 — the list is bundled fresh; no S3 fetch on the dial) + region-miss message still wired
 PASS: (3) direct/chain region miss still falls back loudly (v1.28 kept)
 PASS: (3) switch refusal names the country, keeps the connection
 PASS: (4) vpnActive: own OR active OR any network
@@ -1607,13 +1607,13 @@ PASS: (4) aborted report text
 PASS: (4) VpnDetect: TRANSPORT_VPN on active + all networks + own session
 PASS: (4) scanner: guarded entry refusal + watcher in all three UI scans
 PASS: (4) watcher aborts on a VPN coming up; nothing written after
-PASS: (4) home: every Scanner-section call is guarded
+PASS: (4) home: every Scanner-section call is guarded (UPDATED for v1.39 — runProviderScan deleted, so the provider-scoped calls are gone; the two manual-scan entries stay guarded)
 PASS: (4) home: tap refused with the Persian message while any VPN is on (both scan rows + WARP rescan)
 PASS: (4) WARP rescan: refused + results dropped if a VPN came up
 PASS: (4) background engine refreshes are NOT gated (CDN connect paths unchanged)
-PASS: (v) manifest 1.29 / 30
-PASS: (v) About fallback 1.29
-PASS: (v) build.sh 1.29 paths + v1 signing off + no debug default
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 paths + v1 signing off + no debug default (UPDATED for v1.40)
 == TestV129Model: passed=51 failed=0 ==
 PASS: (1) home سایفون + cdn (Akamai/Fastly/Bunny/edge) does NOT build WARP up front
 PASS: (1) home سایفون + conduit does NOT build WARP up front
@@ -1658,9 +1658,9 @@ PASS: (4) AetherCli feeds every output line to ConnectIpStats
 PASS: (4) WarpFree resets the stats at fetch start and the Xray lane reports its 400s per gateway
 PASS: (4) rekey is the in-place PATCH (enrollMasque, same device), scheduled for the NEXT build
 PASS: (5) fetch's own clocks unchanged (240 s test phase) — the cap lives in the connect
-PASS: (v) manifest 1.31 / 32 (UPDATED for v1.31)
-PASS: (v) About fallback 1.31 (UPDATED for v1.31)
-PASS: (v) build.sh 1.31 header + paths (UPDATED for v1.31)
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 header + paths (UPDATED for v1.40)
 == TestV130Model: passed=46 failed=0 ==
 PASS: (A) سایفون + cdn (Akamai/Fastly/Bunny/edge/CDN-auto — all the cdn method) never builds WARP
 PASS: (A) سایفون + conduit never builds WARP
@@ -1719,9 +1719,9 @@ PASS: (E) retry needs ≥ 30 s of the current phase
 PASS: (E) ensureWarpExists uses the phase clock fed by WarpFree.registrationDoneAtElapsed
 PASS: (E) failure log names how long registration took
 PASS: (E) budget line names the phase that ran out
-PASS: (v) manifest 1.32 / 33 (UPDATED for v1.32)
-PASS: (v) About fallback 1.32 (UPDATED for v1.32)
-PASS: (v) build.sh 1.32 header + paths (UPDATED for v1.32)
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 header + paths (UPDATED for v1.40)
 == TestV131Model: passed=60 failed=0 ==
 PASS: (A) chatgpt.com first, www.oracle.com second
 PASS: (A) the friend's whole tested list is in the candidates
@@ -1795,9 +1795,9 @@ PASS: (L) mid-connect network change logged
 PASS: (R) the v1.31 WARP gate is untouched (ensureWarpExists gate + tap flag)
 PASS: (R) v1.31 tap rules still hold
 PASS: (R) the SNI scan never registers (no WarpIdentity.ensure / register call in WarpDial)
-PASS: (v) manifest 1.33 / 34 (UPDATED for v1.33)
-PASS: (v) About fallback 1.33 (UPDATED for v1.33)
-PASS: (v) build.sh 1.33 header + paths, release-only signing (UPDATED for v1.33)
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 header + paths, release-only signing (UPDATED for v1.40)
 == TestV132Model: passed=75 failed=0 ==
 PASS: (A) Bunny pinned → Akamai, Fastly, edge, all fronted, then direct (WARP leg)
 PASS: (A) the pinned provider is never a rotation step
@@ -1806,7 +1806,7 @@ PASS: (A) no WARP record → no direct step (a CDN tap never builds WARP)
 PASS: (A) edge only when covered; all-fronted only when it adds entries
 PASS: (A) zero-server providers skipped; Akamai pinned → Bunny, all, direct
 PASS: (A) an unknown count is never silently dropped
-PASS: (A) step budgets: CDN tiers keep their tier budgets, direct 45 s
+PASS: (A) step budgets: CDN tiers keep their tier budgets, direct 45 s (UPDATED for v1.35: every CDN tier 12 s)
 PASS: (A) pinned detection: auto is not pinned; akamai/fastly/bunny/edge are
 PASS: (B) Bunny with 1 dialable server: no same-server retry
 PASS: (B) 0 servers: no retry; 2+ servers keep the v1.28 retry; unknown keeps it
@@ -1817,10 +1817,12 @@ PASS: (B) failure kind: single-server fail-fast reason
 PASS: (B) the plan line names the pinned provider, its server count, why, every step and that the pick stays
 PASS: (C) CandidateServers count parsed (m6rC 13:56:44.50: 1)
 PASS: (C) the meek 404 and the 'failed to connect to' lines are candidate failures; noise is not
-PASS: (C) 5 failures of the single server: not yet
+PASS: (C) a meek 404 kills the single-server run on the FIRST 404 (UPDATED for v1.35: m6rC's 404 at 13:56:46 ends the run ~30 s before the user's cancel at 13:57:16 — no 6× retry of an unrouted host)
+PASS: (C) 5 non-404 failures of the single server: not yet
 PASS: (C) the 6th failure fails the attempt fast (m6rC: ~13:57:03 instead of the user's cancel at 13:57:16)
 PASS: (C) a 12-candidate run never trips the single-server rule
-PASS: (C) reset clears count and failures
+PASS: (C) a 12-candidate run never trips on 404s either (the library moves on to the other candidates)
+PASS: (C) reset clears count, failures and the 404 flag
 PASS: (D) a fine Wi-Fi key reads the v1.31 'wifi' data
 PASS: (D) an Aptel fine key reads the v1.31 'mci' data
 PASS: (D) never another class: irancell does not read mci
@@ -1830,13 +1832,10 @@ PASS: (D) adapt runs on the coarse copy only
 PASS: (D) Psiphon stamp: same class matches across ASN resolve (wifi vs wifi:as197207)
 PASS: (D) Psiphon stamp: mci never matches wifi (v1.25 rule); blank never matches
 PASS: (E) a cleared service log drains from 0; an uncleared one skips the old attempt's lines
-PASS: (W) connectWithRetry rotates a pinned CDN provider
+PASS: (W) v1.34 pin lock: connectWithRetry never rotates a pinned provider (UPDATED for v1.34)
 PASS: (W) the same-provider retry is skipped for a single-server provider
-PASS: (W) the direct step needs an existing WARP record (no WARP build from a CDN tap)
-PASS: (W) each step dials with a provider override (CDN) or the direct method, in tier mode
-PASS: (W) every step is logged with what it dials and why; success names the step and keeps the pick
-PASS: (W) a cancel stops the rotation
-PASS: (W) the stored provider is never rewritten by the rotation
+PASS: (W) v1.34 pin lock: the pinned failure is loud (specific text kept, else the generic pinned text) and the pick is never rewritten (UPDATED for v1.34)
+PASS: (W) a cancel still short-circuits the pinned path (UPDATED for v1.34)
 PASS: (W) the «خودکار» CDN ladder is not wrapped (auto keeps its own tiers)
 PASS: (W) the service-log file is cleared before each start, drain offset from ServiceLogDrainPure
 PASS: (W) service: single-server fail-fast wired next to the network fail-fast, reset per run
@@ -1871,8 +1870,382 @@ PASS: (R) WARP connect still dials the remembered pair first and re-scans once
 PASS: (R) the chain leg keeps its v1.32 per-network dial
 PASS: (R) the v1.31 tap gate is unchanged
 PASS: (R) the fine key itself is unchanged
-PASS: (v) manifest 1.33 / 34
-PASS: (v) About fallback 1.33
-PASS: (v) build.sh 1.33 header + paths, release-only signing
-== TestV133Model: passed=75 failed=0 ==
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 header + paths, release-only signing (UPDATED for v1.40)
+== TestV133Model: passed=74 failed=0 ==
+PASS: (A) rotationAllowed == false for EVERY pinned provider (akamai/fastly/bunny/edge)
+PASS: (A) rotationAllowed == true for auto (cdn + auto)
+PASS: (A) rotationAllowed == false for non-cdn methods (direct/conduit never rotate)
+PASS: (A) garbage sanitises to auto, so it rotates (unknown provider == auto)
+PASS: (A) the pinned failure log names the provider, the kind, the tap total — and that nothing else is tried
+PASS: (A) the pinned failure text names the provider and says no other provider is tried
+PASS: (A) the auto ladder is untouched: connectOneMethod still delegates auto to connectCdnAutoTiers
+PASS: (A) the v1.33 rotation plan is KEPT (documented order, pinned by TestV133Model (A)) but no connect path calls it
+PASS: (B) step 1 keys: direct, cdn — in that order
+PASS: (B) step 1 labels: مستقیم / Cdn fronting (fa), Direct / Cdn fronting (en)
+PASS: (B) step 2 keys: the CDN providers, auto first (the default)
+PASS: (B) step 2 labels: خودکار/Auto, then Akamai / Fastly / Bunny / edge
+PASS: (B) step 1 highlight: direct → 0, cdn → 1, auto/conduit/garbage → -1 (nothing)
+PASS: (B) step 2 highlight: auto → 0, akamai → 1, fastly → 2, bunny → 3, edge → 4; garbage → 0
+PASS: (B) sanitizeStep1: only cdn stays cdn; auto/conduit/direct → direct
+PASS: (C) direct: «سایفون — مستقیم» / "Psiphon — direct"
+PASS: (C) cdn + Fastly: «سایفون — CDN fronting (Fastly)»
+PASS: (C) cdn + auto: «سایفون — CDN fronting (خودکار)» / "Psiphon — CDN fronting (auto)"
+PASS: (C) cdn + edge / conduit / auto-method fallbacks
+PASS: (W) the home method picker intercepts a Psiphon pick into step 1 (auto / وارپ keep the one-tap path)
+PASS: (W) step 1 uses the app picker with the Pure step-1 labels/keys/current, saves via applyPsiphonHomePick, opens step 2 for cdn only
+PASS: (W) step 2 uses the app picker with the Pure step-2 labels/keys/current, saves the provider, and runs NO provider scan
+PASS: (W) applyPsiphonHomePick saves home=psiphon + the sub-method, toasts only when connected, repaints
+PASS: (W) pickedMethodLabel: non-psiphon keeps the plain label; psiphon names the stored sub-method + provider
+PASS: (W) refreshHomeBoxes shows the picked label at rest
+PASS: (W) the pin lock is wired through the Pure helpers (not inline strings)
+PASS: (X) AwgNativePure.NATIVE_LIB is awg-go (not wg-go)
+PASS: (X) AwgBackend preloads libawg-go.so before the first GoBackend is built
+PASS: (X) AwgBackend documents why: GoBackend loads wg-go, org.amnezia symbols live in libawg-go.so
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 header + paths, release-only signing, NEW key (UPDATED for v1.40)
+== TestV134Model: passed=32 failed=0 ==
+PASS: (a) manifest stamps 1.40 / versionCode 41 (UPDATED for v1.40)
+PASS: (a) build.sh comment stamps v1.41, code 42 (UPDATED for v1.40)
+PASS: (a) About fallback "1.40" (UPDATED for v1.40)
+PASS: (b) showMethodPicker: exactly the three options (خودکار / وارپ / سایفون) — no «وارپ+سایفون» option
+PASS: (b) the Psiphon row keeps its gear accessory (the full Psiphon settings stay reachable) + gains the manual-scan icon (UPDATED for v1.39, I)
+PASS: (b) auto / وارپ keep the one-tap path with the connected-defer toast (BUG-29)
+PASS: (c) step 1 is a showOptionPicker titled «سایفون» (same dialog style as every picker)
+PASS: (c) step 1 offers only مستقیم / Cdn fronting (no اتصال خودکار, no Conduit on the home path)
+PASS: (c) step 1: Cdn fronting opens step 2; مستقیم saves and stops
+PASS: (c) step 2 is a showOptionPicker titled «ارائه‌دهندهٔ CDN» with the Pure step-2 list
+PASS: (c) step 2 saves the provider and repaints; cancelling the dialog saves nothing (the builder dismisses first)
+PASS: (c) the two pages are sequential: step 1's dialog is dismissed by the picker before step 2 opens (no stacked dialogs)
+PASS: (d) refreshHomeBoxes shows the picked label at rest (sub-method + provider, not bare «سایفون»)
+PASS: (d) pickedPsiphonLabel exists in the Pure label file
+PASS: (d) the new flow defers while connected (toast, no live re-dial — BUG-29)
+PASS: (d) the old bare-«سایفون» fallback is gone from refreshHomeBoxes
+== TestV134Home: passed=16 failed=0 ==
+PASS: (A) per-IP cap: one IP holds at most 3 pairs in the dial map (the 4th SNI of 1.1.1.1 is dropped)
+PASS: (A) the per-IP cap is 3 (not 1 — an IP may still serve several SNIs)
+PASS: (A) the v1.27 per-SNI cap (top 6) still applies
+PASS: (A) live-DNS IPs are always included: the 7th pair on a live-DNS IP bypasses the per-SNI cap
+PASS: (A) live-DNS IPs bypass the per-IP cap too (all 4 pairs of 1.1.1.1 enter)
+PASS: (A) the last-good pair is ranked first, so it always survives the caps
+PASS: (A) live-DNS IP store round-trips; garbage / IPv6 dropped, order normalised
+PASS: (A) empty pairs stay empty; an always-include IP with no pair changes nothing
+PASS: (B) the pair window is 10 min (not the v1.25 24 h)
+PASS: (B) pair failure store round-trips (ip|sni=ts)
+PASS: (B) ONE strike demotes the pair inside the window; the window expires at exactly 10 min
+PASS: (B) the SNI match is case-insensitive (K.SNI == k.sni)
+PASS: (B) failure timestamps are capped (never unbounded)
+PASS: (B) floor 1 per SNI: when every pair of an SNI is demoted, the least-recently-failed one is restored
+PASS: (B) a surviving clean pair needs no restore (floor already met)
+PASS: (B) expired failures filter nothing (the pair recovers by itself)
+PASS: (B) the provider window is 10 min
+PASS: (B) provider store round-trips; auto / garbage are never recorded
+PASS: (B) a failed provider is demoted inside the window, then expires
+PASS: (B) the ladder skips a just-failed provider at the next tap (Fastly out, the rest keep order)
+PASS: (B) the all-fronted catch-all tier is NEVER skipped by provider demotion
+PASS: (B) when every provider failed and there is no catch-all tier, the FULL plan is kept (demotion never empties a tap)
+PASS: (B) no demotions → the plan is unchanged; the all-fronted tier is not a skippable provider
+PASS: (B) the c6Fc TotalBytesTransferred 0/0 line parses (U7zyrnXe, 0, 0) and IS zero-byte
+PASS: (B) a tunnel that carried bytes is not zero-byte; other lines parse to null
+PASS: (C) isMeek404: only the relayRoundTrip 404 line (not 500, not meek-closed)
+PASS: (C) a meek 404 on a SINGLE-candidate run kills on the FIRST 404 (failures == 1, no 6× retry of an unrouted host)
+PASS: (C) a 404 on a multi-candidate run only counts — the library moves on to the other candidates in parallel
+PASS: (C) a 404 with no candidate count yet does not kill (single-server not proven)
+PASS: (C) a meek 500 still needs the 6× threshold (5 failures do not kill)
+PASS: (C) the 6th meek 500 kills (threshold unchanged)
+PASS: (C) meek-closed failures still count toward the same threshold
+PASS: (C) reset() clears the count, the failures and the 404 flag
+PASS: (D) every CDN tier budget is 12 s (Akamai/Fastly/Bunny/edge/all-fronted/unknown)
+PASS: (D) the auto ladder is now 60 s (5 tiers × 12 s), not 95 s
+PASS: (D) the unverified-tier budget stays 10 s (shorter than a tier, unchanged)
+PASS: (D) the direct-over-WARP budgets are UNTOUCHED (first attempt 28 s, retry total 80 s, direct step 45 s, min direct 25 s)
+PASS: (W) the connect dial picks diversified pairs with the live-DNS + user set (not the plain top-6) (UPDATED for v1.40)
+PASS: (W) the switch dial files the same diversified map as the connect
+PASS: (W) the pinned path NO LONGER resolves live DNS before the dial (UPDATED for v1.39, B8); the auto ladder's fresh-skip top-up stays (bounded 5 s, fresh pairs only)
+PASS: (W) the auto ladder filters just-failed providers at the start of the tap and records each failed tier
+PASS: (W) the PINNED path never consults provider demotion (pin lock: the pick stays the pick)
+PASS: (W) provider demotions reuse the existing LIVE_PREFS file (new key, no new prefs file)
+PASS: (W) the scanner has the live-DNS top-up (dial SNIs, DNS answers only, 1 pair/SNI early stop) + the pair store
+PASS: (W) the full verify records the live-DNS answers for the always-include set
+PASS: (W) the live-DNS IPs live in the existing renamer_simple prefs (new key, no new prefs file)
+PASS: (W) the service maps every CANDIDATE (ConnectingServer), not just the winner, to its (IP, meek host) pair
+PASS: (W) a failed candidate demotes its pair (meek 404 / 500 / closed) and a 0-byte tunnel demotes the winner's pair
+PASS: (W) the single-server fail-fast line names a 404 kill distinctly (UPDATED for v1.38: the inline if became a when — the line now also names a 302 kill distinctly, same unrouted rule)
+PASS: (W) v1.34 is untouched: pin lock + two-step picker + AWG preload still in V134Pure
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.34, no new key) (UPDATED for v1.40)
+== TestV135Model: passed=53 failed=0 ==
+PASS: (A) the DoH timeout is ~3 s per endpoint, and the blocked-cooldown is 60 s
+PASS: (A) the endpoints are cloudflare-dns.com first, then dns.google (JSON API)
+PASS: (A) the DoH URL asks for A records of the exact host
+PASS: (A) dns-json parsing takes the A answers only (AAAA + CNAME skipped, IPv4 only, deduped, in order)
+PASS: (A) a type-10 answer is NOT mistaken for type 1, and spaced JSON still parses
+PASS: (A) no Answer array / NXDOMAIN / garbage / null parses to empty — never throws
+PASS: (A) the first endpoint's answers win — the second endpoint is never called
+PASS: (A) a silent first endpoint falls through to dns.google
+PASS: (A) DoH failure falls back silently: both endpoints null / throwing → empty, never throws
+PASS: (A) an invalid hostname never fetches at all
+PASS: (B) the pinned-provider message names the provider and points at the scan
+PASS: (B) the auto message says no CDN had a verified pair
+PASS: (B) the ladder dials only tiers with a verified pair (uncovered tiers dropped, order kept)
+PASS: (B) all tiers uncovered → nothing dials; a tier missing from the coverage map is never silently dropped
+PASS: (C) the demotion window is still 10 min (same as v1.35)
+PASS: (C) the IP-level record round-trips as "ip|*=ts" and decodes alongside pair records
+PASS: (C) an IP failing meek under 2+ distinct SNIs IS IP-demoted; under 1 SNI it is NOT
+PASS: (C) an explicit ip|* record (0-byte tunnel) demotes the IP outright
+PASS: (C) a pair of an IP-demoted IP is demoted under EVERY SNI — even one it never failed under
+PASS: (C) the IP demotion expires with the window — the IP recovers by itself
+PASS: (C) the K7wS case: ALL pairs of the dead IP drop (every SNI), the live pair survives
+PASS: (C) the per-SNI floor NEVER re-admits a pair whose IP is demoted — a SNI with only the dead IP gets NO pair
+PASS: (C) the floor still restores a MERELY pair-demoted pair (v1.35 behaviour kept when no IP is demoted)
+PASS: (C) expired failures filter nothing (the pairs recover by themselves)
+PASS: (W) the scanner resolves over DoH first (cloudflare, then google, ~3 s each) and falls back ONLY when DoH answers nothing (UPDATED for v1.37: every attempt is traced + logged — log mKXh had ZERO DoH lines)
+PASS: (W) the old direct-DNS + system-resolver path is still there, as the DoH fallback only
+PASS: (W) the DoH answers feed the SAME TLS-checked verify as every other candidate (never trusted as pairs) (UPDATED for v1.37: the resolve calls carry the log) (UPDATED for v1.38: the per-SNI resolveOneHost(sni, log) calls moved into resolveHostsParallel — the dial SNIs resolve in parallel and the log still rides along through resolveOneHost(h, log) inside it, DoH first) (UPDATED for v1.39, D: the verify is now testedVerify — TLS first, then the meek probe; bare TLS alone never admits)
+PASS: (W) the DoH GET is direct (Proxy.NO_PROXY), short timeouts, dns-json Accept, never throws
+PASS: (W) the auto ladder skips 0-pair tiers (never dials them); when NO tier has a pair it dials the first plan step ONCE as a bounded last resort (UPDATED for v1.37: the absolute fail-fast is narrowed — a fresh install could never connect via CDN otherwise; the 10 s constant now bounds that one dial)
+PASS: (W) a tier dial the ladder did not designate as the last resort still fails fast on 0 pairs — before the config build, naming the provider, with the status set (UPDATED for v1.37: the PINNED path now takes the bounded last-resort dial instead; the tier backstop keeps the 0-pair message) (UPDATED for v1.38: the branch is PinnedLastResortPure.zeroPairAction — v1.37's `tierMode && !lastResort` fired for EVERY pinned 0-pair dial because the pinned path wires tierMode=true, so the last-resort dial never ran; a pinned dial now takes LAST_RESORT and only an undesignated ladder tier fails fast)
+PASS: (W) the service demotes the IP itself on a connect-but-0-bytes tunnel (pair + IP records)
+PASS: (W) the scanner has the IP-failure store + the verify-set demotion filter, used by the verify and the top-up
+PASS: (W) v1.34 is untouched: pin lock + two-step picker + AWG preload still in V134Pure
+PASS: (W) v1.35 is kept: diversification (per-IP cap 3), pair/provider demotion, 12 s tier budgets, direct-over-WARP untouched
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.35, no new key) (UPDATED for v1.40)
+== TestV136Model: passed=37 failed=0 ==
+PASS: (A) only Akamai/Fastly-verified IPs enter the merged store (same rule as selectCdnEdgeIps)
+PASS: (A) mergeOne dedups, keeps arrival order, caps at CDN_EDGE_KEEP (40), ignores a blank IP
+PASS: (A) the stream log line names the IP and both counts (one line per write)
+PASS: (A) the mKXh case: a tap DURING the scan sees the IPs verified so far (the store is not 0 until the end)
+PASS: (A) WIRING: runScan + runProviderScan stream every verified IP (onVerified, under the store lock, logged)
+PASS: (A) WIRING: the sync-scan guard is released only when the background scan actually finishes (no orphaned scan, no second scan on top)
+PASS: (A) the 30 s sync-scan budget itself is unchanged (the first connect must not wait minutes)
+PASS: (B) the store gate applies ONLY when the store is non-empty
+PASS: (B) an empty store uses the verified pairs directly (no gate); a non-empty store still scopes them (v1.26 rule kept)
+PASS: (B) the mKXh edge case: 51 verified pairs, 0 stored edge IPs — all 51 feed the map now (was: NOT dialling edge)
+PASS: (B) WIRING: the edge pick + the ladder's edge coverage both use the empty-store rule
+PASS: (C) one attempt only, 10 s budget (the v1.36-kept unverified-tier budget)
+PASS: (C) a 0-pair dial takes the last resort — pinned always, tier only when the ladder designated it
+PASS: (C) the ladder's last resort is the FIRST plan step, once, and only when NO tier is dialable
+PASS: (C) the dial budget clamps to 10 s for a last-resort dial only (12 s tier budgets + direct-over-WARP untouched)
+PASS: (C) the message is Persian, names the provider, and says it is a last resort with the 10 s bound
+PASS: (C) WIRING: the pinned 0-pair branch dials the last resort (tier backstop still fails fast), and the wait is clamped to the bound (UPDATED for v1.38: the branch is PinnedLastResortPure.zeroPairAction — v1.37's `tierMode && !lastResort` fired for EVERY pinned 0-pair dial because the pinned path wires tierMode=true, so the last-resort dial never ran)
+PASS: (C) WIRING: the ladder dials its first plan step ONCE as the last resort when no tier is dialable, then fails with the same clear message
+PASS: (D) the traced resolve tries cloudflare first, then google, and records every attempt
+PASS: (D) a fetch failure is traced as fetchFailed (not as an empty answer), and both endpoints failing traces both
+PASS: (D) an invalid hostname fetches nothing (no attempts) — same rule as DohPure.resolveHost
+PASS: (D) the attempt log line names the endpoint, the host, the answers or the failure reason
+PASS: (D) the fallback log line names the resolver and the answers (never just the IPs)
+PASS: (D) WIRING: resolveOneHostDoh traces + logs every attempt (incl. the cooldown skip); resolveOneHost logs the fallback source
+PASS: (D) WIRING: DoH is invoked with logging on the pair-verify, top-up and scan-DNS (pre-resolve) paths (UPDATED for v1.38: the pair-verify + top-up resolve through resolveHostsParallel — the dial SNIs resolve in parallel, and the log still rides along through resolveOneHost(h, log) inside it, DoH first)
+PASS: (D) the mKXh gap is closed: the pre-resolve's real Akamai IPs now carry their resolver in the log
+PASS: (E) the verify's candidates are the stored IPs PLUS the DNS extras — empty only when BOTH are empty (no early return on an empty store)
+PASS: (E) the tap outcome: pairs → dial with them; none → ONE bounded last-resort dial; fail-fast only when the last resort is disabled
+PASS: (E) END-TO-END, fresh install, DoH answers: empty stores + DoH-verified pairs → the CDN tap proceeds (was: fail-fast on every provider)
+PASS: (E) END-TO-END, fresh install, DNS dead too: empty stores + no answers → ONE bounded last-resort dial (was: 0 s fail-fast)
+PASS: (E) END-TO-END, the mKXh Akamai taps: empty store + DoH answers → pairs → the tap dials Akamai (was: fail-fast in 0 s)
+PASS: (E) WIRING: verifyDialPairs resolves the dial SNIs over DNS (DoH first) as its only candidates on an empty store — the return fires only when both are empty
+PASS: (W) v1.34 is untouched: pin lock + two-step picker + AWG preload still in V134Pure
+PASS: (W) v1.35 is kept: diversification (per-IP cap 3), pair/provider demotion, 12 s tier budgets, direct-over-WARP untouched
+PASS: (W) v1.36 is kept: DoH discovery (endpoints, ~3 s, 60 s cooldown), 0-pair ladder skip, per-IP demotion
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.36, no new key) (UPDATED for v1.40)
+== TestV137Model: passed=38 failed=0 ==
+PASS: (A) a 1-pair fresh set is NOT skippable (log M8F4 19:13:55: 1 pair skipped, then 28 s of dying on it)
+PASS: (A) 3 pairs on 2 IPs ARE skippable
+PASS: (A) 3 pairs on 1 IP are NOT skippable (one dead edge empties the set)
+PASS: (A) 2 pairs on 2 IPs are NOT skippable (below the 3-pair minimum)
+PASS: (A) distinctIpCount counts IPs, not pairs
+PASS: (A) the ineligible log line names the thin set (1 pair, 1 IP)
+PASS: (A) the M8F4 case: 10 SNI failures IP-demote 95.100.0.16 (2+ SNI rule)
+PASS: (A) the verify floor restores 1 pair per SNI for the TLS check ONLY (10 SNIs -> 10 restored)
+PASS: (A) the floor restores the least-suspect pair first: an IP-demoted-only pair (no failure under its own SNI) wins over a pair that failed under that SNI
+PASS: (A) the floor restores NOTHING when no candidate is demoted (nothing to rescue)
+PASS: (A) wiring: applyVerifyFloor returns the filtered set unchanged when it is non-empty (the floor is a 0-candidate rescue, not a top-up)
+PASS: (A) the floor restores NOTHING from an empty input
+PASS: (A) the verify CHECKS its candidates and takes real (non-zero) time: 4 candidates x 5 ms fake TLS, concurrency 2, all 4 checked in > 0 ms
+PASS: (A) an empty candidate set returns immediately (no phantom verify)
+PASS: (A) wiring: connectOneMethod + the auto ladder skip the verify only through FreshSkipPure.skipEligible
+PASS: (A) wiring: verifyDialPairs logs stage counts and applies the verify floor when the drop empties the set
+PASS: (A) wiring: topUpLiveDnsPairs applies the same verify floor to its DNS extras
+PASS: (B) pinned + tierMode + 0 pairs -> LAST_RESORT (the M8F4 Fastly/Bunny/edge taps)
+PASS: (B) a ladder tier the ladder did NOT designate -> FAIL_FAST (the ladder moves to the next tier)
+PASS: (B) a ladder-designated last-resort tier -> LAST_RESORT
+PASS: (B) a non-tier 0-pair dial -> LAST_RESORT (v1.37 rule, unchanged)
+PASS: (B) the Persian last-resort message is the one the user was promised (provider + DNS معمولی + ۱۰ ثانیه)
+PASS: (B) wiring: connectWithRetry passes pinned=true on the pinned path (both attempts)
+PASS: (B) wiring: the 0-pair branch decides through PinnedLastResortPure.zeroPairAction, not `tierMode && !lastResort`
+PASS: (B) wiring: connectOneMethod takes the pinned flag (default false — the auto ladder is unaffected)
+PASS: (C) the plan dedups hostnames (30 Akamai SNIs, some repeated)
+PASS: (C) parallel resolution: 3 hosts x 200 ms fake resolvers finish in ~200 ms, not ~600 ms (within the 10 s total budget)
+PASS: (C) a hanging resolver is cut off at the total budget (~500 ms -> empty, not a 19 s hang per host)
+PASS: (C) the negative cache: recorded -> hit within the TTL, expired -> miss, prune drops the expired entry
+PASS: (C) resolveAll skips a cached-negative host without calling the resolver at all (call count 0)
+PASS: (C) wiring: resolveOneHost consults the negative cache first and records a full-chain miss
+PASS: (C) wiring: resolveHostsParallel delegates to ParallelDnsPure.resolveAll and both verify + top-up use it
+PASS: (D) isMeek302 is true for the exact M8F4 302 line (19:15:36.90 + 19:15:59.29)
+PASS: (D) isMeek302 is false for a 404, a 200 and an unrelated line
+PASS: (D) isMeekUnrouted is true for both 404 and 302
+PASS: (D) note() kills a single-candidate run on the FIRST 302 (failures==1)
+PASS: (D) a multi-candidate run never trips on 302s — they count only (the 12-candidate rule, unchanged)
+PASS: (D) reset() clears lastKillWasUnrouted (and lastKillWas404)
+PASS: (D) isMeek404 is UNCHANGED: true for 404, false for 302
+PASS: (D) wiring: the service log line names the 302 kill (not the generic meek-closed line)
+PASS: (E) the POST reserve is one full worst-case leg set: 3 legs x 8 s = 24 s
+PASS: (E) the verify deadline is fetch start + 45 s - 24 s = start + 21 s (log M8F4: waves ~38 s + sweep 45 s could never fit 45 s)
+PASS: (E) an earlier fetch deadline wins (min, not max)
+PASS: (E) the priority order is winner gateway -> clean list -> scan responders, deduped
+PASS: (E) a registration timeout says ۴۵ ثانیه + api.cloudflareclient.com, and NEVER ۲ دقیقه
+PASS: (E) the message's endpoint literal matches WarpReg.REG_HOST (no drift between the pure message and the real endpoint)
+PASS: (E) a gateway-test-phase timeout still says ۲ دقیقه (the v1.30 line, delegated unchanged)
+PASS: (E) a non-timeout failure still says سایفون (the v1.30 line, delegated unchanged)
+PASS: (E) wiring: the fetch passes the REG-phase deadline to the enroll-IP verify, not the 240 s fetch deadline
+PASS: (E) wiring: the null-verify branch no longer returns the "No clean IP found" failure — it falls through to ONE direct attempt (the log line is there)
+PASS: (E) wiring: verifyEnrollIpRegShaped probes the background scan's cached TCP responders
+PASS: (E) wiring: ensureWarpExists uses the phase-accurate message (WarpBuildBudgetPure.failMessageFa is NOT called there any more)
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 / freenet-140 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) v1.38 notes present in the new pure module (fresh-skip + floor + pinned last-resort + parallel DNS + WARP)
+PASS: (v) v1.33 302 extension present (isMeek302 + isMeekUnrouted + lastKillWasUnrouted)
+PASS: (v) v1.37 LastResortDialPure keeps its ladder-only meaning (the v1.38 correction is a KDoc note, logic unchanged)
+== TestV138Model DONE: passed=58 failed=0 ==
+PASS: (A) the port table covers every screenshot option (18 rows, one per option + SponsorId + timeout + TUN + UDP)
+PASS: (A) SponsorId is the value BOTH references use (FFFFFFFFFFFFFFFF), not MLM/Asha's 1111…
+PASS: (A) establish-timeout is 0 for ALL methods (B6)
+PASS: (A) the default-built config JSON carries SponsorId FFFF + EstablishTunnelTimeoutSeconds:0
+PASS: (A) Aggressive mode is NOT ported (silent no-op on stock 2.0.39 — 0 binary hits)
+PASS: (A) SkipCert is NOT ported verbatim (no stock key exists — nothing invented)
+PASS: (A) DisableSNI has no config-level key (per-entry field only; OFF in both apps in the experiment)
+PASS: (A) local ports are KEPT (10808/10810 — 10808 is MahsaNG's v2ray-reserved port)
+PASS: (A) Export config is NOT built (not a connect factor)
+PASS: (A) the CDN protocol toggles exist: all three by default, one unchecked dials the subset
+PASS: (A) the Android builders pass the protocol subset + DisableReplay + LimitTLSProfiles (both builders)
+PASS: (A) the config builder emits DisableReplay + LimitTLSProfiles when asked, omits them otherwise
+PASS: (SNI) the decisive experiment's SNI is a member of the real Akamai entry's fronting regex
+PASS: (SNI) a SNI that matches nothing the entry dials is never filed (the v1.13 poison rule)
+PASS: (SNI) entry rewrite is UNSAFE and NOT done (entries are signed — ed25519)
+PASS: (SNI) TLS profile auto omits LimitTLSProfiles (library default = random); a named profile emits a 1-element limit; unknown falls back to auto
+PASS: (SNI) the dial log line names the provider, the user SNI and the edge IP
+PASS: (B) the entry guard: not connected -> proceed; fresh heartbeat -> already connected; stale -> stop WITHOUT probing
+PASS: (B) the dial starts immediately with any stored-pair count (0 pairs still dials via the last resort — never a pre-dial verify on the PINNED path; the auto ladder's bounded verify is the deliberate exception)
+PASS: (B) wiring: the connect entry guard is heartbeat-fresh (no SOCKS probe), the refresh is off the connect path, no pre-resolve join
+PASS: (B) wiring: the pair-verify runs in the background (testedVerify in the scanner, meek-probe wired in) and the connect path never joins it
+PASS: (D) bare TLS alone NEVER admits — BA26's 151.101.130.107 was TLS-verified and carried 0 bytes
+PASS: (D) a meek-probe HTTP answer admits (any status line = a valid meek response); no answer does not
+PASS: (D) a tunnel that carried bytes BOTH ways admits; a 0-byte tunnel does not
+PASS: (D) the admission log line records what test, when, and why (and names the refusal)
+PASS: (D) wiring: the scanner's verify is the tested verify (TLS then the meek probe) on every call site
+PASS: (E) the bundled list is version-stamped per build (servers-40) with the fresh 2026-12-08 count
+PASS: (F) the judge values are freeport's verbatim (2 MB / 2.5 s, 8 s dead-check, 15 s re-probe, 3 misses, 30 s stability, 2 rotations)
+PASS: (F) the verdict: either look carrying bytes = CARRIES; both empty (null — a 0-byte look returns null, it never yields 0L) = DEAD
+PASS: (F) a dead verdict retries the NEXT candidate while rotations and the tier budget allow — never the whole tap
+PASS: (F) session health: 3 misses in a row = dead; 2 = alive. A tunnel that dies within 30 s is skipped.
+PASS: (F) wiring: the service judges with a real download and drops the dead edge for the NEXT candidate (dead-tunnel-next)
+PASS: (G) a 0-byte tunnel demotes its IP for ~10 min (the BA26 demotion's own duration)
+PASS: (G) the BA26 hole is closed: 151.101.130.107 demoted at 02:05:37.78 is blocked from re-dial seconds later, and free again after expiry
+PASS: (G) the candidate list handed to THIS dial drops demoted IPs (both the pair-verify candidates and the replay pool)
+PASS: (G) recordZeroByte adds the IP to the tap-local blocklist without touching the others
+PASS: (G) wiring: the connect filters the dial candidates by the demoted IPs, and the cdn config carries DisableReplay
+PASS: (I) the scan budget is 30 s — the same budget bounds the conditional auto-scan, so a connect tap never hangs
+PASS: (I) a section is filled when it has stored pairs OR stored edge IPs; empty needs both zero
+PASS: (I) the trigger: an explicit tap always scans; otherwise only an EMPTY section auto-scans; a filled section never auto-scans
+PASS: (I) the only store writers are the manual scan and the user's own edits — pair-verify may check, never persist
+PASS: (I) the empty-store connect message tells the user (Persian) to run a scan — and the connect still proceeds via the last resort
+PASS: (I) the auto-scan is visible: a log line names the section and the bound
+PASS: (I) wiring: the connect runs the conditional per-section auto-scan (empty section only, bounded, last-resort proceeds)
+PASS: (I) wiring: the manual scan is obvious — a scan icon on the home method picker's Psiphon row AND the settings scan row
+PASS: (H) add: a valid IP is added; empty / invalid / duplicate are refused with a clear Persian message
+PASS: (H) edit: a valid change replaces the old IP in place; editing a missing IP / to a duplicate / to an invalid IP is refused
+PASS: (H) delete removes exactly that IP; reset restores the scanned defaults (never a blank list when the scan had values)
+PASS: (H) the SNI is validated the same way (hostname format; empty = default)
+PASS: (H) user values feed the pair-verify FIRST, scanned after, de-duplicated — a typo cannot poison the dial (it fails the TLS + meek-probe check)
+PASS: (H) persistence round-trip: encode -> parse returns the same list
+PASS: (H) wiring: per-provider user-IP keys live inside the existing prefs file, and the settings rows open the editor (not a read-only info dialog)
+PASS: (H) wiring: the CDN-protocol + TLS-profile rows exist in the cdn option list (and in the settings page)
+PASS: (J) user pairs lead, scanned pairs follow, de-duplicated
+PASS: (J) the dialog is owed ONLY when the connect failed AND user values were in the dial AND a scan confirmed they are dead
+PASS: (J) the dialog names the exact failing section (Akamai / Fastly / Bunny / edge) and offers the auto-scan
+PASS: (J) Confirm REPLACES the user's values with the scanned ones; Cancel leaves them byte-identical
+PASS: (J) wiring: the connect arms the pending dialog after a failed user-values dial, and the home shows it after the failed connect
+PASS: (K) the gate passes when EITHER the port-80 or the port-443 probe carries traffic; a dead tunnel fails both
+PASS: (K) the 443 probe is HTTPS to a generate_204 host; the probe sends NO auth (B10)
+PASS: (K) wiring: the service probes 443/HTTPS through the SOCKS proxy with no auth, and the judge downloads over 443 (UPDATED for v1.41)
+PASS: (B2) the TUN values are MahsaNG's verbatim (10.0.0.1/24, DNS = gateway 10.0.0.2, MTU 1500, setVpnMode(true), udpgw 127.0.0.1:7300)
+PASS: (B2) wiring: the service builds the TUN FIRST in startOneTunnel with setVpnMode(true), and onConnected reuses it
+PASS: (v) manifest 1.40 / 41 (UPDATED for v1.40)
+PASS: (v) build.sh 1.40 / freenet-140 (UPDATED for v1.40)
+PASS: (v) About fallback 1.40 (UPDATED for v1.40)
+PASS: (v) the v1.39 pure module lists every section (A–K) and the intentional differences kept
+== TestV139Model: 67 passed, 0 failed ==
+PASS: (1) the judge is current exactly when gen AND invocation match (the KyTx live run: gen 6, invocation 7)
+PASS: (1) a superseded run's judge is stale: same tap, newer invocation (Fastly→Bunny shared one instance) or a new tap, newer gen
+PASS: (1) the stale log line names the REAL run identity (gen + invocation) — never again a bare 'gen 1' for a gen-6 run
+PASS: (1) the judge-started line stamps the run it belongs to
+PASS: (1) the signal-file formats round-trip, and a signal matches only its own run
+PASS: (1) wiring: the judge is stamped with the durable identity (connect_gen + invocation), never the service-local runGen
+PASS: (1) wiring: the service deletes the judge signals at every fresh run start (like the heartbeat)
+PASS: (2) live tunnel recognised: the KyTx Akamai case (ConnectedServer + received 30626) is LIVE; Fastly (received 0) is NOT; never-connected is NOT
+PASS: (2) the tier deadline extends ONCE, when the judge runs or live bytes are seen — never twice, never without a signal
+PASS: (2) the extended deadline is now + the grace; the grace covers the judge's worst case + the region wait with margin
+PASS: (2) the extension log line names the signal and the grace
+PASS: (2) wiring: the judge starts BEFORE the bridge in onConnected (it only needs the SOCKS port — KyTx: the bridge delayed Fastly's judge 3.3 s)
+PASS: (2) wiring: the service signals judging-started + live bytes, and the wait loop extends the deadline once on THIS run's signal
+PASS: (2) the freeport judge's DEAD behaviour is KEPT: a 0-byte tunnel still demotes + next-candidate (v1.39 F/G, unchanged)
+PASS: (3) the user pair for the decisive experiment is built: 185.25.50.89 × a277.b.akamai.net
+PASS: (3) invalid user values never reach the dial (a typo is dropped at the door, not dialled)
+PASS: (3) a user pair is admitted by user choice — the probe outcome never vetoes it
+PASS: (3) the evidence log line proves the user value was used — including the TLS-fail case that was silent in v1.39
+PASS: (3) user pairs lead the dial and dedup: a pair that is both user-entered and scanned appears once, in the user position
+PASS: (3) the user IPs are pinned into the map selection (always-include, like live-DNS)
+PASS: (3) wiring: the scanner builds user pairs from the user store, exempts them from the demotion filters, and merges the store with scanned pairs only
+PASS: (3) wiring: the connect re-derives the user pairs fresh at every dial, pins them into the map selection, and counts them for tier coverage
+PASS: (4) the exact-hostname regex generates ONLY the user SNI (an unescaped '.' would generate a random character)
+PASS: (4) the JSON form doubles the backslashes, so the config JSON stays valid (Go rejects an unescaped '\.' escape)
+PASS: (4) the pin applies for a single named provider whose user SNI the dial will use (the Akamai entry's regex admits a277)
+PASS: (4) the backstop rebuild (no entry list) pins on provider + validity alone — the SNI is provider-scoped by construction
+PASS: (4) the pin log line names the provider, the SNI and the exact keys — the next device log proves the user value reached the library
+PASS: (4) the dial config JSON carries the three transform keys with probability 1.0 + the exact regex — and nothing else SNI-related
+PASS: (4) wiring: both config builders compute the pin from prefs + dial entries and pass it to the pure builder; the connect logs it at dial time
+PASS: (4) the v1.39 'no stock key' claim is CORRECTED in V139Pure (the KDoc now names the transform keys) — entry rewrite stays unsafe
+== TestV140Model: 30 passed, 0 failed ==
+PASS: (1) 6RyQ case: probe got nothing, library counted 95917 received -> CARRIES (library), not DEAD
+PASS: (1) 6RyQ case is NOT demoted
+PASS: (1) a truly dead tunnel (no probe bytes, library 0) is DEAD and demoted
+PASS: (1) BA26-style 0-received tunnel stays DEAD (KyTx Fastly: received 0)
+PASS: (1) a handful of bytes below the floor (6RyQ's first delta: 21) is not proof
+PASS: (1) floor boundary: 8191 DEAD, 8192 CARRIES
+PASS: (1) probe bytes alone carry (first or second look)
+PASS: (1) the floor is above one TLS handshake and below 6RyQ's live count
+PASS: (1) old pure verdict kept unchanged (null,null -> DEAD; v1.39 pins)
+PASS: (2) handshake timeout is the whole remaining window, never the old fixed 1 s
+PASS: (2) handshake timeout never 0 (= infinite) nor negative
+PASS: (2) a timed-out read slice continues while time is left, stops at the deadline
+PASS: (2) read slices are <= 1 s and never past the deadline
+PASS: (2) the SOCKS connect is capped inside the look
+PASS: (2) look result: body bytes win; a completed handshake alone is proof; nothing -> null
+PASS: (2) judge worst case still fits the v1.40 tier grace (looks unchanged: 2.5 s + 8 s)
+PASS: (3) ConnVerify: no fixed 1 s handshake timeout left in the judge look
+PASS: (3) ConnVerify: a read timeout no longer ends the body loop
+PASS: (3) ConnVerify: the look deadline is set BEFORE the SOCKS connect and bounds it
+PASS: (3) ConnVerify: the look returns JudgeEvidencePure.lookResult (handshake proof counted)
+PASS: (3) ConnVerify: socksConnect takes a bounded timeout (default 5 s kept for other callers)
+PASS: (4) judge: verdict uses the library evidence (rxSinceConnect) and only DEAD demotes
+PASS: (4) judge: the kept-by-library verdict is logged; DEAD line names the library count
+PASS: (4) onBytesTransferred accumulates the per-period deltas (totals + rxSinceConnect after connect)
+PASS: (4) per-run reset of the byte totals in startRun
+PASS: (4) heartbeat: library traffic between beats is proof of life (no miss counted)
+PASS: (4) TUN-first + VPN mode + own package off the TUN kept (library sockets never loop into the TUN)
+PASS: (5) accumulate: unset (-1) starts at 0; deltas add; negative deltas ignored
+PASS: (5) speeds from accumulated totals are non-negative (V128 NotifTextPure.rateKbps)
+PASS: (5) heartbeat library floor: +8192 alive, +100 not
+PASS: (6) DEAD line names probe looks, library count, floor and demoted IP
+PASS: (6) kept line says CARRIES, kept, NOT demoted, with the count
+PASS: (7) manifest 1.41 / 42
+PASS: (7) build.sh VER=1.41, Hark key cert pin da2f011b…, v1 signing off, no debug by default
+== TestV141Model: 34 passed, 0 failed ==
 == TestMainSimple DONE: passed=587 failed=0 ==

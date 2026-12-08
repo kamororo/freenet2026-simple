@@ -48,11 +48,13 @@ package com.renamer
 object PsiphonConfigPure {
 
     // ---------- identity placeholders (format-checked only by Psiphon) ----------
-    // MLM :216-217 / :257-258 / Asha :1301-1302 / UAC :167-168 — all identical.
-    // MahsaNG uses FFFFFFFFFFFFFFFF as the SponsorId FALLBACK (differs from
-    // MLM/Asha's 1111111111111111); we copy MLM/Asha.
+    // v1.39 (B5) — SponsorId: BOTH reference apps (MahsaNG
+    // PsiphonVpnService.kt:645-650, freeport PsiphonRelay.kt:393-397)
+    // use "FFFFFFFFFFFFFFFF". The old value 1111111111111111 was
+    // MLM/Asha's (MLM TunnelVpnService.kt:217). The PropagationChannelId
+    // was already FFFFFFFFFFFFFFFF in both references.
     const val PROPAGATION_CHANNEL_ID = "FFFFFFFFFFFFFFFF"
-    const val SPONSOR_ID = "1111111111111111"
+    const val SPONSOR_ID = "FFFFFFFFFFFFFFFF"
 
     // ---------- signature keys (MLM :201-204, Asha :1325-1327 — identical) ----------
     const val REMOTE_SERVER_LIST_SIGNATURE_PUBLIC_KEY =
@@ -63,7 +65,14 @@ object PsiphonConfigPure {
     // ---------- fixed config (MLM + Asha, identical) ----------
     const val CLIENT_VERSION = "1"
     const val DEVICE_REGION = "IR"
-    const val ESTABLISH_TUNNEL_TIMEOUT_SECONDS = 120
+    // v1.39 (B6): the establish timeout is 0 for EVERY method
+    // (MahsaNG — never times out internally; our bounds are the
+    // per-entry slices + the method timeout + CONNECT_TIMEOUT_MS).
+    // Was 120 for non-cdn until v1.39; the fallback arg of
+    // establishTimeoutSecondsForMethod is now ignored (it returns
+    // 0 unconditionally), and this const is the buildConfigJson
+    // default, so it must be 0 too.
+    const val ESTABLISH_TUNNEL_TIMEOUT_SECONDS = 0
     const val CONNECTION_WORKER_POOL_SIZE = 12
     const val EMIT_BYTES_TRANSFERRED = true
     const val EMIT_DIAGNOSTIC_NOTICES = true
@@ -119,10 +128,11 @@ object PsiphonConfigPure {
     // MLM bundled list: 493 entries, 26 regions. Asha bundled: 430 entries.
     // v1.23: the bundled asset is NO LONGER the MLM snapshot —
     // it is the LIVE remote list fetched at build time
-    // (2026-12-06 ~16:59 Tehran, 475 entries, sha256
-    // 10a58ee2bc70831ddb0b164071660a0a27e01fc07e0f965e7458280d1830b7c6),
+    // (2026-12-08 ~02:30 Tehran, 479 entries, 364,764 B
+    // compressed, sha256
+    // 3e1dce100e7dac52f564c52fbbfdea935539487431687731231aa9498d4898d8),
     // which carries the Bunny-fronted entry the MLM snapshot
-    // lacked (US, b-cdn.net) plus Fastly JP + US (the MLM
+    // lacked (CA, b-cdn.net) plus Fastly JP (the MLM
     // snapshot's Fastly was CA-only). The MLM/Asha counts
     // below stay as the historical reference; the live count
     // is BUNDLED_ENTRY_COUNT_LIVE. Region counts are computed
@@ -130,7 +140,11 @@ object PsiphonConfigPure {
     // hard-coded here.
     const val BUNDLED_ENTRY_COUNT_MLM = 493
     const val BUNDLED_ENTRY_COUNT_ASHA = 430
-    const val BUNDLED_ENTRY_COUNT_LIVE = 475
+    // v1.39: the bundled list is the fresh S3 snapshot fetched
+    // 2026-12-08 (479 entries; fronted Akamai 10, Fastly 2, Bunny 1
+    // in CA; only 13 IPs overlap the v1.38 bundle — the server IPs
+    // rotated almost completely). See ServerListPure.
+    const val BUNDLED_ENTRY_COUNT_LIVE = 479
 
     // ---------- protocol sets (Asha :54-112; MLM PROTOCOLS_CHAINABLE identical) ----------
     val PROTOCOLS_FRONTED: List<String> = listOf(
@@ -222,6 +236,13 @@ object PsiphonConfigPure {
     /** The "region" value inside a decoded entry's JSON ("US", "DE", …). */
     fun regionOfEntryJson(json: String): String? = jsonStringField(json, "region")
 
+    /** v1.39 (G) — the server IP of an entry JSON ("ipAddress").
+     *  Used to filter demoted IPs out of the candidate list handed
+     *  to THIS dial (DemotionBitePure) — the BA26 hole was that the
+     *  demotion filtered only the pair store while the library's
+     *  iterator re-dialled the demoted IP as a replay candidate. */
+    fun ipOfEntryJson(json: String): String? = jsonStringField(json, "ipAddress")
+
     /** v1.21 — one string field out of a decoded entry's JSON
      *  ("region", "frontingProviderID", …), or null when absent. */
     fun jsonStringField(json: String, key: String): String? {
@@ -254,7 +275,7 @@ object PsiphonConfigPure {
      *  the v1.21 claim "no Bunny provider ID exists" was
      *  true only for the bundled asset + the older 473-entry
      *  snapshot. v1.23: the bundled asset IS the live list
-     *  (475 entries), so it carries the Bunny entry itself —
+     *  (479 entries since v1.39), so it carries the Bunny entry itself —
      *  no refresh is needed to dial Bunny any more.
      *  auto / edge: null — any provider may be dialled. */
     fun frontingProviderIdFor(provider: String): String? = when (PsiphonMethodsPure.sanitizeCdnProvider(provider)) {
@@ -839,19 +860,16 @@ object PsiphonConfigPure {
     }
 
     /**
-     * v1.22 CORRECTION — the establish timeout a method's
-     * config carries. MahsaNG sets EstablishTunnelTimeoutSeconds
-     * = 0 (never times out — spec §3) and it connects with
-     * Akamai on the same line where our 60 s dial died while
-     * still iterating. For cdn the library must never time
-     * out internally: our own bounds are the per-entry 20 s
-     * slices + the loop deadline (run-start + the cdn method
-     * timeout, 240 s), and the main-process CONNECT_TIMEOUT_MS
-     * cap. Any other method keeps the caller's [fallback]
-     * (main config: 120 s; rung rebuild: the method timeout).
+     * v1.39 (B6) — the establish timeout a method's config carries.
+     * MahsaNG sets EstablishTunnelTimeoutSeconds = 0 unconditionally
+     * ("Don't set a timeout - keep trying", PsiphonVpnService.kt:645-650);
+     * freeport sets 0 for cdn too. The old v1.22 rule kept 120 for
+     * non-cdn — removed: our own bounds are the per-entry slices,
+     * the method timeout (240 s cdn) and the main-process
+     * CONNECT_TIMEOUT_MS cap, like freeport's outer budgets. The
+     * [fallback] is kept for signature compatibility only.
      */
-    fun establishTimeoutSecondsForMethod(method: String, fallback: Int): Int =
-        if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN) 0 else fallback
+    fun establishTimeoutSecondsForMethod(method: String, fallback: Int): Int = 0
 
     /**
      * v1.24 (Bug 1, NQ67) — the ISOLATED datastore suffix for a
@@ -922,9 +940,16 @@ object PsiphonConfigPure {
      *  library dials their direct IPs (blocked here — PD3y). The
      *  v1.26 rule applied it to the edge pick only. Tactics are
      *  disabled for cdn, so nothing overrides the limit.
-     *  Non-cdn methods: null = keep the method's own limit. */
+     *  Non-cdn methods: null = keep the method's own limit.
+     *  v1.39 (A #6): the user may uncheck a protocol (MahsaNG
+     *  lets them); the 2-arg overload takes the enabled subset
+     *  (default = all three — the old value). */
     fun cdnLimitProtocols(method: String): List<String>? =
-        if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN) PROTOCOLS_FRONTED else null
+        cdnLimitProtocols(method, CdnProtocolPure.ALL)
+
+    fun cdnLimitProtocols(method: String, enabledProtocols: List<String>): List<String>? =
+        if (PsiphonMethodsPure.sanitizeMethod(method) == PsiphonMethodsPure.METHOD_CDN)
+            CdnProtocolPure.limitProtocols(enabledProtocols) else null
 
     /** v1.27 (items 2–4) — the dial-speed knobs a method's config
      *  carries (all real 2.0.39 Config fields — .v117-go-src
@@ -1094,6 +1119,29 @@ object PsiphonConfigPure {
         disableRemoteServerListFetcher: Boolean = false,
         disableDslFetcher: Boolean = false,
         dialSpeed: DialSpeed? = null,
+        // v1.39 (G/B9): DisableReplay for the cdn dial — the
+        // 0-byte demotion must bite: BA26 re-dialled 151.101.130.107
+        // seconds after demoting it because the library's iterator
+        // held ~10 unfiltered replay candidates (isReplay:true).
+        // ReplayCandidateCount=0 does NOT remove entries from the
+        // iterator (controller.go:2084) — DisableReplay is the real
+        // Config field (config.go:2111-2115): persisted dial
+        // parameters are ignored. The pure side (DemotionBitePure)
+        // also filters the candidate list handed to this dial.
+        disableReplay: Boolean = false,
+        // v1.39 (A #13): LimitTLSProfiles — null = omit the field
+        // (auto/random, the library default); a named profile emits
+        // a 1-element limit (SniPinPure.limitTlsProfiles).
+        limitTlsProfiles: List<String>? = null,
+        // v1.40 (#2b): the SNI pin — the user's SNI for a single
+        // named provider, or null = no pin (unset / auto / edge).
+        // When non-null the three stock hostname-transform keys
+        // are emitted (SniTransformPure): probability 1.0 on both
+        // flips + one regex that generates EXACTLY this hostname.
+        // The library then sends it as the wire TLS SNI on every
+        // fronted-meek TLS/QUIC dial in this config. The entry
+        // is NOT rewritten (signed — see SniPinPure).
+        sniPin: String? = null,
     ): String {
         val sb = StringBuilder()
         sb.append('{')
@@ -1168,6 +1216,27 @@ object PsiphonConfigPure {
         // when true; the shared config omits both.
         if (disableRemoteServerListFetcher) bool("DisableRemoteServerListFetcher", true)
         if (disableDslFetcher) bool("DisableDSLFetcher", true)
+        // v1.39 (G/B9): DisableReplay (see the parameter KDoc) and
+        // LimitTLSProfiles (auto = omitted, see SniPinPure).
+        if (disableReplay) bool("DisableReplay", true)
+        if (limitTlsProfiles != null && limitTlsProfiles.isNotEmpty()) {
+            sb.append("\"LimitTLSProfiles\":[")
+            sb.append(limitTlsProfiles.joinToString(",") { "\"$it\"" })
+            sb.append("],")
+        }
+        // v1.40 (#2b): the SNI pin — the three stock
+        // hostname-transform keys (SniTransformPure). Emitted
+        // only when a pin was computed for this dial (a single
+        // named provider with a valid user SNI); null = omitted,
+        // and the library generates a random fronting name as
+        // before.
+        if (sniPin != null && sniPin.trim().isNotEmpty()) {
+            num(SniTransformPure.KEY_TRANSFORM_PROBABILITY, SniTransformPure.TRANSFORM_PROBABILITY)
+            num(SniTransformPure.KEY_CUSTOM_HOSTNAME_PROBABILITY, SniTransformPure.CUSTOM_HOSTNAME_PROBABILITY)
+            sb.append("\"${SniTransformPure.KEY_CUSTOM_HOSTNAME_REGEXES}\":[")
+            sb.append(SniTransformPure.jsonRegexes(sniPin).joinToString(",") { "\"$it\"" })
+            sb.append("],")
+        }
         // v1.27 (items 2–4): the dial-speed knobs — emitted only
         // when set (see dialSpeedForMethod); null = library default.
         if (dialSpeed != null) {

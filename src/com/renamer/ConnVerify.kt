@@ -182,17 +182,18 @@ object ConnVerify {
      *  socks_auth, socks_connect). A null ctx cannot do auth: an
      *  auth-requiring proxy fails closed with socks_auth. */
     private fun socksConnect(ctx: Context?, port: Int, host: String, remotePort: Int,
-                           auth: Pair<String, String>? = null): Pair<java.net.Socket?, String> {
+                           auth: Pair<String, String>? = null, noAuth: Boolean = false,
+                           timeoutMs: Int = 5000): Pair<java.net.Socket?, String> {
         var sock: java.net.Socket? = null
         fun closeQuietly() { try { sock?.close() } catch (_: Exception) {} }
         try {
             sock = java.net.Socket()
             try {
-                sock.connect(InetSocketAddress("127.0.0.1", port), 5000)
+                sock.connect(InetSocketAddress("127.0.0.1", port), timeoutMs)
             } catch (_: Exception) {
                 return Pair(null, "socks_refused")
             }
-            sock.soTimeout = 5000
+            sock.soTimeout = timeoutMs
             val out = sock.getOutputStream()
             val inp = sock.getInputStream()
             fun readByte(): Int {
@@ -209,12 +210,25 @@ object ConnVerify {
                     off += r
                 }
             }
-            out.write(byteArrayOf(0x05, 0x02, 0x00, 0x02))
+            // v1.39 (B10): the no-auth greeting (freeport's SocksProbe
+            // shape: 0x05 0x01 0x00) — Psiphon's SOCKS proxy needs NO
+            // auth, and the old greeting offered user/pass, so a
+            // server that picked 0x02 sent the probe into the
+            // local-proxy prefs branch, which fails CLOSED
+            // (socks_auth) when those prefs are unset — even when
+            // the tunnel was perfect. With noAuth the prefs are
+            // never read and auth is never attempted.
+            if (noAuth) {
+                out.write(byteArrayOf(0x05, 0x01, 0x00))
+            } else {
+                out.write(byteArrayOf(0x05, 0x02, 0x00, 0x02))
+            }
             out.flush()
             val ver = readByte()
             val method = readByte()
             if (ver != 0x05 || method == 0xFF) { closeQuietly(); return Pair(null, "socks_method") }
             if (method == 0x02) {
+                if (noAuth) { closeQuietly(); return Pair(null, "socks_method") }
                 // 1.95 — an explicit auth pair (the Firefox branch
                 // passes the live mixed-inbound creds) wins over
                 // the legacy v2ray prefs: the two proxies have
@@ -564,8 +578,133 @@ object ConnVerify {
      *  closed on auth-requiring proxies). The caller owns
      *  the socket (timeouts, close). */
     fun socksSocket(ctx: Context?, port: Int, host: String, remotePort: Int,
-                    auth: Pair<String, String>? = null): java.net.Socket? =
-        socksConnect(ctx, port, host, remotePort, auth).first
+                    auth: Pair<String, String>? = null, noAuth: Boolean = false): java.net.Socket? =
+        socksConnect(ctx, port, host, remotePort, auth, noAuth).first
+
+    /**
+     * v1.39 (K/ProbeGatePure) — one HTTPS GET /generate_204 through
+     * a local SOCKS port, NO auth (Psiphon's SOCKS needs none — B10).
+     * True when the tunnel answers with any HTTP status on 443.
+     * The old gate probed plain HTTP port 80 ONLY, so a tunnel
+     * whose egress blocks port 80 while passing 443 was killed
+     * although real user traffic (overwhelmingly HTTPS on 443)
+     * works fine. The gate passes when EITHER the 80 probe or
+     * this 443 probe carries traffic (ProbeGatePure.gatePass).
+     */
+    fun httpsProbeThroughSocks(ctx: Context?, port: Int, host: String = "www.gstatic.com"): Boolean {
+        val (plain, _) = socksConnect(ctx, port, host, 443, noAuth = true)
+        if (plain == null) return false
+        var ssl: javax.net.ssl.SSLSocket? = null
+        return try {
+            plain.soTimeout = 5000
+            ssl = (javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory)
+                .createSocket(plain, host, 443, true) as javax.net.ssl.SSLSocket
+            ssl.soTimeout = 5000
+            ssl.startHandshake()
+            val out = ssl.outputStream
+            out.write(("GET /generate_204 HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n")
+                .toByteArray(Charsets.UTF_8))
+            out.flush()
+            val line = java.io.BufferedReader(java.io.InputStreamReader(ssl.inputStream, Charsets.UTF_8)).readLine()
+                ?: return false
+            val code = line.split(" ").getOrNull(1)?.toIntOrNull()
+            code != null && code in 100..599
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { ssl?.close() } catch (_: Exception) {}
+            try { plain.close() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * v1.39 (F) — freeport's judge as a real download through the
+     * SOCKS proxy (no auth — B10): GET [FreeportJudgePure.judgeUrl]
+     * (2 MB) over HTTPS, first look inside
+     * [FreeportJudgePure.JUDGE_WINDOW_MS] (2.5 s), then — only when
+     * the first look carried NOTHING — a second look inside
+     * [FreeportJudgePure.DEAD_CHECK_MS] (8 s, slow lines take
+     * seconds to the first byte). Returns (firstBytes, secondBytes),
+     * each null when that look carried nothing (the second is null
+     * when the first already carried — it never runs). The caller
+     * judges with [FreeportJudgePure.judgeVerdict]: CARRIES when
+     * EITHER look carried bytes, DEAD only when both carried none.
+     * Never throws.
+     */
+    fun downloadThroughSocks(ctx: Context?, port: Int): Pair<Long?, Long?> {
+        // v1.41 (log 6RyQ): the look's OWN deadline governs the SOCKS
+        // connect, the TLS handshake and every read. v1.39/v1.40 set
+        // soTimeout = 1 s before startHandshake() and broke the body
+        // loop on the first 1 s read timeout — a fronted-meek tunnel
+        // needs several CDN round trips per TLS handshake, so every
+        // look failed and live tunnels were judged DEAD and demoted.
+        // A completed handshake through the tunnel is proof by itself
+        // (JudgeEvidencePure.lookResult).
+        fun oneLook(timeoutMs: Long): Long? {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            val (plain, _) = socksConnect(ctx, port, "speed.cloudflare.com", 443, noAuth = true,
+                timeoutMs = JudgeEvidencePure.socksConnectMs(timeoutMs))
+            if (plain == null) return null
+            var ssl: javax.net.ssl.SSLSocket? = null
+            var handshakeDone = false
+            var total = 0L
+            return try {
+                val leftForHandshake = deadline - System.currentTimeMillis()
+                if (leftForHandshake <= 0) return null
+                plain.soTimeout = JudgeEvidencePure.handshakeTimeoutMs(leftForHandshake)
+                ssl = (javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory)
+                    .createSocket(plain, "speed.cloudflare.com", 443, true) as javax.net.ssl.SSLSocket
+                ssl.soTimeout = JudgeEvidencePure.handshakeTimeoutMs(leftForHandshake)
+                ssl.startHandshake()
+                handshakeDone = true
+                val path = FreeportJudgePure.judgeUrl(FreeportJudgePure.JUDGE_BYTES)
+                    .removePrefix("https://speed.cloudflare.com")
+                val out = ssl.outputStream
+                out.write(("GET $path HTTP/1.1\r\nHost: speed.cloudflare.com\r\nConnection: close\r\n\r\n")
+                    .toByteArray(Charsets.UTF_8))
+                out.flush()
+                val inp = ssl.inputStream
+                val buf = ByteArray(16 * 1024)
+                var headerDone = false
+                var head = StringBuilder()
+                while (total < FreeportJudgePure.JUDGE_BYTES) {
+                    val left = deadline - System.currentTimeMillis()
+                    if (left <= 0) break
+                    ssl.soTimeout = JudgeEvidencePure.readSliceMs(left)
+                    val n = try {
+                        inp.read(buf)
+                    } catch (_: java.net.SocketTimeoutException) {
+                        // A slow slice is NOT end-of-stream.
+                        if (JudgeEvidencePure.continueAfterReadTimeout(deadline - System.currentTimeMillis())) continue else break
+                    } catch (_: Exception) { -1 }
+                    if (n < 0) break
+                    if (!headerDone) {
+                        // Headers may span reads — count only the
+                        // body bytes after the blank line.
+                        head.append(String(buf, 0, n, Charsets.ISO_8859_1))
+                        val sep = head.indexOf("\r\n\r\n")
+                        if (sep < 0) continue
+                        total += (head.length - (sep + 4)).toLong()
+                        headerDone = true
+                        head = StringBuilder()
+                    } else {
+                        total += n.toLong()
+                    }
+                    if (total > 0) break // any body bytes = carries; no need for the full 2 MB
+                }
+                JudgeEvidencePure.lookResult(total, handshakeDone)
+            } catch (_: Exception) {
+                JudgeEvidencePure.lookResult(total, handshakeDone)
+            } finally {
+                try { ssl?.close() } catch (_: Exception) {}
+                try { plain.close() } catch (_: Exception) {}
+            }
+        }
+        val first = try { oneLook(FreeportJudgePure.JUDGE_WINDOW_MS) } catch (_: Exception) { null }
+        if (first != null) return first to first
+        val second = try { oneLook(FreeportJudgePure.DEAD_CHECK_MS) } catch (_: Exception) { null }
+        return first to second
+    }
 
     /** OpenVPN direct session: probe the exit IP
      *  through the TUN. */

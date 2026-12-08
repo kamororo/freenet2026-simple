@@ -118,8 +118,9 @@ object TestV129Model {
         check("(3) fail fast: list refresh only when the provider has NO entry at all",
             !RegionMissPure.shouldRefreshList(12, 0) && RegionMissPure.shouldRefreshList(0, 0) && !RegionMissPure.shouldRefreshList(0, 3))
         check("(3) never dial 0 candidates", RegionMissPure.mustNotDial(0) && !RegionMissPure.mustNotDial(-1) && !RegionMissPure.mustNotDial(4))
-        check("(3) connect: refresh gated + region-miss message wired",
-            connect.contains("RegionMissPure.shouldRefreshList(entries.size, dialable)) {") &&
+        check("(3) connect: refresh is GONE from the connect path (UPDATED for v1.39, B7 — the list is bundled fresh; no S3 fetch on the dial) + region-miss message still wired",
+            !connect.contains("RegionMissPure.shouldRefreshList(entries.size, dialable)) {") &&
+                !connect.contains("PsiphonRemoteList.refreshIfStale") &&
                 connect.contains("RegionMissPure.cdnRegionMissFa(display, exit.uppercase(), exitName)"))
         check("(3) direct/chain region miss still falls back loudly (v1.28 kept)",
             connect.contains("ExitPickPure.fallbackNoticeFa(exit, exitName)") && connect.contains("egressOverride = exitForDial,"))
@@ -146,11 +147,12 @@ object TestV129Model {
             scanner.contains("if (!vpnAbort && VpnDetect.isAnyVpnActive(appCtx)) {") &&
                 scanner.contains("if (vpnStop()) return ScanReport(verifiedAnything = false, error = VpnScanGatePure.ERROR_VPN_ON, quick = true)") &&
                 scanner.contains("if (isCancelled()) return ScanReport(verifiedAnything = false, error = VpnScanGatePure.ERROR_VPN_ON)"))
-        check("(4) home: every Scanner-section call is guarded",
-            home.contains("PsiphonAutoScanner.quickTest(ctx, provider, guardVpn = true,") &&
-                home.contains("PsiphonAutoScanner.scanCdnProvider(ctx, provider, guardVpn = true,") &&
-                home.contains("PsiphonAutoScanner.quickTest(ctx, null, guardVpn = true,") &&
-                home.contains("PsiphonAutoScanner.scanAndFill(ctx, guardVpn = true,"))
+        check("(4) home: every Scanner-section call is guarded (UPDATED for v1.39 — runProviderScan deleted, so the provider-scoped calls are gone; the two manual-scan entries stay guarded)",
+            home.contains("PsiphonAutoScanner.quickTest(ctx, null, guardVpn = true,") &&
+                home.contains("PsiphonAutoScanner.scanAndFill(ctx, guardVpn = true,") &&
+                home.contains("private fun runManualPsiphonScan(") &&
+                !home.contains("PsiphonAutoScanner.quickTest(ctx, provider, guardVpn = true,") &&
+                !home.contains("PsiphonAutoScanner.scanCdnProvider(ctx, provider, guardVpn = true,"))
         check("(4) home: tap refused with the Persian message while any VPN is on (both scan rows + WARP rescan)",
             home.split("if (VpnDetect.isAnyVpnActive(ctx)) {").size - 1 == 2 &&
                 home.contains("if (VpnDetect.isAnyVpnActive(this)) {") && home.contains("VpnScanGatePure.BLOCKED_FA"))
@@ -161,10 +163,10 @@ object TestV129Model {
             scanner.contains("scanAndFill(appCtx,\n                        { fa, en -> try { log(\"Psiphon re-scan: \$fa\") } catch (_: Exception) {} },"))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.29 / 30", manifest.contains("android:versionCode=\"34\"") && manifest.contains("android:versionName=\"1.33\""))
-        check("(v) About fallback 1.29", home.contains("?: \"1.33\"") && home.contains("} catch (_: Exception) { \"1.33\" }"))
-        check("(v) build.sh 1.29 paths + v1 signing off + no debug default",
-            buildSh.contains("VER=1.33") && buildSh.contains("/workspace/work/freenet-133/out") /* UPDATED for v1.30 */ &&
+        check("(v) manifest 1.40 / 41 (UPDATED for v1.40)", manifest.contains("android:versionCode=\"42\"") && manifest.contains("android:versionName=\"1.41\""))
+        check("(v) About fallback 1.40 (UPDATED for v1.40)", home.contains("?: \"1.41\"") && home.contains("} catch (_: Exception) { \"1.41\" }"))
+        check("(v) build.sh 1.40 paths + v1 signing off + no debug default (UPDATED for v1.40)",
+            buildSh.contains("VER=1.41") && buildSh.contains("/workspace/work/freenet-140/out") /* UPDATED for v1.30 */ &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("if [ \"\${SKIP_DEBUG:-1}\" != \"1\" ]; then"))
 
         println("== TestV129Model: passed=$passed failed=$failed ==")

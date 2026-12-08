@@ -16,16 +16,29 @@ package com.renamer
  * rdbx 20:50:46.88), so the Bunny path itself broke on the CDN/server side;
  * the app's flaw was that a pinned provider never rotated.
  *
- * - [PsiphonRotationPure]: when a PINNED CDN provider fails, the tap rotates
- *   to the other CDN providers (Akamai → Fastly → Bunny → CDN edge → all
- *   fronted CDNs incl. the Cloudflare-fronted meek entries), then to the
- *   Psiphon «direct» method (OSSH over the WARP leg) when a WARP record
- *   already exists — never a WARP build from a CDN tap (v1.31 gate). A pinned
- *   provider with ≤ 1 dialable server is not retried in-tap (the same
- *   server cannot answer differently 2 s later).
+ * - [PsiphonRotationPure]: v1.33 — when a PINNED CDN provider failed, the
+ *   tap rotated to the other CDN providers (Akamai → Fastly → Bunny → CDN
+ *   edge → all fronted CDNs incl. the Cloudflare-fronted meek entries),
+ *   then to the Psiphon «direct» method (OSSH over the WARP leg) when a
+ *   WARP record already exists — never a WARP build from a CDN tap (v1.31
+ *   gate). A pinned provider with ≤ 1 dialable server is not retried
+ *   in-tap (the same server cannot answer differently 2 s later).
+ *   v1.34 (user order 2026-12-07, log mW6B) — PIN LOCK: the pinned
+ *   rotation is REMOVED. A pinned provider locks onto itself only (the
+ *   v1.28 same-provider retry, then a loud failure naming the provider);
+ *   rotation now happens ONLY inside the «خودکار» ladder
+ *   (connectCdnAutoTiers via CdnFastPathPure.autoTierPlan), which never
+ *   calls [PsiphonRotationPure.plan]. [plan] and its step helpers are
+ *   KEPT (pinned by TestV133Model (A)) as the documented provider order
+ *   — no connect path calls them in v1.34. [isPinnedProvider],
+ *   [PsiphonRotationPure.skipSameProviderRetry], [PsiphonRotationPure.failureKind]
+ *   and [PsiphonRotationPure.failureLabel] are still used by the pinned
+ *   path in PsiphonConnect.connectWithRetry.
  * - [SingleServerFailFastPure]: a run whose library iterator holds ONE
  *   candidate stops after [SingleServerFailFastPure.THRESHOLD] failures of
- *   it instead of re-dialling it for the whole budget.
+ *   it instead of re-dialling it for the whole budget. v1.35: a meek
+ *   HTTP 404 kills it on the FIRST 404 (fronted host unrouted, not
+ *   transient — logs m6rC + c6Fc).
  * - [NetKeyMigratePure]: v1.32 replaced the coarse network keys ("mci",
  *   "wifi") with fine keys ("mci:43211:aptel", "wifi:as197207"); the data
  *   stored under the coarse key is read as the fallback of every fine key of
@@ -158,20 +171,63 @@ class SingleServerFailFastPure {
         fun isCandidateFailure(message: String): Boolean =
             message.contains("failed to connect to") ||
                 (message.contains("relayRoundTrip") && message.contains("unexpected status code"))
+
+        /** v1.35 (logs m6rC + c6Fc): a meek HTTP 404 means the
+         *  fronted host is UNROUTED, not transient — Bunny's single
+         *  server answered 404 three times in ~19 s in m6rC while
+         *  the run waited out its budget. A 404 ends that server's
+         *  attempt at once (see [note]); other status codes (500,
+         *  meek closed) still count toward [THRESHOLD].
+         *  v1.38 (item D, log M8F4): a meek HTTP 302 is unrouted
+         *  like a 404 — the edge answered with a redirect, so the
+         *  meek relay can never proceed on that host (M8F4: 302
+         *  twice on the Akamai dial, then the run kept re-trying
+         *  the same dead host). A 302 kills a single-candidate run
+         *  on the first 302, exactly like a 404 (see
+         *  [isMeekUnrouted]); on a multi-candidate run it only
+         *  counts toward [THRESHOLD]. */
+        fun isMeek404(message: String): Boolean =
+            message.contains("relayRoundTrip") && message.contains("unexpected status code: 404")
+
+        /** v1.38 (item D): a meek HTTP 302 — the fronted host
+         *  redirects instead of serving the meek relay. */
+        fun isMeek302(message: String): Boolean =
+            message.contains("relayRoundTrip") && message.contains("unexpected status code: 302")
+
+        /** v1.38 (item D): true when the relay answered 404 or 302
+         *  — the fronted host is unrouted for meek. */
+        fun isMeekUnrouted(message: String): Boolean = isMeek404(message) || isMeek302(message)
     }
 
     var candidateCount: Int = -1
         private set
     var failures: Int = 0
         private set
+    /** True when the kill came from a meek 404 (the service names
+     *  it in the fail-fast line — "fronted host unrouted"). */
+    var lastKillWas404: Boolean = false
+        private set
+    /** v1.38 (item D): true when the kill came from a meek 404 OR
+     *  302 (the fronted host is unrouted for meek either way). */
+    var lastKillWasUnrouted: Boolean = false
+        private set
 
-    fun reset() { candidateCount = -1; failures = 0 }
+    fun reset() { candidateCount = -1; failures = 0; lastKillWas404 = false; lastKillWasUnrouted = false }
 
-    /** Note one diagnostic line; true when the run must fail fast now. */
+    /** Note one diagnostic line; true when the run must fail fast now.
+     *  v1.35: a meek 404 on a SINGLE-candidate run kills it on the
+     *  FIRST 404 (no 6× retry of a server whose fronted host is
+     *  unrouted). A 404 on a multi-candidate run only counts — the
+     *  library moves on to the other candidates in parallel.
+     *  v1.38 (item D): same for a meek 302 — a single-candidate run
+     *  dies on the first 302; a multi-candidate run only counts it. */
     fun note(message: String): Boolean {
         parseCandidateCount(message)?.let { candidateCount = it }
         if (!isCandidateFailure(message)) return false
         failures++
+        lastKillWas404 = isMeek404(message)
+        lastKillWasUnrouted = isMeekUnrouted(message)
+        if (lastKillWasUnrouted && candidateCount in 1..PsiphonRotationPure.SINGLE_SERVER_MAX) return true
         return candidateCount in 1..PsiphonRotationPure.SINGLE_SERVER_MAX && failures >= THRESHOLD
     }
 }

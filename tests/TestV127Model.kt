@@ -245,11 +245,20 @@ object TestV127Model {
         val took = System.currentTimeMillis() - t0
         check("(4) verifyCandidates stops EARLY once the stop condition holds (not the whole budget) — took ${took} ms",
             got.size >= 2 && took < 2_500)
-        check("(4) wiring: the dial files rankedPairs; verify is 8 s + early stop; latencies recorded at every pair write; last-good cached from status part 7",
-            connect.contains("CdnFastPathPure.selectDialPairs(verifiedPairs, lat, lastGood, now)") &&
+        check("(4) wiring: the dial files rankedPairs; verify is 8 s + early stop; latencies recorded at every pair write; last-good cached from status part 7 (UPDATED for v1.40)",
+            // UPDATED for v1.35 (item A): the diversified pick
+            // (top 6/SNI, max 3/IP, live-DNS always included);
+            // the live-DNS top-up is the 5th latency write.
+            // UPDATED for v1.37 (item A): the scan's per-IP stream
+            // (streamVerifiedEdgeIp) is the 6th latency write.
+            // UPDATED for v1.40 (#2a): the always-include set is
+            // live-DNS + the USER's IPs (a user-entered pair must
+            // never be cut by the top-6/SNI + max-3/IP caps).
+            connect.contains("DialDiversityPure.selectDiversifiedDialPairs(verifiedPairs, lat, lastGood, now, alwaysIncludeIps = alwaysIncludeIps)") &&
+                connect.contains("val alwaysIncludeIps = liveDns + UserDialPure.alwaysIncludeUserIps(userPairsInDial)") &&
                 connect.contains("verifiedPairs = rankedPairs") &&
                 PsiphonAutoScanner_DIAL_VERIFY_OK(scanner) &&
-                scanner.split("recordPairLatencies(appCtx,").size - 1 == 4 &&
+                scanner.split("recordPairLatencies(appCtx,").size - 1 == 6 &&
                 connect.contains("val cdnPreIp = parts.getOrNull(7) ?: \"\"") &&
                 connect.contains("PsiphonOptions.setLastGoodPair(ctx, CdnFastPathPure.encodeLastGood(") &&
                 service.contains("return \"connected|\$name|\$code|\$part|\$connectedMeekDial|\$connectedMeekSni|\$connectedProtocol|\$pre\""))
@@ -281,10 +290,11 @@ object TestV127Model {
         // ---------- (6) the auto ladder ----------
         check("(6) tier order = Akamai, Fastly, Bunny, CDN edge IPs, all fronted",
             CdnFastPathPure.AUTO_TIER_ORDER == listOf("akamai", "fastly", "bunny", "cdnedge", CdnFastPathPure.TIER_ALL_FRONTED))
-        check("(6) short per-tier budgets (Akamai longest), total 95 s",
-            CdnFastPathPure.tierBudgetMs("akamai") == 25_000L && CdnFastPathPure.tierBudgetMs("fastly") == 20_000L &&
-                CdnFastPathPure.tierBudgetMs("bunny") == 15_000L && CdnFastPathPure.tierBudgetMs("cdnedge") == 15_000L &&
-                CdnFastPathPure.AUTO_TOTAL_BUDGET_MS == 95_000L)
+        check("(6) short per-tier budgets (Akamai longest), total 95 s (UPDATED for v1.35: every CDN tier 12 s, total 60 s)",
+            CdnFastPathPure.tierBudgetMs("akamai") == 12_000L && CdnFastPathPure.tierBudgetMs("fastly") == 12_000L &&
+                CdnFastPathPure.tierBudgetMs("bunny") == 12_000L && CdnFastPathPure.tierBudgetMs("cdnedge") == 12_000L &&
+                CdnFastPathPure.tierBudgetMs(CdnFastPathPure.TIER_ALL_FRONTED) == 12_000L &&
+                CdnFastPathPure.AUTO_TOTAL_BUDGET_MS == 60_000L)
         check("(6) the final tier dials provider auto (all fronted), specific tiers dial themselves",
             CdnFastPathPure.providerForTier(CdnFastPathPure.TIER_ALL_FRONTED) == "auto" &&
                 CdnFastPathPure.providerForTier("fastly") == "fastly")
@@ -300,9 +310,10 @@ object TestV127Model {
             CdnFastPathPure.autoTierPlan(mapOf("akamai" to 0, "fastly" to 0, "bunny" to 0, "cdnedge" to 0,
                 CdnFastPathPure.TIER_ALL_FRONTED to 2), edgeCovered = false, allFrontedAddsEntries = false)
                 .map { it.tier } == listOf(CdnFastPathPure.TIER_ALL_FRONTED))
-        check("(6) a tier with no verified pair still runs (library-DNS fallback) but only for 10 s",
+        check("(6) a tier with no verified pair is SKIPPED, never dialled (UPDATED for v1.37: the skip stays — the library-DNS fallback is back ONLY as the ladder's single last-resort dial when NO tier is dialable (first plan step, 10 s); the 10 s constant now bounds that one dial)",
             CdnFastPathPure.UNVERIFIED_TIER_BUDGET_MS == 10_000L &&
-                connect.contains("if (tierCovered) step.budgetMs else CdnFastPathPure.UNVERIFIED_TIER_BUDGET_MS"))
+                connect.contains("ZeroPairFailFastPure.dialableSteps(plan, coveredByTier)") &&
+                !connect.contains("if (tierCovered) step.budgetMs else CdnFastPathPure.UNVERIFIED_TIER_BUDGET_MS"))
         check("(6) PsiphonConnect: stored auto (no override) enters the ladder; a tier never re-enters it",
             connect.contains("if (runMethod == PsiphonMethodsPure.METHOD_CDN && providerOverride == null &&\n            provider == PsiphonMethodsPure.CDN_AUTO) {\n            return connectCdnAutoTiers(ctx, log, budgetMs, exitOverride)") &&
                 connect.contains("providerOverride = CdnFastPathPure.providerForTier(step.tier),\n                    skipPairVerify = true, tierMode = true)"))
@@ -311,9 +322,9 @@ object TestV127Model {
                 connect.contains("if (skipPairVerify) {") &&
                 connect.split("&& !tierMode").size - 1 >= 5 &&
                 connect.contains("PsiphonAutoScanner.refreshPairsInBackground(ctx, allFronted, log, verifyFirst = true)"))
-        check("(6) the current tier is logged AND shown on the home status line",
-            connect.contains("\"Psiphon CDN auto: tier \${i + 1}/\${plan.size} — ") &&
-                connect.contains("\"سایفون: امتحان \${CdnFastPathPure.tierLabelFa(step.tier)} (\${i + 1}/\${plan.size})…\"") &&
+        check("(6) the current tier is logged AND shown on the home status line (UPDATED for v1.36: the count is the dialable tiers, not the pre-skip plan)",
+            connect.contains("\"Psiphon CDN auto: tier \${i + 1}/\${dialable.size} — ") &&
+                connect.contains("\"سایفون: امتحان \${CdnFastPathPure.tierLabelFa(step.tier)} (\${i + 1}/\${dialable.size})…\"") &&
                 simple.contains("PsiphonConnect.statusSink = onStatus"))
         check("(6) between tiers the previous service is stopped and gone (quiesce), the exit switch keeps the winning tier",
             connect.contains("quiesceService(ctx)") &&
@@ -321,10 +332,10 @@ object TestV127Model {
                 connect.contains("providerOverride = switchProvider)"))
 
         // ---------- (7) version ----------
-        // UPDATED for v1.28: the stamps move with the release (1.28 / 29).
-        check("(7) versionCode 30 / versionName 1.29; About fallback 1.29; build.sh 1.29 + cert pin (UPDATED for v1.29)",
-            manifest.contains("android:versionCode=\"34\"") && manifest.contains("android:versionName=\"1.33\"") &&
-                home.contains("versionName ?: \"1.33\"") && build.contains("VER=1.33") /* UPDATED for v1.30 */ &&
+        // UPDATED for v1.40: the stamps move with the release (1.40 / 41).
+        check("(7) versionCode 41 / versionName 1.40; About fallback 1.40; build.sh 1.40 + cert pin (UPDATED for v1.40)",
+            manifest.contains("android:versionCode=\"42\"") && manifest.contains("android:versionName=\"1.41\"") &&
+                home.contains("versionName ?: \"1.41\"") && build.contains("VER=1.41") /* UPDATED for v1.30 */ &&
                 build.contains("da2f011bb177526e4ae5f606fbc4c95302d03474c750c1166c31e9b7ab09d1a5") &&
                 !build.contains("--key-pass file:"))
 

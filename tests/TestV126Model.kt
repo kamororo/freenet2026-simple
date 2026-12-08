@@ -59,7 +59,7 @@ object TestV126Model {
         val scoped = PsiphonConfigPure.edgeScopedPairs(pairs, listOf("151.101.2.132", "1.2.3.4"))
         check("(0) edge pair scope keeps only IPs in the CDN Edge IPs store (the rdbx Akamai DNS answer is dropped)",
             scoped.size == 1 && scoped[0].ip == "151.101.2.132")
-        check("(0) edge pair scope with an empty store = nothing (never all pairs)",
+        check("(0) edge pair scope with an empty store = nothing (never all pairs) (UPDATED for v1.37: this pins the PURE helper only — the connect path's empty-store rule now lives in EdgeEmptyStorePure.edgePairs, which uses the verified pairs directly when the store is empty)",
             PsiphonConfigPure.edgeScopedPairs(pairs, emptyList()).isEmpty())
         val json = "{\"A\":1,\"DNSResolverPreresolvedIPAddressCIDRs\":{\"089D05B86ACE8D3B\":[\"151.101.2.132/32\"],\"BACEC04E64813F2B\":[\"23.1.1.1/32\"]},\"B\":2}"
         check("(0) preresolvedProviderKeys reads the map keys from the config JSON",
@@ -73,8 +73,8 @@ object TestV126Model {
             r == listOf(fastly))
         check("(0) restrictToMappedProviders with no keys = nothing dialled",
             PsiphonConfigPure.restrictToMappedProviders(listOf(akamai, fastly), emptySet()).isEmpty())
-        check("(0) connect path scopes the edge pairs + restricts candidates + fails visibly",
-            connect.contains("PsiphonConfigPure.edgeScopedPairs(verifiedPairsAll, edgeIps)") &&
+        check("(0) connect path scopes the edge pairs + restricts candidates + fails visibly (UPDATED for v1.37: the scope call is now EdgeEmptyStorePure.edgePairs — the store gate applies only when the store is non-empty, log mKXh 18:41:50)",
+            connect.contains("EdgeEmptyStorePure.edgePairs(verifiedPairsAll, edgeIps)") &&
                 // UPDATED for v1.28 (item 8): the restriction is now the
                 // stricter EdgeStrictPure.edgeDialEntries (no Akamai/
                 // Fastly/Bunny front) — still map-key gated.
@@ -86,8 +86,10 @@ object TestV126Model {
                 service.contains("PsiphonConfigPure.preresolvedProviderKeys(configJson)"))
         // UPDATED for v1.27 (item 5): EVERY cdn pick (edge included)
         // is fronted-meek only, in both config builders.
+        // UPDATED for v1.39 (A #6): the limit now comes from the
+        // user's enabled CDN protocols (default all three).
         check("(0) edge pick is fronted-meek only in both config builders",
-            Regex("PsiphonConfigPure.cdnLimitProtocols\\(method\\) \\?: limits.limitProtocols").findAll(config).count() == 2 &&
+            Regex("PsiphonConfigPure.cdnLimitProtocols\\(method, PsiphonOptions.cdnProtocols\\(opts\\)\\) \\?: limits.limitProtocols").findAll(config).count() == 2 &&
                 PsiphonConfigPure.cdnLimitProtocols("cdn") == PsiphonConfigPure.PROTOCOLS_FRONTED)
         check("(0) the pre-resolve no longer writes DNS answers into the merged CDN Edge IPs store",
             !scanner.contains("edge IPs written to CDN Edge IPs") &&
@@ -155,8 +157,8 @@ object TestV126Model {
                 build.contains("<string name=\"app_name\">FreeNet2026(simple)</string>") &&
                 !manifest.contains("freenet2026(2)"))
         check("(3) package name unchanged", manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("(5) versionCode 30 / versionName 1.29 (UPDATED for v1.29)",
-            manifest.contains("android:versionCode=\"34\"") && manifest.contains("android:versionName=\"1.33\""))
+        check("(5) versionCode 41 / versionName 1.40 (UPDATED for v1.40)",
+            manifest.contains("android:versionCode=\"42\"") && manifest.contains("android:versionName=\"1.41\""))
 
         println("== TestV126Model: passed=$passed failed=$failed ==")
         if (failed > 0 && System.getProperty("jvm.keepgoing") == null) kotlin.system.exitProcess(1)
