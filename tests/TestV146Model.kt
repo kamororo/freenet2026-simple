@@ -111,14 +111,14 @@ object TestV146Model {
                 !home.contains("LinearLayout.LayoutParams(SimpleTheme.dp(ctx, 34), SimpleTheme.dp(ctx, 34))"))
 
         // ---------- (5) version ----------
-        // v1.47 (UPDATED: manifest 1.47 / 48, About fallback 1.47.
-        // build.sh is the build agent's file — bumped to VER=1.47 +
-        // freenet-147 by the build agent for this release.)
-        check("version: manifest 1.47 / 48, About fallback 1.47, build.sh VER=1.47 + freenet-147 (build agent) + Muse cert",
-            manifest.contains("android:versionCode=\"48\"") && manifest.contains("android:versionName=\"1.47\"") &&
-                home.contains("?: \"1.47\"") && home.contains("} catch (_: Exception) { \"1.47\" }") &&
-                buildSh.contains("VER=1.47") && buildSh.contains("/workspace/work/freenet-147/out") &&
-                buildSh.contains("freenet-147") && !buildSh.contains("freenet-146") &&
+        // v1.48 (UPDATED: manifest 1.48 / 49, About fallback 1.48.
+        // build.sh is the build agent's file — bumped to VER=1.48 +
+        // freenet-148 by the build agent for this release.)
+        check("version: manifest 1.48 / 49, About fallback 1.48, build.sh VER=1.48 + freenet-148 (build agent) + Muse cert",
+            manifest.contains("android:versionCode=\"49\"") && manifest.contains("android:versionName=\"1.48\"") &&
+                home.contains("?: \"1.48\"") && home.contains("} catch (_: Exception) { \"1.48\" }") &&
+                buildSh.contains("VER=1.48") && buildSh.contains("/workspace/work/freenet-148/out") &&
+                buildSh.contains("freenet-148") && !buildSh.contains("freenet-147") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}"))
 
         println("== TestV146Model: $passed passed, $failed failed ==")

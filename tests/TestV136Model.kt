@@ -233,10 +233,10 @@ object TestV136Model {
                 PsiphonRotationPure.DIRECT_STEP_MS == 45_000L && PsiphonRotationPure.MIN_DIRECT_MS == 25_000L)
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.47 / 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"48\"") && manifest.contains("android:versionName=\"1.47\""))
-        check("(v) About fallback 1.47 (UPDATED for v1.47)", home.contains("?: \"1.47\"") && home.contains("} catch (_: Exception) { \"1.47\" }"))
+        check("(v) manifest 1.47 / 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"49\"") && manifest.contains("android:versionName=\"1.48\""))
+        check("(v) About fallback 1.47 (UPDATED for v1.47)", home.contains("?: \"1.48\"") && home.contains("} catch (_: Exception) { \"1.48\" }"))
         check("(v) build.sh 1.40 header + paths, SAME v1.34 key (installs over v1.35, no new key) (UPDATED for v1.40)",
-            buildSh.contains("v1.47, code 48") && buildSh.contains("VER=1.47") && buildSh.contains("/workspace/work/freenet-147/out") &&
+            buildSh.contains("v1.48, code 49") && buildSh.contains("VER=1.48") && buildSh.contains("/workspace/work/freenet-148/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7"))
 
