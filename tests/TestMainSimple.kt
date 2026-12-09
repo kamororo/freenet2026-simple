@@ -2940,6 +2940,17 @@ object TestMainSimple {
         // 1.49/50).
         TestV149Model.main(arrayOf())
 
+        // ---------- v1.50 suite ----------
+        // TestV150Model (notification icon: small icon is EXACTLY
+        // the picked white globe R.drawable.ic_stat_globe, and
+        // there is NO large icon anywhere — no setLargeIcon, no
+        // notifLargeIcon helper, no ic_notification_large
+        // resource; old padlock ic_stat_vpn and stock
+        // ic_dialog_info gone from the shipped code; download /
+        // action icons untouched. NO version pin here: the build
+        // agent owns 1.50/51).
+        TestV150Model.main(arrayOf())
+
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)
     }
