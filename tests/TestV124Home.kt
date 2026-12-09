@@ -60,13 +60,13 @@ object TestV124Home {
 
         // ---------- (a). version stamps ----------
         check("(a) manifest stamps 1.47 / versionCode 48 (UPDATED for v1.47)",
-            manifest.contains("android:versionCode=\"49\"") &&
-                manifest.contains("android:versionName=\"1.48\""))
+            manifest.contains("android:versionCode=\"50\"") &&
+                manifest.contains("android:versionName=\"1.49\""))
         check("(UPDATED for v1.40) (a) build.sh comment stamps v1.41, code 42",
-            buildSh.contains("v1.48, code 49"))
+            buildSh.contains("v1.49, code 50"))
         check("(a) About fallback is \"1.47\" (UPDATED for v1.47) (both sites)",
-            home.contains("?: \"1.48\"") &&
-                home.contains("} catch (_: Exception) { \"1.48\" }"))
+            home.contains("?: \"1.49\"") &&
+                home.contains("} catch (_: Exception) { \"1.49\" }"))
 
         // ---------- (b). zero Lantern ----------
         val lanternHits = (

@@ -615,8 +615,8 @@ object TestMainSimple {
         val manifest = read("AndroidManifest.xml")
         check("manifest package is com.renamer.simplevpn",
             manifest.contains("package=\"com.renamer.simplevpn\""))
-        check("manifest versionCode 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"49\""))
-        check("manifest versionName 1.47 (UPDATED for v1.47)", manifest.contains("android:versionName=\"1.48\""))
+        check("manifest versionCode 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"50\""))
+        check("manifest versionName 1.47 (UPDATED for v1.47)", manifest.contains("android:versionName=\"1.49\""))
         check("manifest label is FreeNet2026(simple) (v1.26 rename)",
             manifest.contains("android:label=\"FreeNet2026(simple)\""))
         val buildSh = read("build.sh")
@@ -1699,7 +1699,7 @@ object TestMainSimple {
                 buildSh.contains("server_entries.txt") &&
                 buildSh.contains("libpgjni.so"))
         check("build.sh header is v1.40 / code 41 (UPDATED for v1.40)",
-            buildSh.contains("v1.48, code 49"))
+            buildSh.contains("v1.49, code 50"))
 
         // ---------- v1.12: Lantern REMOVED entirely (user order 2026-12-05) ----------
         // The section, the engine, the native core, the connect code,

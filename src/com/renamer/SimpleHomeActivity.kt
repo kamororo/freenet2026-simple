@@ -3015,8 +3015,8 @@ class SimpleHomeActivity : Activity() {
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
-                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.48"
-            } catch (_: Exception) { "1.48" }
+                ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.49"
+            } catch (_: Exception) { "1.49" }
             text = versionName
             gravity = Gravity.START
             layoutParams = RelativeLayout.LayoutParams(
