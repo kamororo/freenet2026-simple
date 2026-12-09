@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.TrafficStats
 import android.os.Build
 import android.os.Process
@@ -82,6 +84,29 @@ object VpnNotification {
      *  already been triggered this process lifetime, so
      *  the refresh loop never spams lookups. */
     private val lookupTriggered = mutableSetOf<String>()
+
+    /** v1.49 — the notification's large icon: the app's own icon,
+     *  cropped TIGHT to the globe (R.drawable.ic_notification_large,
+     *  from the adaptive-icon foreground layer — NOT the launcher
+     *  PNG, which is a fully-opaque navy square with the globe
+     *  small in the middle and would show a blue ring around the
+     *  globe). Decoded once and cached: the Psiphon live
+     *  notification is rebuilt every 2 s, and re-decoding a
+     *  265x265 PNG on every tick would be pure waste. */
+    @Volatile private var largeIconCache: Bitmap? = null
+    private var largeIconTried = false
+
+    fun notifLargeIcon(ctx: Context): Bitmap? {
+        synchronized(this) {
+            largeIconCache?.let { return it }
+            if (largeIconTried) return null
+            largeIconTried = true
+            return try {
+                BitmapFactory.decodeResource(ctx.resources, R.drawable.ic_notification_large)
+                    ?.also { largeIconCache = it }
+            } catch (_: Throwable) { null }
+        }
+    }
 
     fun kindLabel(ctx: Context, kind: String): String = when (kind) {
         "emergency" -> AppLanguage.v2rayT(ctx, "اتصال اضطراری", "Emergency")
@@ -394,7 +419,8 @@ object VpnNotification {
             .setContentTitle(liveTitle)
             .setContentText(text)
             .setSubText(title)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_vpn)
+            .setLargeIcon(notifLargeIcon(ctx))
             .setContentIntent(content)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -461,7 +487,8 @@ object VpnNotification {
         return builder
             .setContentTitle(title)
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_vpn)
+            .setLargeIcon(notifLargeIcon(ctx))
             .setContentIntent(content)
             .setOngoing(true)
             .addAction(0, AppLanguage.v2rayT(ctx, "قطع", "Disconnect"),

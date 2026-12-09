@@ -2930,6 +2930,16 @@ object TestMainSimple {
         // version pin here: the build agent owns 1.48/49).
         TestV148Model.main(arrayOf())
 
+        // ---------- v1.49 suite ----------
+        // TestV149Model (notification icon: the stock info icon
+        // is gone — small icon is the white padlock silhouette
+        // R.drawable.ic_stat_vpn, large icon is the tight globe
+        // crop R.drawable.ic_notification_large (transparent
+        // corners, no navy square); download / action icons
+        // untouched. NO version pin here: the build agent owns
+        // 1.49/50).
+        TestV149Model.main(arrayOf())
+
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)
     }
