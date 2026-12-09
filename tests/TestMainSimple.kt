@@ -1108,7 +1108,7 @@ object TestMainSimple {
         // gone: explicit body params, absolute left/right rules,
         // WRAP_CONTENT rows.
         val aboutAt = home.indexOf("fun showAbout()")
-        val aboutSrc = if (aboutAt >= 0) home.substring(aboutAt, minOf(aboutAt + 4500, home.length)) else ""
+        val aboutSrc = if (aboutAt >= 0) home.substring(aboutAt, minOf(aboutAt + 7500, home.length)) else "" // v1.48: three rows now, was 4500
         check("About body carries explicit LayoutParams (never a bare setView body)",
             aboutSrc.contains("layoutParams = LinearLayout.LayoutParams(") &&
                 aboutSrc.contains("LinearLayout.LayoutParams.MATCH_PARENT,") &&
@@ -1122,10 +1122,14 @@ object TestMainSimple {
         check("About has NO weighted spacer and NO MATCH_PARENT text row (the v1.5 breakage)",
             !aboutSrc.contains(", 1f)") &&
                 !aboutSrc.contains("0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)") &&
-                aboutSrc.split("MATCH_PARENT").size - 1 == 2) // only the body + the creator row are full-width; every text row is WRAP_CONTENT
-        check("About Telegram link is its own line below the label",
-            home.contains("L(\"کانال تلگرام:\", \"Telegram channel:\")") &&
-                home.contains("textDirection = View.TEXT_DIRECTION_LTR"))
+                aboutSrc.split("MATCH_PARENT").size - 1 == 4) // v1.48: only the body + the three rows are full-width; every text row is WRAP_CONTENT
+        // v1.48: the Telegram label + handle share ONE row now
+        // (same RelativeLayout row as the creator row) — the old
+        // "link on its own line below the label" pin is gone: the
+        // 04:06 screenshot showed that wrapping as the bug.
+        check("About Telegram label + handle share one row (v1.48, not its own line below)",
+            home.contains("val telegramRow = RelativeLayout(ctx)") &&
+                home.contains("maxLines = 1"))
 
         // ---------- v1.8: Freeport WARP items (user order 2026-12-05) ----------
         // Every shipped item's decision lives in FreeportPure
@@ -2916,6 +2920,15 @@ object TestMainSimple {
         // mandatory updates — FORCE-UPDATE marker + blocking
         // dialog; 1.47/48, Muse key).
         TestV147Model.main(arrayOf())
+
+        // ---------- v1.48 suite ----------
+        // TestV148Model (About: three rows, one shared row
+        // layout — label start / value end, one line; Telegram
+        // handle single-line, never truncated; version row same
+        // right-pattern; themedDialog + widenDialog, no forced
+        // fill — the white box is the themed day fill. NO
+        // version pin here: the build agent owns 1.48/49).
+        TestV148Model.main(arrayOf())
 
         println("== TestMainSimple DONE: passed=$passed failed=$failed ==")
         if (failed > 0) kotlin.system.exitProcess(1)

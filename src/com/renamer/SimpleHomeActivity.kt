@@ -2858,11 +2858,34 @@ class SimpleHomeActivity : Activity() {
         }
     }
 
-    /** About — «سازنده» label at the row start (right in FA) and «کامیار»
-     *  at the row end (left in FA), mirrored in English; Telegram label on
-     *  its own line with the handle on the line below it (accent,
+    /** About — three rows, all the SAME row layout: the label at
+     *  the row start (right in FA) and the value at the row end
+     *  (left in FA), mirrored in English: «سازنده» / «کامیار»,
+     *  «کانال تلگرام:» / «@internet_azad_2026» (accent,
      *  underlined, tappable → the t.me chooser "باز کردن با تلگرام"),
-     *  button «باشه». Plus the version line (1.7).
+     *  «نسخه:» / the version from the package (1.7). Button «باشه».
+     *
+     *  v1.48 — the Telegram + version rows are the creator row's
+     *  layout now: v1.47 showed the Telegram label on its own
+     *  line with the handle below it, and the version as a lone
+     *  left-aligned «نسخه 1.47» line (04:06 screenshot). Root
+     *  cause: those two were plain WRAP_CONTENT children of the
+     *  vertical body, and the app has no supportsRtl — so the
+     *  body's layoutDirection of RTL is IGNORED and every child
+     *  lands on the physical left (the v1.27 lesson, which the
+     *  creator row already dodges with ABSOLUTE left/right
+     *  rules). All three rows are RelativeLayouts with the same
+     *  absolute rules now; the handle is one line at 14sp, never
+     *  truncated (see AboutRowFitPure).
+     *  The WHITE box in that same screenshot is NOT a bug: the
+     *  phone is in DAY mode (pixel-proven — the settings cards
+     *  behind the dim are white, the title and «کامیار» are dark
+     *  text, the handle is DAY_ACCENT #7C3EDD), so the dialog
+     *  correctly wears the light theme (themedDialog +
+     *  widenDialog, fill SimpleTheme.card = DAY_CARD white);
+     *  the app behind only LOOKED dark because of the dialog's
+     *  dim layer. Nothing here forces a dark card — that would
+     *  break day mode.
      *
      *  v1.6 — rebuilt AGAIN, because the v1.5 rebuild rendered wrong on
      *  the phone: dex-proven, the v1.5 code was correct (RTL when fa,
@@ -2920,22 +2943,38 @@ class SimpleHomeActivity : Activity() {
             }
         })
         body.addView(creatorRow)
-        // Telegram: label on its own line, handle on the line below it.
-        body.addView(SimpleTheme.textView(ctx, 15f, SimpleTheme.sub(ctx)).apply {
+        // v1.48 — Telegram is the SAME row layout as the creator
+        // row now: label pinned to the row START side, handle to
+        // the row END side, on ONE line. (v1.47: the label sat on
+        // its own line with the handle below it.) The handle is
+        // one line at 14sp, never truncated: the wide dialog
+        // leaves room for label + handle (AboutRowFitPure).
+        val telegramRow = RelativeLayout(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = SimpleTheme.dp(ctx, 8)
+            }
+        }
+        telegramRow.addView(SimpleTheme.textView(ctx, 15f, SimpleTheme.sub(ctx)).apply {
             text = L("کانال تلگرام:", "Telegram channel:")
             gravity = Gravity.START
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT)
-            setPadding(0, SimpleTheme.dp(ctx, 8), 0, 0)
+            layoutParams = RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT).apply {
+                addRule(labelRule)
+            }
         })
         val handle = "@internet_azad_2026"
-        body.addView(SimpleTheme.textView(ctx, 15f, SimpleTheme.accent(ctx), true).apply {
+        telegramRow.addView(SimpleTheme.textView(ctx, 14f, SimpleTheme.accent(ctx), true).apply {
             textDirection = View.TEXT_DIRECTION_LTR
             gravity = Gravity.START
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT)
+            maxLines = 1
+            layoutParams = RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT).apply {
+                addRule(valueRule)
+            }
             val spanned = SpannableString(handle)
             spanned.setSpan(UnderlineSpan(), 0, handle.length, 0)
             text = spanned
@@ -2949,22 +2988,44 @@ class SimpleHomeActivity : Activity() {
                     startActivity(chooser)
                 } catch (_: Exception) {}
             }
-            setPadding(0, SimpleTheme.dp(ctx, 2), 0, 0)
         })
-        body.addView(SimpleTheme.textView(ctx, 13f, SimpleTheme.sub(ctx)).apply {
+        body.addView(telegramRow)
+        // v1.48 — version row: the same row layout a third time.
+        // Label «نسخه:» at the row START side, the version at the
+        // row END side, one line. (v1.47: a single left-aligned
+        // «نسخه 1.47» line.)
+        val versionRow = RelativeLayout(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = SimpleTheme.dp(ctx, 12)
+            }
+        }
+        versionRow.addView(SimpleTheme.textView(ctx, 15f, SimpleTheme.sub(ctx)).apply {
+            text = L("نسخه:", "Version:")
+            gravity = Gravity.START
+            layoutParams = RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT).apply {
+                addRule(labelRule)
+            }
+        })
+        versionRow.addView(SimpleTheme.textView(ctx, 15f, SimpleTheme.text(ctx), true).apply {
             // v1.19 (audit BUG-59): the version is read from the
             // package, never hardcoded — the old text said 1.18
             // after the 1.19 stamp had already landed.
             val versionName = try {
                 ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "1.47"
             } catch (_: Exception) { "1.47" }
-            text = L("نسخه $versionName", "Version $versionName")
+            text = versionName
             gravity = Gravity.START
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT)
-            setPadding(0, SimpleTheme.dp(ctx, 12), 0, 0)
+            layoutParams = RelativeLayout.LayoutParams(
+                RelativeLayout.LayoutParams.WRAP_CONTENT,
+                RelativeLayout.LayoutParams.WRAP_CONTENT).apply {
+                addRule(valueRule)
+            }
         })
+        body.addView(versionRow)
         themedDialog(ctx)
             .setTitle(L("درباره ما", "About us"))
             .setView(body)
