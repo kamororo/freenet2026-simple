@@ -279,10 +279,10 @@ object TestV142Model {
 
         // ---------- (13) version + signing ----------
         check("(13) manifest 1.44 / 45 and About fallback 1.44 — UPDATED for v1.44",
-            manifest.contains("android:versionCode=\"50\"") && manifest.contains("android:versionName=\"1.49\"") &&
-                home.contains("?: \"1.49\"") && home.contains("} catch (_: Exception) { \"1.49\" }"))
+            manifest.contains("android:versionCode=\"51\"") && manifest.contains("android:versionName=\"1.50\"") &&
+                home.contains("?: \"1.50\"") && home.contains("} catch (_: Exception) { \"1.50\" }"))
         check("(13) build.sh: VER=1.46, freenet-146 paths, Muse cert pin, v1 off, no debug by default — UPDATED for v1.44 (the Hark da2f011b… cert is retired; v1.44 signs with the Muse key b6dbf8cb…)",
-            buildSh.contains("VER=1.49") && buildSh.contains("/workspace/work/freenet-149/out") &&
+            buildSh.contains("VER=1.50") && buildSh.contains("/workspace/work/freenet-150/out") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("\${SKIP_DEBUG:-1}") &&
                 buildSh.contains("--ks-pass file:"))

@@ -1,4 +1,4 @@
-# FreeNet2026(simple) — v1.49, code 50. Minimal Gradle-free build.
+# FreeNet2026(simple) — v1.50, code 51. Minimal Gradle-free build.
 # v1.47: toast trim (VPN-on scan warning shortened to one short line, fully visible), method-picker Cancel button removed (picker stays dismissible by outside-tap/back), full English audit (all texts English when English selected — method rows "WARP"/"Psiphon", no hardcoded Persian bypassing L()), mandatory-update mechanism (release-body FORCE-UPDATE: true marker parsed by the app; v1.47 itself is OPTIONAL, no marker). Signed with the Muse release key (cert b6dbf8cb…) — NOT Hark's da2f011b…: phones on Hark's v1.43 must uninstall once.
 # v1.46: UI only (user's 2026-12-09 01:54 + 01:55 screenshots, v1.45 on the phone) — Fix 1: the WARP rescan help dialog was the ONE themedDialog shown WITHOUT widenDialog, so its window kept the stock Material grey box instead of the app's dark card colour, 20dp corners and wide layout; now `.show().also { widenDialog(it) }`, title/body/«باشه» byte-identical. Fix 2: the Psiphon row's magnifier + gear were two separate 34dp buttons with their own backgrounds; both rows now build from the SAME shared helpers (accessoryIconBox = the v1.44 WARP box, extracted verbatim; accessoryBoxIcon = the 30dp in-box icon) — identical thin-bordered box and icon size by construction, actions unchanged, methodRowIcon deleted. Signed with the Muse release key (cert b6dbf8cb…) — NOT Hark's da2f011b…: phones on Hark's v1.43 must uninstall once.
 # v1.45: Fix 1 — winner DIRECT dial: a fresh usable winner for (network, provider) dials its (IP, SNI) directly — no scan, no verify wait, no parallel candidate racing, single candidate (the winner's entry hex, recorded from the ConnectedServer meekHostHeader and saved next to the winner in a new per-(network, provider) slot), no ladder step-wait; the v1.44 winner only reordered/led and the winner-led tap was SLOWER (12.8 s vs 7.1 s, clear-data log: the library raced ~10 candidates, candidateNumber: 10); honest floor ~6 s (fastest library establish observed ~5.8 s), never sub-3 s; on failure only that provider's winner+entry slots are cleared and the retry falls back to the normal scan+ladder path; Fix 2A — the Akamai filing gate: plan()'s no-pin branch returns the AKAMAI-FILTERED list (never the unfiltered input) and preresolvedWithPin files only Akamai pairs under Akamai (2hds attempt 2 filed Cloudflare/Fastly/Bunny IPs under the Akamai provider ID and dialled ZERO real Akamai IPs); Fix 2B — the MahsaNG-mode Akamai retry: when the pinned Akamai dial fails, attempt 2 dials with no SNI pin, no preresolved map, live DNS (the stock-library shape) — if it connects, the pin/map was the breaker; if it fails identically, the entries/fronting hosts are the prime suspect. Signed with the Muse release key (cert b6dbf8cb…) — NOT Hark's da2f011b…: phones on Hark's v1.43 must uninstall once.
@@ -26,10 +26,10 @@ set -o pipefail
 TOOLS=${TOOLS:-/workspace/tools}
 FB=${FB:-/workspace/work/freenet-build}
 SRC=${SRC:-$(cd "$(dirname "$0")" && pwd)}
-W=${W:-/workspace/work/freenet-149/build}       # scratch, outside the tree
-FINAL=${FINAL:-/workspace/work/freenet-149/out}
-DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-149/debug.keystore}
-VER=1.49
+W=${W:-/workspace/work/freenet-150/build}       # scratch, outside the tree
+FINAL=${FINAL:-/workspace/work/freenet-150/out}
+DEBUG_KS=${DEBUG_KS:-/workspace/work/freenet-150/debug.keystore}
+VER=1.50
 JDK=$TOOLS/jdk
 BT=$TOOLS/sdk/build-tools/34.0.0
 ANDROID_JAR=$TOOLS/sdk/platforms/android-34/android.jar

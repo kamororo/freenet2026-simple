@@ -236,10 +236,10 @@ object TestV132Model {
             !dial.contains("WarpIdentity.ensure(") && !dial.contains("register("))
 
         // ---------- (v) version ----------
-        check("(v) manifest 1.47 / 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"50\"") && manifest.contains("android:versionName=\"1.49\""))
-        check("(v) About fallback 1.47 (UPDATED for v1.47)", home.contains("?: \"1.49\"") && home.contains("} catch (_: Exception) { \"1.49\" }"))
+        check("(v) manifest 1.47 / 48 (UPDATED for v1.47)", manifest.contains("android:versionCode=\"51\"") && manifest.contains("android:versionName=\"1.50\""))
+        check("(v) About fallback 1.47 (UPDATED for v1.47)", home.contains("?: \"1.50\"") && home.contains("} catch (_: Exception) { \"1.50\" }"))
         check("(v) build.sh 1.40 header + paths, release-only signing (UPDATED for v1.40)",
-            buildSh.contains("v1.49, code 50") && buildSh.contains("VER=1.49") && buildSh.contains("/workspace/work/freenet-149/out") &&
+            buildSh.contains("v1.50, code 51") && buildSh.contains("VER=1.50") && buildSh.contains("/workspace/work/freenet-150/out") &&
                 buildSh.contains("--v1-signing-enabled false") && buildSh.contains("SKIP_DEBUG:-1") &&
                 buildSh.contains("b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7"))
 

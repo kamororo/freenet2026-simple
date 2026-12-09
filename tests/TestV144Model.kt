@@ -345,9 +345,9 @@ object TestV144Model {
 
         // ---------- version ----------
         check("version: manifest 1.46 / 47, About fallback 1.46, build.sh VER=1.46 + freenet-146 + Muse cert (UPDATED for v1.45)",
-            manifest.contains("android:versionCode=\"50\"") && manifest.contains("android:versionName=\"1.49\"") &&
-                home.contains("?: \"1.49\"") && home.contains("} catch (_: Exception) { \"1.49\" }") &&
-                buildSh.contains("VER=1.49") && buildSh.contains("/workspace/work/freenet-149/out") &&
+            manifest.contains("android:versionCode=\"51\"") && manifest.contains("android:versionName=\"1.50\"") &&
+                home.contains("?: \"1.50\"") && home.contains("} catch (_: Exception) { \"1.50\" }") &&
+                buildSh.contains("VER=1.50") && buildSh.contains("/workspace/work/freenet-150/out") &&
                 buildSh.contains("WANT_CERT=\${WANT_CERT:-b6dbf8cb5d2abe3dbd1bfc5c7fe05fd63e3b823fc718ac4eb2f6af1dbea9e7b7}"))
 
         println("== TestV144Model: $passed passed, $failed failed ==")

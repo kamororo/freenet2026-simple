@@ -73,7 +73,7 @@ object TestV147Model {
 
         // ---------- (0) version ----------
         check("(0) manifest bumped to 1.47 / 48",
-            manifest.contains("android:versionCode=\"50\"") && manifest.contains("android:versionName=\"1.49\""))
+            manifest.contains("android:versionCode=\"51\"") && manifest.contains("android:versionName=\"1.50\""))
 
         // ---------- (1) VPN-on scan toast: one short line ----------
         check("(1) BLOCKED strings are the exact short lines",
